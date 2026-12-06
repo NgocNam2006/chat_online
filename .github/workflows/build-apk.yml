@@ -1,9 +1,12 @@
-name: Build Android APK (Online Firebase)
+name: Build Android APK & Auto Release
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -17,6 +20,9 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Find Project Root & Build Debug APK
         shell: bash
@@ -66,11 +72,23 @@ jobs:
             echo "::error title=Không tìm thấy APK::Build kết thúc nhưng không xuất hiện file app-debug.apk"
             exit 1
           fi
-          cp "$APK_PATH" "$GITHUB_WORKSPACE/output_apk/app-debug.apk"
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/output_apk/LichNganSach-Online.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LichNganSach-Online-debug
-          path: output_apk/app-debug.apk
+          path: output_apk/LichNganSach-Online.apk
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Lịch Ngân Sách Online v1.0.${{ github.run_number }}
+          body: |
+            Bản dựng tự động từ commit `${{ github.sha }}`.
+            Tải trực tiếp tệp `LichNganSach-Online.apk` bên dưới để cài đặt trên Android.
+          files: output_apk/LichNganSach-Online.apk
+          draft: false
+          prerelease: false
           
