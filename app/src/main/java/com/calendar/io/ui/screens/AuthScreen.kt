@@ -291,7 +291,7 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Mẹo: Đăng ký tài khoản với username là "admin" để tự động kích hoạt quyền Admin Dashboard.",
+                    text = "Mẹo: Đăng ký tài khoản với username là admin để tự động kích hoạt quyền Admin Dashboard.",
                     fontSize = 11.sp,
                     color = Color(0xFF64748B)
                 )
