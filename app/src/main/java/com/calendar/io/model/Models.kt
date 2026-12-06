@@ -49,15 +49,16 @@ data class BudgetTransaction(
     val amount: Long = 0L,
     val type: TransactionType = TransactionType.EXPENSE,
     val category: String = "Ăn uống",
-    val dateStr: String = "", // yyyy-MM-dd
+    val dateIso: String = "", // yyyy-MM-dd
     val timestamp: Long = System.currentTimeMillis()
 )
 
 data class AlarmItem(
     val id: String = UUID.randomUUID().toString(),
+    val label: String = "Báo thức",
     val hour: Int = 7,
     val minute: Int = 0,
-    val label: String = "Báo thức",
     val isEnabled: Boolean = true,
+    val vibrate: Boolean = true,
     val repeatDays: String = "Hàng ngày"
 )
