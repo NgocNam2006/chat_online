@@ -247,7 +247,6 @@ class AppStorage(private val context: Context) {
             val uid = res.user?.uid ?: "guest_${(1000..9999).random()}"
             val shortTag = uid.takeLast(4).uppercase()
 
-            // Kiểm tra xem Guest này đã có bản ghi trên Firestore chưa (để giữ nguyên trạng thái khóa/cấm chat)
             val snap = firestore.collection("users").document(uid).get().await()
             val guest = if (snap.exists()) {
                 UserAccount(
@@ -339,7 +338,6 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    // Admin đổi mật khẩu trực tiếp (không cần mật khẩu cũ)
     suspend fun adminSetUserPasswordOnline(userId: String, newPassword: String): Result<Unit> {
         if (newPassword.length < 6) {
             return Result.failure(Exception("Mật khẩu mới yêu cầu tối thiểu 6 ký tự"))
@@ -386,7 +384,6 @@ class AppStorage(private val context: Context) {
         return gson.fromJson(json, UserAccount::class.java)
     }
 
-    // Theo dõi trạng thái tài khoản hiện tại realtime (để cập nhật cấm chat / khóa tài khoản tức thì)
     fun observeCurrentUserDoc(userId: String): Flow<UserAccount?> = callbackFlow {
         val firestore = db
         if (firestore == null || userId.isEmpty()) {
@@ -457,7 +454,6 @@ class AppStorage(private val context: Context) {
         if (clean.isEmpty()) return Result.success(Unit)
 
         return try {
-            // Kiểm tra trực tiếp quyền chat trên Firestore trước khi gửi
             if (user.role != UserRole.ADMIN) {
                 val userSnap = firestore.collection("users").document(user.id).get().await()
                 val isChatBanned = userSnap.getBoolean("isChatBanned") ?: false
@@ -649,4 +645,25 @@ class AppStorage(private val context: Context) {
 
     fun saveTransactions(userId: String, list: List<BudgetTransaction>) {
         prefs.edit().putString(scopedKey(userId, "transactions"), gson.toJson(list)).apply()
-        
+        db?.collection("users")?.document(userId)?.collection("meta")?.document("transactions")
+            ?.set(hashMapOf("json" to gson.toJson(list)))
+    }
+
+    fun getMonthlyBudgetLimit(userId: String): Long {
+        return prefs.getLong(scopedKey(userId, "budget_limit"), 10_000_000L)
+    }
+
+    fun setMonthlyBudgetLimit(userId: String, limit: Long) {
+        prefs.edit().putLong(scopedKey(userId, "budget_limit"), limit).apply()
+    }
+
+    fun getAlarms(userId: String): List<AlarmItem> {
+        val json = prefs.getString(scopedKey(userId, "alarms"), null) ?: return emptyList()
+        val type = object : TypeToken<List<AlarmItem>>() {}.type
+        return gson.fromJson(json, type) ?: emptyList()
+    }
+
+    fun saveAlarms(userId: String, list: List<AlarmItem>) {
+        prefs.edit().putString(scopedKey(userId, "alarms"), gson.toJson(list)).apply()
+    }
+}
