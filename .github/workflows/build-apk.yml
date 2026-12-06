@@ -18,9 +18,6 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Find Project Root & Build Debug APK
         shell: bash
         run: |
@@ -40,7 +37,7 @@ jobs:
           fi
           chmod +x gradlew
 
-          # Chạy Gradle và tự động chuyển toàn bộ lỗi Kotlin/Java/Resource thành GitHub Annotations
+          # Chạy Gradle và đẩy toàn bộ lỗi Kotlin/Gradle lên GitHub Annotations
           ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log | awk '
             /^e: file:\/\// {
               msg=$0
