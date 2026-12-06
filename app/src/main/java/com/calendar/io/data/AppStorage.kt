@@ -118,6 +118,7 @@ class AppStorage(private val context: Context) {
                 displayName = displayName.trim().ifEmpty { cleanUser },
                 role = if (isRootAdmin) UserRole.ADMIN else UserRole.USER,
                 isBanned = false,
+                isChatBanned = false,
                 createdAt = System.currentTimeMillis()
             )
 
@@ -127,6 +128,7 @@ class AppStorage(private val context: Context) {
                 "displayName" to account.displayName,
                 "role" to account.role.name,
                 "isBanned" to account.isBanned,
+                "isChatBanned" to account.isChatBanned,
                 "createdAt" to account.createdAt
             )
             firestore.collection("users").document(uid).set(userMap).await()
@@ -180,6 +182,7 @@ class AppStorage(private val context: Context) {
                     displayName = snap.getString("displayName") ?: cleanUser,
                     role = if (cleanUser.equals("admin", ignoreCase = true)) UserRole.ADMIN else role,
                     isBanned = snap.getBoolean("isBanned") ?: false,
+                    isChatBanned = snap.getBoolean("isChatBanned") ?: false,
                     createdAt = snap.getLong("createdAt") ?: System.currentTimeMillis()
                 )
             } else {
@@ -197,6 +200,7 @@ class AppStorage(private val context: Context) {
                         "displayName" to fallback.displayName,
                         "role" to fallback.role.name,
                         "isBanned" to false,
+                        "isChatBanned" to false,
                         "createdAt" to fallback.createdAt
                     )
                 ).await()
@@ -233,6 +237,7 @@ class AppStorage(private val context: Context) {
 
     suspend fun loginAsGuestOnline(): Result<UserAccount> {
         val firebaseAuth = auth ?: return Result.failure(Exception("Chưa cấu hình máy chủ Firebase Online"))
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Firestore"))
         if (isMaintenanceActiveNow()) {
             val msg = getMaintenanceMessageNow()
             return Result.failure(Exception("Bảo trì máy chủ: $msg"))
@@ -241,13 +246,50 @@ class AppStorage(private val context: Context) {
             val res = firebaseAuth.signInAnonymously().await()
             val uid = res.user?.uid ?: "guest_${(1000..9999).random()}"
             val shortTag = uid.takeLast(4).uppercase()
-            val guest = UserAccount(
-                id = uid,
-                username = "guest_$shortTag",
-                passwordHash = "",
-                displayName = "Khách #$shortTag",
-                role = UserRole.GUEST
-            )
+
+            // Kiểm tra xem Guest này đã có bản ghi trên Firestore chưa (để giữ nguyên trạng thái khóa/cấm chat)
+            val snap = firestore.collection("users").document(uid).get().await()
+            val guest = if (snap.exists()) {
+                UserAccount(
+                    id = uid,
+                    username = snap.getString("username") ?: "guest_$shortTag",
+                    passwordHash = "",
+                    displayName = snap.getString("displayName") ?: "Khách #$shortTag",
+                    role = UserRole.GUEST,
+                    isBanned = snap.getBoolean("isBanned") ?: false,
+                    isChatBanned = snap.getBoolean("isChatBanned") ?: false,
+                    createdAt = snap.getLong("createdAt") ?: System.currentTimeMillis()
+                )
+            } else {
+                val created = UserAccount(
+                    id = uid,
+                    username = "guest_$shortTag",
+                    passwordHash = "",
+                    displayName = "Khách #$shortTag",
+                    role = UserRole.GUEST,
+                    isBanned = false,
+                    isChatBanned = false,
+                    createdAt = System.currentTimeMillis()
+                )
+                firestore.collection("users").document(uid).set(
+                    hashMapOf(
+                        "id" to created.id,
+                        "username" to created.username,
+                        "displayName" to created.displayName,
+                        "role" to UserRole.GUEST.name,
+                        "isBanned" to false,
+                        "isChatBanned" to false,
+                        "createdAt" to created.createdAt
+                    )
+                ).await()
+                created
+            }
+
+            if (guest.isBanned) {
+                firebaseAuth.signOut()
+                return Result.failure(Exception("Tài khoản Khách của bạn đã bị Quản trị viên khóa!"))
+            }
+
             setCurrentSession(guest)
             Result.success(guest)
         } catch (e: Exception) {
@@ -266,10 +308,8 @@ class AppStorage(private val context: Context) {
             return Result.failure(Exception("Tên hiển thị tối thiểu 2 ký tự"))
         }
         return try {
-            if (user.role != UserRole.GUEST) {
-                db?.collection("users")?.document(user.id)
-                    ?.update("displayName", cleanName)?.await()
-            }
+            db?.collection("users")?.document(user.id)
+                ?.set(hashMapOf("displayName" to cleanName), SetOptions.merge())?.await()
             val updated = user.copy(displayName = cleanName)
             setCurrentSession(updated)
             Result.success(updated)
@@ -346,6 +386,38 @@ class AppStorage(private val context: Context) {
         return gson.fromJson(json, UserAccount::class.java)
     }
 
+    // Theo dõi trạng thái tài khoản hiện tại realtime (để cập nhật cấm chat / khóa tài khoản tức thì)
+    fun observeCurrentUserDoc(userId: String): Flow<UserAccount?> = callbackFlow {
+        val firestore = db
+        if (firestore == null || userId.isEmpty()) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val listener = firestore.collection("users").document(userId)
+            .addSnapshotListener { doc, _ ->
+                if (doc == null || !doc.exists()) {
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                val roleStr = doc.getString("role") ?: UserRole.USER.name
+                val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
+                trySend(
+                    UserAccount(
+                        id = doc.id,
+                        username = doc.getString("username") ?: "",
+                        passwordHash = "",
+                        displayName = doc.getString("displayName") ?: "",
+                        role = role,
+                        isBanned = doc.getBoolean("isBanned") ?: false,
+                        isChatBanned = doc.getBoolean("isChatBanned") ?: false,
+                        createdAt = doc.getLong("createdAt") ?: 0L
+                    )
+                )
+            }
+        awaitClose { listener.remove() }
+    }
+
     // --- REALTIME GLOBAL CHAT ---
     fun observeGlobalChat(): Flow<List<ChatMessage>> = callbackFlow {
         val firestore = db
@@ -379,19 +451,35 @@ class AppStorage(private val context: Context) {
         awaitClose { listener.remove() }
     }
 
-    suspend fun sendChatMessageOnline(user: UserAccount, text: String) {
-        val firestore = db ?: return
+    suspend fun sendChatMessageOnline(user: UserAccount, text: String): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối máy chủ"))
         val clean = text.trim()
-        if (clean.isEmpty()) return
-        val payload = hashMapOf(
-            "senderId" to user.id,
-            "senderName" to user.displayName,
-            "senderRole" to user.role.name,
-            "content" to clean,
-            "timestamp" to System.currentTimeMillis(),
-            "isPinned" to false
-        )
-        firestore.collection("global_chat").add(payload).await()
+        if (clean.isEmpty()) return Result.success(Unit)
+
+        return try {
+            // Kiểm tra trực tiếp quyền chat trên Firestore trước khi gửi
+            if (user.role != UserRole.ADMIN) {
+                val userSnap = firestore.collection("users").document(user.id).get().await()
+                val isChatBanned = userSnap.getBoolean("isChatBanned") ?: false
+                val isBanned = userSnap.getBoolean("isBanned") ?: false
+                if (isBanned || isChatBanned) {
+                    return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
+                }
+            }
+
+            val payload = hashMapOf(
+                "senderId" to user.id,
+                "senderName" to user.displayName,
+                "senderRole" to user.role.name,
+                "content" to clean,
+                "timestamp" to System.currentTimeMillis(),
+                "isPinned" to false
+            )
+            firestore.collection("global_chat").add(payload).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể gửi tin nhắn"))
+        }
     }
 
     suspend fun togglePinMessageOnline(messageId: String, currentPinned: Boolean) {
@@ -432,16 +520,31 @@ class AppStorage(private val context: Context) {
                         displayName = doc.getString("displayName") ?: "",
                         role = role,
                         isBanned = doc.getBoolean("isBanned") ?: false,
+                        isChatBanned = doc.getBoolean("isChatBanned") ?: false,
                         createdAt = doc.getLong("createdAt") ?: 0L
                     )
-                }
+                }.sortedWith(
+                    compareBy<UserAccount> {
+                        when (it.role) {
+                            UserRole.ADMIN -> 0
+                            UserRole.USER -> 1
+                            UserRole.GUEST -> 2
+                        }
+                    }.thenByDescending { it.createdAt }
+                )
                 trySend(users)
             }
         awaitClose { listener.remove() }
     }
 
+    suspend fun toggleUserChatBanOnline(userId: String, currentChatBanned: Boolean) {
+        db?.collection("users")?.document(userId)
+            ?.set(hashMapOf("isChatBanned" to !currentChatBanned), SetOptions.merge())?.await()
+    }
+
     suspend fun toggleUserBanOnline(userId: String, currentBanned: Boolean) {
-        db?.collection("users")?.document(userId)?.update("isBanned", !currentBanned)?.await()
+        db?.collection("users")?.document(userId)
+            ?.set(hashMapOf("isBanned" to !currentBanned), SetOptions.merge())?.await()
     }
 
     suspend fun toggleUserRoleOnline(userId: String, currentRole: UserRole) {
@@ -546,25 +649,4 @@ class AppStorage(private val context: Context) {
 
     fun saveTransactions(userId: String, list: List<BudgetTransaction>) {
         prefs.edit().putString(scopedKey(userId, "transactions"), gson.toJson(list)).apply()
-        db?.collection("users")?.document(userId)?.collection("meta")?.document("transactions")
-            ?.set(hashMapOf("json" to gson.toJson(list)))
-    }
-
-    fun getMonthlyBudgetLimit(userId: String): Long {
-        return prefs.getLong(scopedKey(userId, "budget_limit"), 10_000_000L)
-    }
-
-    fun setMonthlyBudgetLimit(userId: String, limit: Long) {
-        prefs.edit().putLong(scopedKey(userId, "budget_limit"), limit).apply()
-    }
-
-    fun getAlarms(userId: String): List<AlarmItem> {
-        val json = prefs.getString(scopedKey(userId, "alarms"), null) ?: return emptyList()
-        val type = object : TypeToken<List<AlarmItem>>() {}.type
-        return gson.fromJson(json, type) ?: emptyList()
-    }
-
-    fun saveAlarms(userId: String, list: List<AlarmItem>) {
-        prefs.edit().putString(scopedKey(userId, "alarms"), gson.toJson(list)).apply()
-    }
-}
+        
