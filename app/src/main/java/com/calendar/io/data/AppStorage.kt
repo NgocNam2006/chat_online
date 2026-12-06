@@ -1,350 +1,38 @@
-package com.calendar.io.data
-
-import android.content.Context
-import com.calendar.io.model.*
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.tasks.await
-import java.security.MessageDigest
-
-class AppStorage(private val context: Context) {
-    private val prefs = context.getSharedPreferences("lich_ngan_sach_v3_prefs", Context.MODE_PRIVATE)
-    private val gson = Gson()
-
-    val isFirebaseReady: Boolean
-        get() = FirebaseConfig.ensureInitialized(context)
-
-    private val auth: FirebaseAuth?
-        get() = if (isFirebaseReady) FirebaseAuth.getInstance() else null
-
-    private val db: FirebaseFirestore?
-        get() = if (isFirebaseReady) FirebaseFirestore.getInstance() else null
-
-    private fun hashPassword(raw: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
-
-    private fun toSyntheticEmail(username: String): String {
-        val clean = username.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "")
-        return if (clean.contains("@")) clean else "$clean@calendar.io"
-    }
-
-    // --- ONLINE AUTHENTICATION (Firebase Auth + Firestore users collection) ---
-    suspend fun registerOnline(username: String, password: String, displayName: String): Result<UserAccount> {
-        val firebaseAuth = auth ?: return Result.failure(Exception("Chưa cấu hình máy chủ Firebase Online"))
-        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Firestore"))
-
-        val cleanUser = username.trim()
-        if (cleanUser.length < 3) return Result.failure(Exception("Tên đăng nhập tối thiểu 3 ký tự"))
-        if (password.length < 6) return Result.failure(Exception("Mật khẩu Firebase yêu cầu tối thiểu 6 ký tự"))
-
+    suspend fun updateDisplayNameOnline(user: UserAccount, newDisplayName: String): Result<UserAccount> {
+        val cleanName = newDisplayName.trim()
+        if (cleanName.length < 2) {
+            return Result.failure(Exception("Tên hiển thị tối thiểu 2 ký tự"))
+        }
         return try {
-            val email = toSyntheticEmail(cleanUser)
-            val authRes = firebaseAuth.createUserWithEmailAndPassword(email, password).await()
-            val uid = authRes.user?.uid ?: return Result.failure(Exception("Không lấy được UID"))
-
-            // Tài khoản đầu tiên hoặc username == "admin" tự động nhận quyền ADMIN
-            val isRootAdmin = cleanUser.equals("admin", ignoreCase = true)
-            val account = UserAccount(
-                id = uid,
-                username = cleanUser,
-                passwordHash = hashPassword(password),
-                displayName = displayName.trim().ifEmpty { cleanUser },
-                role = if (isRootAdmin) UserRole.ADMIN else UserRole.USER,
-                isBanned = false,
-                createdAt = System.currentTimeMillis()
-            )
-
-            val userMap = hashMapOf(
-                "id" to account.id,
-                "username" to account.username,
-                "displayName" to account.displayName,
-                "role" to account.role.name,
-                "isBanned" to account.isBanned,
-                "createdAt" to account.createdAt
-            )
-            firestore.collection("users").document(uid).set(userMap).await()
-            setCurrentSession(account)
-            Result.success(account)
+            if (user.role != UserRole.GUEST) {
+                db?.collection("users")?.document(user.id)
+                    ?.update("displayName", cleanName)?.await()
+            }
+            val updated = user.copy(displayName = cleanName)
+            setCurrentSession(updated)
+            Result.success(updated)
         } catch (e: Exception) {
-            Result.failure(Exception(e.localizedMessage ?: "Đăng ký thất bại"))
+            Result.failure(Exception(e.localizedMessage ?: "Không thể đổi tên hiển thị"))
         }
     }
 
-    suspend fun loginOnline(username: String, password: String): Result<UserAccount> {
-        val firebaseAuth = auth ?: return Result.failure(Exception("Chưa cấu hình máy chủ Firebase Online"))
-        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Firestore"))
-
-        val cleanUser = username.trim()
-        if (cleanUser.isEmpty() || password.isEmpty()) {
-            return Result.failure(Exception("Vui lòng nhập đầy đủ tài khoản & mật khẩu"))
+    suspend fun changePasswordOnline(currentPassword: String, newPassword: String): Result<Unit> {
+        val firebaseUser = auth?.currentUser
+            ?: return Result.failure(Exception("Không tìm thấy phiên đăng nhập"))
+        val email = firebaseUser.email
+            ?: return Result.failure(Exception("Tài khoản Guest không hỗ trợ đổi mật khẩu"))
+        if (currentPassword.isEmpty()) {
+            return Result.failure(Exception("Vui lòng nhập mật khẩu hiện tại"))
         }
-
+        if (newPassword.length < 6) {
+            return Result.failure(Exception("Mật khẩu mới yêu cầu tối thiểu 6 ký tự"))
+        }
         return try {
-            val email = toSyntheticEmail(cleanUser)
-            val authRes = firebaseAuth.signInWithEmailAndPassword(email, password).await()
-            val uid = authRes.user?.uid ?: return Result.failure(Exception("Lỗi xác thực UID"))
-
-            val snap = firestore.collection("users").document(uid).get().await()
-            val account = if (snap.exists()) {
-                val roleStr = snap.getString("role") ?: UserRole.USER.name
-                val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
-                UserAccount(
-                    id = uid,
-                    username = snap.getString("username") ?: cleanUser,
-                    passwordHash = "",
-                    displayName = snap.getString("displayName") ?: cleanUser,
-                    role = if (cleanUser.equals("admin", ignoreCase = true)) UserRole.ADMIN else role,
-                    isBanned = snap.getBoolean("isBanned") ?: false,
-                    createdAt = snap.getLong("createdAt") ?: System.currentTimeMillis()
-                )
-            } else {
-                val fallback = UserAccount(
-                    id = uid,
-                    username = cleanUser,
-                    passwordHash = "",
-                    displayName = cleanUser,
-                    role = if (cleanUser.equals("admin", ignoreCase = true)) UserRole.ADMIN else UserRole.USER
-                )
-                firestore.collection("users").document(uid).set(
-                    hashMapOf(
-                        "id" to fallback.id,
-                        "username" to fallback.username,
-                        "displayName" to fallback.displayName,
-                        "role" to fallback.role.name,
-                        "isBanned" to false,
-                        "createdAt" to fallback.createdAt
-                    )
-                ).await()
-                fallback
-            }
-
-            if (account.isBanned) {
-                firebaseAuth.signOut()
-                return Result.failure(Exception("Tài khoản của bạn đã bị Quản trị viên khóa!"))
-            }
-
-            setCurrentSession(account)
-            Result.success(account)
+            val credential = EmailAuthProvider.getCredential(email, currentPassword)
+            firebaseUser.reauthenticate(credential).await()
+            firebaseUser.updatePassword(newPassword).await()
+            Result.success(Unit)
         } catch (e: Exception) {
-            Result.failure(Exception(e.localizedMessage ?: "Sai tài khoản hoặc mật khẩu"))
+            Result.failure(Exception("Mật khẩu hiện tại không đúng hoặc lỗi xác thực: ${e.localizedMessage}"))
         }
     }
-
-    suspend fun loginAsGuestOnline(): Result<UserAccount> {
-        val firebaseAuth = auth ?: return Result.failure(Exception("Chưa cấu hình máy chủ Firebase Online"))
-        return try {
-            val res = firebaseAuth.signInAnonymously().await()
-            val uid = res.user?.uid ?: "guest_${(1000..9999).random()}"
-            val shortTag = uid.takeLast(4).uppercase()
-            val guest = UserAccount(
-                id = uid,
-                username = "guest_$shortTag",
-                passwordHash = "",
-                displayName = "Khách #$shortTag",
-                role = UserRole.GUEST
-            )
-            setCurrentSession(guest)
-            Result.success(guest)
-        } catch (e: Exception) {
-            Result.failure(Exception("Không thể đăng nhập Guest: ${e.localizedMessage}"))
-        }
-    }
-
-    fun logout() {
-        auth?.signOut()
-        setCurrentSession(null)
-    }
-
-    fun setCurrentSession(user: UserAccount?) {
-        if (user == null) {
-            prefs.edit().remove("current_session").apply()
-        } else {
-            prefs.edit().putString("current_session", gson.toJson(user)).apply()
-        }
-    }
-
-    fun getCurrentSession(): UserAccount? {
-        if (!isFirebaseReady) return null
-        val json = prefs.getString("current_session", null) ?: return null
-        return gson.fromJson(json, UserAccount::class.java)
-    }
-
-    // --- REALTIME GLOBAL CHAT (Firestore Collection: global_chat) ---
-    fun observeGlobalChat(): Flow<List<ChatMessage>> = callbackFlow {
-        val firestore = db
-        if (firestore == null) {
-            trySend(emptyList())
-            close()
-            return@callbackFlow
-        }
-
-        val listener = firestore.collection("global_chat")
-            .orderBy("timestamp", Query.Direction.ASCENDING)
-            .limitToLast(150)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
-                val list = snapshot.documents.mapNotNull { doc ->
-                    val roleStr = doc.getString("senderRole") ?: UserRole.USER.name
-                    val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
-                    ChatMessage(
-                        id = doc.id,
-                        senderId = doc.getString("senderId") ?: "",
-                        senderName = doc.getString("senderName") ?: "Ẩn danh",
-                        senderRole = role,
-                        content = doc.getString("content") ?: "",
-                        timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis(),
-                        isPinned = doc.getBoolean("isPinned") ?: false
-                    )
-                }
-                trySend(list)
-            }
-
-        awaitClose { listener.remove() }
-    }
-
-    suspend fun sendChatMessageOnline(user: UserAccount, text: String) {
-        val firestore = db ?: return
-        val clean = text.trim()
-        if (clean.isEmpty()) return
-        val payload = hashMapOf(
-            "senderId" to user.id,
-            "senderName" to user.displayName,
-            "senderRole" to user.role.name,
-            "content" to clean,
-            "timestamp" to System.currentTimeMillis(),
-            "isPinned" to false
-        )
-        firestore.collection("global_chat").add(payload).await()
-    }
-
-    suspend fun togglePinMessageOnline(messageId: String, currentPinned: Boolean) {
-        db?.collection("global_chat")?.document(messageId)
-            ?.update("isPinned", !currentPinned)?.await()
-    }
-
-    suspend fun deleteChatMessageOnline(messageId: String) {
-        db?.collection("global_chat")?.document(messageId)?.delete()?.await()
-    }
-
-    suspend fun clearAllChatOnline() {
-        val firestore = db ?: return
-        val snap = firestore.collection("global_chat").get().await()
-        val batch = firestore.batch()
-        snap.documents.forEach { batch.delete(it.reference) }
-        batch.commit().await()
-    }
-
-    // --- ADMIN REALTIME DASHBOARD ---
-    fun observeAllUsers(): Flow<List<UserAccount>> = callbackFlow {
-        val firestore = db
-        if (firestore == null) {
-            trySend(emptyList())
-            close()
-            return@callbackFlow
-        }
-        val listener = firestore.collection("users")
-            .addSnapshotListener { snapshot, _ ->
-                if (snapshot == null) return@addSnapshotListener
-                val users = snapshot.documents.map { doc ->
-                    val roleStr = doc.getString("role") ?: UserRole.USER.name
-                    val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
-                    UserAccount(
-                        id = doc.id,
-                        username = doc.getString("username") ?: "",
-                        passwordHash = "",
-                        displayName = doc.getString("displayName") ?: "",
-                        role = role,
-                        isBanned = doc.getBoolean("isBanned") ?: false,
-                        createdAt = doc.getLong("createdAt") ?: 0L
-                    )
-                }
-                trySend(users)
-            }
-        awaitClose { listener.remove() }
-    }
-
-    suspend fun toggleUserBanOnline(userId: String, currentBanned: Boolean) {
-        db?.collection("users")?.document(userId)?.update("isBanned", !currentBanned)?.await()
-    }
-
-    suspend fun toggleUserRoleOnline(userId: String, currentRole: UserRole) {
-        val next = if (currentRole == UserRole.ADMIN) UserRole.USER.name else UserRole.ADMIN.name
-        db?.collection("users")?.document(userId)?.update("role", next)?.await()
-    }
-
-    suspend fun deleteUserRecordOnline(userId: String) {
-        db?.collection("users")?.document(userId)?.delete()?.await()
-    }
-
-    fun observeSystemAnnouncement(): Flow<String> = callbackFlow {
-        val firestore = db
-        if (firestore == null) {
-            trySend("")
-            close()
-            return@callbackFlow
-        }
-        val listener = firestore.collection("system").document("config")
-            .addSnapshotListener { snap, _ ->
-                trySend(snap?.getString("announcement") ?: "")
-            }
-        awaitClose { listener.remove() }
-    }
-
-    suspend fun setSystemAnnouncementOnline(text: String) {
-        db?.collection("system")?.document("config")
-            ?.set(hashMapOf("announcement" to text.trim()))?.await()
-    }
-
-    // --- USER SCOPED CLOUD + LOCAL CACHE (Events, Budget, Alarms) ---
-    private fun scopedKey(userId: String, base: String) = "${userId}_$base"
-
-    fun getEvents(userId: String): List<CalendarEvent> {
-        val json = prefs.getString(scopedKey(userId, "events"), null) ?: return emptyList()
-        val type = object : TypeToken<List<CalendarEvent>>() {}.type
-        return gson.fromJson(json, type) ?: emptyList()
-    }
-
-    fun saveEvents(userId: String, events: List<CalendarEvent>) {
-        prefs.edit().putString(scopedKey(userId, "events"), gson.toJson(events)).apply()
-        db?.collection("users")?.document(userId)?.collection("meta")?.document("events")
-            ?.set(hashMapOf("json" to gson.toJson(events)))
-    }
-
-    fun getTransactions(userId: String): List<BudgetTransaction> {
-        val json = prefs.getString(scopedKey(userId, "transactions"), null) ?: return emptyList()
-        val type = object : TypeToken<List<BudgetTransaction>>() {}.type
-        return gson.fromJson(json, type) ?: emptyList()
-    }
-
-    fun saveTransactions(userId: String, list: List<BudgetTransaction>) {
-        prefs.edit().putString(scopedKey(userId, "transactions"), gson.toJson(list)).apply()
-        db?.collection("users")?.document(userId)?.collection("meta")?.document("transactions")
-            ?.set(hashMapOf("json" to gson.toJson(list)))
-    }
-
-    fun getMonthlyBudgetLimit(userId: String): Long {
-        return prefs.getLong(scopedKey(userId, "budget_limit"), 10_000_000L)
-    }
-
-    fun setMonthlyBudgetLimit(userId: String, limit: Long) {
-        prefs.edit().putLong(scopedKey(userId, "budget_limit"), limit).apply()
-    }
-
-    fun getAlarms(userId: String): List<AlarmItem> {
-        val json = prefs.getString(scopedKey(userId, "alarms"), null) ?: return emptyList()
-        val type = object : TypeToken<List<AlarmItem>>() {}.type
-        return gson.fromJson(json, type) ?: emptyList()
-    }
-
-    fun saveAlarms(userId: String, list: List<AlarmItem>) {
-        prefs.edit().putString(scopedKey(userId, "alarms"), gson.toJson(list)).apply()
-    }
-}
