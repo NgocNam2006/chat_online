@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -33,8 +34,10 @@ fun SettingsScreen(
     onUserUpdated: (UserAccount) -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isGuest = currentUser.role == UserRole.GUEST
+    val adminZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
     // Đổi tên hiển thị
     var displayNameInput by remember(currentUser.displayName) { mutableStateOf(currentUser.displayName) }
@@ -274,6 +277,31 @@ fun SettingsScreen(
                         } else {
                             Text("Cập nhật mật khẩu", fontWeight = FontWeight.Bold)
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                val phone = adminZaloPhone.ifEmpty { storage.getAdminZaloPhoneNow() }
+                                storage.openAdminZalo(context, phone)
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Icon(
+                            Icons.Default.SupportAgent,
+                            contentDescription = null,
+                            tint = Color(0xFF0284C7),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Quên mật khẩu hiện tại? Nhắn Zalo Admin",
+                            fontSize = 12.sp,
+                            color = Color(0xFF0284C7),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
