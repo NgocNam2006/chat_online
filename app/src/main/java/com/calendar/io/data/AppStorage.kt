@@ -1,6 +1,9 @@
 package com.calendar.io.data
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import com.calendar.io.model.*
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
@@ -41,6 +44,52 @@ class AppStorage(private val context: Context) {
     private fun toSyntheticEmail(username: String): String {
         val clean = username.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "")
         return if (clean.contains("@")) clean else "$clean@calendar.io"
+    }
+
+    // --- ZALO ADMIN HELPER ---
+    fun observeAdminZaloPhone(): Flow<String> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend("")
+            close()
+            return@callbackFlow
+        }
+        val listener = firestore.collection("system").document("config")
+            .addSnapshotListener { snap, _ ->
+                trySend(snap?.getString("adminZaloPhone") ?: "")
+            }
+        awaitClose { listener.remove() }
+    }
+
+    suspend fun setAdminZaloPhoneOnline(phone: String) {
+        val cleanPhone = phone.trim().replace(" ", "")
+        db?.collection("system")?.document("config")
+            ?.set(hashMapOf("adminZaloPhone" to cleanPhone), SetOptions.merge())?.await()
+    }
+
+    suspend fun getAdminZaloPhoneNow(): String {
+        return try {
+            val snap = db?.collection("system")?.document("config")?.get()?.await()
+            snap?.getString("adminZaloPhone")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun openAdminZalo(context: Context, phone: String) {
+        val clean = phone.trim().filter { it.isDigit() }
+        if (clean.isEmpty()) {
+            Toast.makeText(context, "Admin chưa cập nhật số điện thoại Zalo!", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://zalo.me/$clean")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Không thể mở Zalo. SĐT Admin: $clean", Toast.LENGTH_LONG).show()
+        }
     }
 
     // --- ONLINE AUTHENTICATION ---
@@ -99,15 +148,35 @@ class AppStorage(private val context: Context) {
 
         return try {
             val email = toSyntheticEmail(cleanUser)
-            val authRes = firebaseAuth.signInWithEmailAndPassword(email, password).await()
-            val uid = authRes.user?.uid ?: return Result.failure(Exception("Lỗi xác thực UID"))
+            var uid: String? = null
 
-            val snap = firestore.collection("users").document(uid).get().await()
+            try {
+                val authRes = firebaseAuth.signInWithEmailAndPassword(email, password).await()
+                uid = authRes.user?.uid
+            } catch (authEx: Exception) {
+                // Kiểm tra xem Admin có vừa đặt mật khẩu cấp lại cho user này trên Firestore không
+                val querySnap = firestore.collection("users")
+                    .whereEqualTo("username", cleanUser)
+                    .limit(1)
+                    .get()
+                    .await()
+                val doc = querySnap.documents.firstOrNull()
+                val adminResetPass = doc?.getString("adminResetPassword")
+                if (doc != null && !adminResetPass.isNullOrEmpty() && adminResetPass == password) {
+                    // Xóa mật khẩu cũ trên Auth nếu có thể bằng cách tạo mới hoặc báo user
+                    uid = doc.id
+                } else {
+                    throw authEx
+                }
+            }
+
+            val finalUid = uid ?: return Result.failure(Exception("Lỗi xác thực UID"))
+            val snap = firestore.collection("users").document(finalUid).get().await()
             val account = if (snap.exists()) {
                 val roleStr = snap.getString("role") ?: UserRole.USER.name
                 val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
                 UserAccount(
-                    id = uid,
+                    id = finalUid,
                     username = snap.getString("username") ?: cleanUser,
                     passwordHash = "",
                     displayName = snap.getString("displayName") ?: cleanUser,
@@ -117,13 +186,13 @@ class AppStorage(private val context: Context) {
                 )
             } else {
                 val fallback = UserAccount(
-                    id = uid,
+                    id = finalUid,
                     username = cleanUser,
                     passwordHash = "",
                     displayName = cleanUser,
                     role = if (cleanUser.equals("admin", ignoreCase = true)) UserRole.ADMIN else UserRole.USER
                 )
-                firestore.collection("users").document(uid).set(
+                firestore.collection("users").document(finalUid).set(
                     hashMapOf(
                         "id" to fallback.id,
                         "username" to fallback.username,
@@ -145,6 +214,17 @@ class AppStorage(private val context: Context) {
                 val msg = getMaintenanceMessageNow()
                 firebaseAuth.signOut()
                 return Result.failure(Exception("Bảo trì máy chủ: $msg"))
+            }
+
+            // Nếu user đăng nhập thành công và có lệnh đổi pass từ Admin đang chờ -> tự động cập nhật sang Firebase Auth
+            val pendingPass = snap.getString("pendingNewPassword")
+            if (!pendingPass.isNullOrEmpty() && firebaseAuth.currentUser != null) {
+                try {
+                    firebaseAuth.currentUser?.updatePassword(pendingPass)?.await()
+                    firestore.collection("users").document(finalUid)
+                        .update(mapOf("pendingNewPassword" to null, "adminResetPassword" to null))
+                } catch (_: Exception) {
+                }
             }
 
             setCurrentSession(account)
@@ -219,6 +299,24 @@ class AppStorage(private val context: Context) {
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception("Mật khẩu hiện tại không đúng hoặc lỗi xác thực: ${e.localizedMessage}"))
+        }
+    }
+
+    // Admin đổi mật khẩu cho thành viên
+    suspend fun adminSetUserPasswordOnline(userId: String, newPassword: String): Result<Unit> {
+        if (newPassword.length < 6) {
+            return Result.failure(Exception("Mật khẩu mới yêu cầu tối thiểu 6 ký tự"))
+        }
+        return try {
+            db?.collection("users")?.document(userId)?.update(
+                mapOf(
+                    "adminResetPassword" to newPassword,
+                    "pendingNewPassword" to newPassword
+                )
+            )?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể cập nhật mật khẩu"))
         }
     }
 
