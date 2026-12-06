@@ -5,56 +5,59 @@ import java.util.UUID
 enum class UserRole(val label: String) {
     ADMIN("Quản trị viên"),
     USER("Thành viên"),
-    GUEST("Khách (Guest)")
+    GUEST("Khách")
 }
 
 data class UserAccount(
     val id: String = UUID.randomUUID().toString(),
-    val username: String,
-    val passwordHash: String,
-    val displayName: String,
+    val username: String = "",
+    val passwordHash: String = "",
+    val displayName: String = "",
     val role: UserRole = UserRole.USER,
     val isBanned: Boolean = false,
+    val isChatBanned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
 
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
-    val senderId: String,
-    val senderName: String,
-    val senderRole: UserRole,
-    val content: String,
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderRole: UserRole = UserRole.USER,
+    val content: String = "",
     val timestamp: Long = System.currentTimeMillis(),
-    val isPinned: Boolean = false,
-    val isDeleted: Boolean = false
+    val isPinned: Boolean = false
 )
 
 data class CalendarEvent(
     val id: String = UUID.randomUUID().toString(),
-    val title: String,
-    val dateIso: String, // yyyy-MM-dd
-    val time: String = "08:00",
+    val title: String = "",
+    val dateStr: String = "", // yyyy-MM-dd
+    val timeStr: String = "08:00",
     val note: String = "",
-    val hasReminder: Boolean = true
+    val colorHex: Long = 0xFF0D9488
 )
 
-enum class TransactionType { INCOME, EXPENSE }
+enum class TransactionType(val label: String) {
+    INCOME("Khoản Thu"),
+    EXPENSE("Khoản Chi")
+}
 
 data class BudgetTransaction(
     val id: String = UUID.randomUUID().toString(),
-    val title: String,
-    val amount: Long,
-    val category: String,
-    val type: TransactionType,
-    val dateIso: String
+    val title: String = "",
+    val amount: Long = 0L,
+    val type: TransactionType = TransactionType.EXPENSE,
+    val category: String = "Ăn uống",
+    val dateStr: String = "", // yyyy-MM-dd
+    val timestamp: Long = System.currentTimeMillis()
 )
 
 data class AlarmItem(
-    val id: Int = (System.currentTimeMillis() % 100000).toInt(),
-    val hour: Int,
-    val minute: Int,
-    val label: String,
+    val id: String = UUID.randomUUID().toString(),
+    val hour: Int = 7,
+    val minute: Int = 0,
+    val label: String = "Báo thức",
     val isEnabled: Boolean = true,
-    val repeatDays: List<Int> = emptyList(), // 1=T2 .. 7=CN
-    val vibrate: Boolean = true
+    val repeatDays: String = "Hàng ngày"
 )
