@@ -32,8 +32,8 @@ data class ChatMessage(
 data class CalendarEvent(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "",
-    val dateStr: String = "", // yyyy-MM-dd
-    val timeStr: String = "08:00",
+    val dateIso: String = "", // yyyy-MM-dd
+    val time: String = "08:00",
     val note: String = "",
     val colorHex: Long = 0xFF0D9488
 )
@@ -55,9 +55,9 @@ data class BudgetTransaction(
 
 data class AlarmItem(
     val id: String = UUID.randomUUID().toString(),
-    val label: String = "Báo thức",
     val hour: Int = 7,
     val minute: Int = 0,
+    val label: String = "Báo thức",
     val isEnabled: Boolean = true,
     val vibrate: Boolean = true,
     val repeatDays: String = "Hàng ngày"
