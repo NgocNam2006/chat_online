@@ -78,7 +78,7 @@ fun AdminDashboardScreen(
                         color = Color(0xFF0F172A)
                     )
                     Text(
-                        text = "Quản trị tài khoản & phòng Chat Tổng thời gian thực",
+                        text = "Quản trị tài khoản, Guest & phòng Chat Tổng",
                         fontSize = 13.sp,
                         color = Color(0xFF64748B)
                     )
@@ -99,9 +99,10 @@ fun AdminDashboardScreen(
         }
 
         item {
+            val guestCount = users.count { it.role == UserRole.GUEST }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(
-                    title = "Thành viên Cloud",
+                    title = "Tài khoản (${guestCount} Guest)",
                     value = "${users.size}",
                     icon = Icons.Default.Group,
                     color = EmeraldPrimary,
@@ -352,7 +353,7 @@ fun AdminDashboardScreen(
 
         item {
             Text(
-                text = "Danh sách tài khoản Online (${users.size})",
+                text = "Danh sách tài khoản & Guest (${users.size})",
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
                 color = Color(0xFF0F172A)
@@ -361,6 +362,13 @@ fun AdminDashboardScreen(
 
         items(users, key = { it.id }) { user ->
             val isSelfOrRootAdmin = user.username.equals("admin", ignoreCase = true) || user.id == currentUser.id
+            val isGuest = user.role == UserRole.GUEST
+            val badgeColor = when (user.role) {
+                UserRole.ADMIN -> DangerRed
+                UserRole.GUEST -> AmberAccent
+                UserRole.USER -> EmeraldPrimary
+            }
+
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -382,17 +390,20 @@ fun AdminDashboardScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
-                                color = if (user.role == UserRole.ADMIN) DangerRed.copy(alpha = 0.12f)
-                                else EmeraldPrimary.copy(alpha = 0.12f),
+                                color = badgeColor.copy(alpha = 0.14f),
                                 shape = RoundedCornerShape(6.dp)
                             ) {
                                 Text(
                                     text = user.role.name,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (user.role == UserRole.ADMIN) DangerRed else EmeraldPrimary,
+                                    color = badgeColor,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
+                            }
+                            if (user.isChatBanned) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("CẤM CHAT", color = Color(0xFFD97706), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                             if (user.isBanned) {
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -407,24 +418,50 @@ fun AdminDashboardScreen(
                     }
 
                     Row {
-                        IconButton(onClick = { resetTargetUser = user }) {
-                            Icon(
-                                Icons.Default.Key,
-                                contentDescription = "Đổi mật khẩu",
-                                tint = Color(0xFF0284C7)
-                            )
+                        // Đổi mật khẩu (áp dụng cho tài khoản đăng ký & bản thân Admin, bỏ qua Guest)
+                        if (!isGuest) {
+                            IconButton(onClick = { resetTargetUser = user }) {
+                                Icon(
+                                    Icons.Default.Key,
+                                    contentDescription = "Đổi mật khẩu",
+                                    tint = Color(0xFF0284C7)
+                                )
+                            }
                         }
 
                         if (!isSelfOrRootAdmin) {
+                            // Nút Cấm chat / Mở chat (áp dụng cho cả USER và GUEST)
                             IconButton(onClick = {
-                                scope.launch { storage.toggleUserRoleOnline(user.id, user.role) }
+                                scope.launch {
+                                    storage.toggleUserChatBanOnline(user.id, user.isChatBanned)
+                                    Toast.makeText(
+                                        context,
+                                        if (!user.isChatBanned) "Đã cấm chat ${user.displayName}" else "Đã mở chat cho ${user.displayName}",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }) {
                                 Icon(
-                                    Icons.Default.AdminPanelSettings,
-                                    contentDescription = "Đổi quyền Admin/User",
-                                    tint = AmberAccent
+                                    imageVector = if (user.isChatBanned) Icons.Default.VoiceOverOff else Icons.Default.RecordVoiceOver,
+                                    contentDescription = if (user.isChatBanned) "Mở chat" else "Cấm chat",
+                                    tint = if (user.isChatBanned) DangerRed else Color(0xFF0284C7)
                                 )
                             }
+
+                            // Nút Đổi quyền Admin/User (chỉ áp dụng cho tài khoản đăng ký)
+                            if (!isGuest) {
+                                IconButton(onClick = {
+                                    scope.launch { storage.toggleUserRoleOnline(user.id, user.role) }
+                                }) {
+                                    Icon(
+                                        Icons.Default.AdminPanelSettings,
+                                        contentDescription = "Đổi quyền Admin/User",
+                                        tint = AmberAccent
+                                    )
+                                }
+                            }
+
+                            // Nút Khóa / Mở khóa truy cập ứng dụng (áp dụng cho cả USER và GUEST)
                             IconButton(onClick = {
                                 scope.launch { storage.toggleUserBanOnline(user.id, user.isBanned) }
                             }) {
@@ -434,6 +471,8 @@ fun AdminDashboardScreen(
                                     tint = if (user.isBanned) EmeraldPrimary else DangerRed
                                 )
                             }
+
+                            // Nút Xóa bản ghi khỏi danh sách
                             IconButton(onClick = {
                                 scope.launch { storage.deleteUserRecordOnline(user.id) }
                             }) {
