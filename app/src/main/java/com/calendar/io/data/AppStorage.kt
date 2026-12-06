@@ -6,6 +6,7 @@ import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.channels.awaitClose
@@ -13,6 +14,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import java.security.MessageDigest
+
+data class MaintenanceState(
+    val isEnabled: Boolean = false,
+    val message: String = "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!"
+)
 
 class AppStorage(private val context: Context) {
     private val prefs = context.getSharedPreferences("lich_ngan_sach_v3_prefs", Context.MODE_PRIVATE)
@@ -46,12 +52,16 @@ class AppStorage(private val context: Context) {
         if (cleanUser.length < 3) return Result.failure(Exception("Tên đăng nhập tối thiểu 3 ký tự"))
         if (password.length < 6) return Result.failure(Exception("Mật khẩu Firebase yêu cầu tối thiểu 6 ký tự"))
 
+        val isRootAdmin = cleanUser.equals("admin", ignoreCase = true)
+        if (!isRootAdmin && isMaintenanceActiveNow()) {
+            return Result.failure(Exception("Máy chủ đang bảo trì, tạm ngưng đăng ký mới!"))
+        }
+
         return try {
             val email = toSyntheticEmail(cleanUser)
             val authRes = firebaseAuth.createUserWithEmailAndPassword(email, password).await()
             val uid = authRes.user?.uid ?: return Result.failure(Exception("Không lấy được UID"))
 
-            val isRootAdmin = cleanUser.equals("admin", ignoreCase = true)
             val account = UserAccount(
                 id = uid,
                 username = cleanUser,
@@ -131,6 +141,12 @@ class AppStorage(private val context: Context) {
                 return Result.failure(Exception("Tài khoản của bạn đã bị Quản trị viên khóa!"))
             }
 
+            if (account.role != UserRole.ADMIN && isMaintenanceActiveNow()) {
+                val msg = getMaintenanceMessageNow()
+                firebaseAuth.signOut()
+                return Result.failure(Exception("Bảo trì máy chủ: $msg"))
+            }
+
             setCurrentSession(account)
             Result.success(account)
         } catch (e: Exception) {
@@ -140,6 +156,10 @@ class AppStorage(private val context: Context) {
 
     suspend fun loginAsGuestOnline(): Result<UserAccount> {
         val firebaseAuth = auth ?: return Result.failure(Exception("Chưa cấu hình máy chủ Firebase Online"))
+        if (isMaintenanceActiveNow()) {
+            val msg = getMaintenanceMessageNow()
+            return Result.failure(Exception("Bảo trì máy chủ: $msg"))
+        }
         return try {
             val res = firebaseAuth.signInAnonymously().await()
             val uid = res.user?.uid ?: "guest_${(1000..9999).random()}"
@@ -281,7 +301,7 @@ class AppStorage(private val context: Context) {
         batch.commit().await()
     }
 
-    // --- ADMIN REALTIME DASHBOARD ---
+    // --- ADMIN REALTIME DASHBOARD & SERVER MAINTENANCE ---
     fun observeAllUsers(): Flow<List<UserAccount>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
@@ -339,7 +359,58 @@ class AppStorage(private val context: Context) {
 
     suspend fun setSystemAnnouncementOnline(text: String) {
         db?.collection("system")?.document("config")
-            ?.set(hashMapOf("announcement" to text.trim()))?.await()
+            ?.set(hashMapOf("announcement" to text.trim()), SetOptions.merge())?.await()
+    }
+
+    fun observeMaintenanceState(): Flow<MaintenanceState> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(MaintenanceState())
+            close()
+            return@callbackFlow
+        }
+        val listener = firestore.collection("system").document("config")
+            .addSnapshotListener { snap, _ ->
+                val enabled = snap?.getBoolean("maintenanceEnabled") ?: false
+                val msg = snap?.getString("maintenanceMessage")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!"
+                trySend(MaintenanceState(isEnabled = enabled, message = msg))
+            }
+        awaitClose { listener.remove() }
+    }
+
+    suspend fun setMaintenanceStateOnline(enabled: Boolean, message: String) {
+        val cleanMsg = message.trim().ifEmpty {
+            "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!"
+        }
+        db?.collection("system")?.document("config")
+            ?.set(
+                hashMapOf(
+                    "maintenanceEnabled" to enabled,
+                    "maintenanceMessage" to cleanMsg
+                ),
+                SetOptions.merge()
+            )?.await()
+    }
+
+    private suspend fun isMaintenanceActiveNow(): Boolean {
+        return try {
+            val snap = db?.collection("system")?.document("config")?.get()?.await()
+            snap?.getBoolean("maintenanceEnabled") ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun getMaintenanceMessageNow(): String {
+        return try {
+            val snap = db?.collection("system")?.document("config")?.get()?.await()
+            snap?.getString("maintenanceMessage")?.takeIf { it.isNotBlank() }
+                ?: "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!"
+        } catch (_: Exception) {
+            "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!"
+        }
     }
 
     // --- USER SCOPED DATA ---
