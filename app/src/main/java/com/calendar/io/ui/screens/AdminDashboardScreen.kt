@@ -407,16 +407,14 @@ fun AdminDashboardScreen(
                     }
 
                     Row {
-                        // Nút đổi mật khẩu hiển thị cho cả bản thân Admin lẫn thành viên
                         IconButton(onClick = { resetTargetUser = user }) {
                             Icon(
                                 Icons.Default.Key,
-                                contentDescription = if (user.id == currentUser.id) "Đổi mật khẩu bản thân" else "Đổi mật khẩu thành viên",
+                                contentDescription = "Đổi mật khẩu",
                                 tint = Color(0xFF0284C7)
                             )
                         }
 
-                        // Chỉ hiện nút đổi quyền, khóa, xóa cho tài khoản khác (tránh tự khóa/xóa chính mình)
                         if (!isSelfOrRootAdmin) {
                             IconButton(onClick = {
                                 scope.launch { storage.toggleUserRoleOnline(user.id, user.role) }
@@ -448,41 +446,23 @@ fun AdminDashboardScreen(
         }
     }
 
-    // Hộp thoại đổi mật khẩu (tự động nhận diện nếu là bản thân Admin sẽ đổi trực tiếp trên Firebase Auth)
+    // Hộp thoại đổi mật khẩu: chỉ cần nhập mật khẩu mới (bỏ qua mật khẩu cũ)
     if (resetTargetUser != null) {
         val target = resetTargetUser!!
-        val isSelf = target.id == currentUser.id
-        var currentPassInput by remember { mutableStateOf("") }
         var newPassInput by remember { mutableStateOf("") }
         var passVisible by remember { mutableStateOf(false) }
         var isUpdating by remember { mutableStateOf(false) }
 
         AlertDialog(
             onDismissRequest = { if (!isUpdating) resetTargetUser = null },
-            title = {
-                Text(if (isSelf) "Đổi mật khẩu bản thân" else "Đổi mật khẩu: ${target.displayName}")
-            },
+            title = { Text("Đổi mật khẩu: ${target.displayName}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (isSelf) {
-                            "Nhập mật khẩu hiện tại và mật khẩu mới cho tài khoản @${target.username}:"
-                        } else {
-                            "Tài khoản: @${target.username}. Nhập mật khẩu mới để cấp lại cho thành viên này:"
-                        },
+                        text = "Tài khoản: @${target.username}. Nhập trực tiếp mật khẩu mới:",
                         fontSize = 13.sp,
                         color = Color(0xFF64748B)
                     )
-                    if (isSelf) {
-                        OutlinedTextField(
-                            value = currentPassInput,
-                            onValueChange = { currentPassInput = it },
-                            label = { Text("Mật khẩu hiện tại") },
-                            visualTransformation = if (passVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                     OutlinedTextField(
                         value = newPassInput,
                         onValueChange = { newPassInput = it },
@@ -507,17 +487,12 @@ fun AdminDashboardScreen(
                     onClick = {
                         isUpdating = true
                         scope.launch {
-                            val res = if (isSelf) {
-                                storage.changePasswordOnline(currentPassInput, newPassInput.trim())
-                            } else {
-                                storage.adminSetUserPasswordOnline(target.id, newPassInput.trim())
-                            }
+                            val res = storage.adminSetUserPasswordOnline(target.id, newPassInput.trim())
                             isUpdating = false
                             res.onSuccess {
                                 Toast.makeText(
                                     context,
-                                    if (isSelf) "Đã đổi mật khẩu của bạn thành công!"
-                                    else "Đã cấp mật khẩu mới cho @${target.username}",
+                                    "Đã cập nhật mật khẩu mới cho @${target.username}",
                                     Toast.LENGTH_SHORT
                                 ).show()
                                 resetTargetUser = null
