@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.MaintenanceState
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.screens.*
@@ -41,6 +42,18 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val storage = remember { AppStorage(context) }
                 var currentUser by remember { mutableStateOf(storage.getCurrentSession()) }
+                val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
+                var maintenancePopupMessage by remember { mutableStateOf<String?>(null) }
+
+                // Khi Admin bật bảo trì: tự động đăng xuất user/guest ra cổng đăng nhập và hiện thông báo
+                LaunchedEffect(maintenanceState.isEnabled, maintenanceState.message, currentUser) {
+                    val user = currentUser
+                    if (maintenanceState.isEnabled && user != null && user.role != UserRole.ADMIN) {
+                        maintenancePopupMessage = maintenanceState.message
+                        storage.logout()
+                        currentUser = null
+                    }
+                }
 
                 if (currentUser == null) {
                     AuthScreen(
@@ -55,6 +68,38 @@ class MainActivity : ComponentActivity() {
                         onLogout = {
                             storage.logout()
                             currentUser = null
+                        }
+                    )
+                }
+
+                // Hộp thoại thông báo bảo trì kèm nút "OK" ở ngoài cổng đăng nhập
+                if (maintenancePopupMessage != null) {
+                    AlertDialog(
+                        onDismissRequest = { maintenancePopupMessage = null },
+                        icon = {
+                            Icon(
+                                Icons.Default.Engineering,
+                                contentDescription = null,
+                                tint = DangerRed,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        },
+                        title = {
+                            Text(
+                                text = "Thông báo bảo trì máy chủ",
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Text(text = maintenancePopupMessage!!)
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = { maintenancePopupMessage = null },
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                            ) {
+                                Text("OK", fontWeight = FontWeight.Bold)
+                            }
                         }
                     )
                 }
@@ -89,6 +134,14 @@ fun MainAppScaffold(
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
+    var dismissedBannerText by remember { mutableStateOf<String?>(null) }
+
+    // Tự động hiện lại nếu Admin đổi sang nội dung thông báo mới
+    LaunchedEffect(announcement) {
+        if (announcement != dismissedBannerText) {
+            dismissedBannerText = null
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -133,18 +186,37 @@ fun MainAppScaffold(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
                 )
 
-                if (announcement.isNotBlank()) {
+                if (announcement.isNotBlank() && announcement != dismissedBannerText) {
                     Surface(
                         color = Color(0xFFFEF3C7),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "📢 $announcement",
-                            color = Color(0xFF92400E),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "📢 $announcement",
+                                color = Color(0xFF92400E),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { dismissedBannerText = announcement },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Ẩn thông báo",
+                                    tint = Color(0xFF92400E),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
