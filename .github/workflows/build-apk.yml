@@ -21,20 +21,29 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew || true
-
-      - name: Initialize Gradle Wrapper if missing
+      - name: Find Project Root & Build Debug APK
         run: |
+          PROJECT_DIR=$(find . -maxdepth 3 -name "settings.gradle.kts" -o -name "settings.gradle" | head -n 1 | xargs dirname)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Không tìm thấy file settings.gradle.kts trong repository!"
+            ls -la
+            exit 1
+          fi
+          echo "Detected project directory: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+
           if [ ! -f "gradlew" ]; then
             gradle wrapper --gradle-version 8.5
           fi
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+          mkdir -p "$GITHUB_WORKSPACE/output_apk"
+          find . -path "*/build/outputs/apk/debug/*.apk" -exec cp {} "$GITHUB_WORKSPACE/output_apk/app-debug.apk" \;
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LichNganSach-Online-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: output_apk/app-debug.apk
+          
