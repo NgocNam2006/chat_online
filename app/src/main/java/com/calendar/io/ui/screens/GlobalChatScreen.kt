@@ -58,7 +58,6 @@ fun GlobalChatScreen(
             .fillMaxSize()
             .background(Color(0xFFF1F5F9))
     ) {
-        // Tin nhắn ghim
         if (pinnedMessages.isNotEmpty()) {
             val latestPinned = pinnedMessages.last()
             Surface(
@@ -83,7 +82,6 @@ fun GlobalChatScreen(
             }
         }
 
-        // Danh sách tin nhắn
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -107,7 +105,6 @@ fun GlobalChatScreen(
             }
         }
 
-        // Thanh nhập tin nhắn hoặc thông báo bị cấm chat
         Surface(
             color = Color.White,
             shadowElevation = 6.dp
@@ -159,7 +156,10 @@ fun GlobalChatScreen(
                                 }
                             }
                         },
-                        colors = IconButtonDefaults.filledIconColors(containerColor = EmeraldPrimary),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = EmeraldPrimary,
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gửi", tint = Color.White)
