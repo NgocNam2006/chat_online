@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
                     MainAppScaffold(
                         storage = storage,
                         currentUser = currentUser!!,
+                        onUserUpdated = { updated -> currentUser = updated },
                         onLogout = {
                             storage.logout()
                             currentUser = null
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
 fun MainAppScaffold(
     storage: AppStorage,
     currentUser: UserAccount,
+    onUserUpdated: (UserAccount) -> Unit,
     onLogout: () -> Unit
 ) {
     val isAdmin = currentUser.role == UserRole.ADMIN
@@ -78,6 +80,7 @@ fun MainAppScaffold(
             add(NavTabItem("alarm", "Báo thức", Icons.Default.Alarm))
             add(NavTabItem("video", "Tải video", Icons.Default.VideoLibrary))
             add(NavTabItem("donate", "Donate", Icons.Default.Favorite))
+            add(NavTabItem("settings", "Cài đặt", Icons.Default.Settings))
             if (isAdmin) {
                 add(NavTabItem("admin", "Admin", Icons.Default.AdminPanelSettings))
             }
@@ -159,7 +162,7 @@ fun MainAppScaffold(
                         label = {
                             Text(
                                 text = item.label,
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
                                 maxLines = 1
                             )
                         },
@@ -182,6 +185,12 @@ fun MainAppScaffold(
                 "alarm" -> AlarmScreen(storage = storage, userId = currentUser.id)
                 "video" -> DownloaderScreen()
                 "donate" -> DonateScreen()
+                "settings" -> SettingsScreen(
+                    storage = storage,
+                    currentUser = currentUser,
+                    onUserUpdated = onUserUpdated,
+                    onLogout = onLogout
+                )
                 "admin" -> if (isAdmin) {
                     AdminDashboardScreen(storage = storage, currentUser = currentUser)
                 }
