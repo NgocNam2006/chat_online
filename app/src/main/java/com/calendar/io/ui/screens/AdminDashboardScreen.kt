@@ -1,10 +1,12 @@
 package com.calendar.io.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -13,7 +15,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
@@ -30,10 +34,12 @@ fun AdminDashboardScreen(
     storage: AppStorage,
     currentUser: UserAccount
 ) {
+    val context = LocalContext.current
     val users by storage.observeAllUsers().collectAsState(initial = emptyList())
     val chatMessages by storage.observeGlobalChat().collectAsState(initial = emptyList())
     val liveBanner by storage.observeSystemAnnouncement().collectAsState(initial = "")
     val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
+    val savedZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
     var announcementInput by remember(liveBanner) { mutableStateOf(liveBanner) }
     var savedBannerToast by remember { mutableStateOf(false) }
@@ -41,6 +47,11 @@ fun AdminDashboardScreen(
     var maintEnabled by remember(maintenanceState.isEnabled) { mutableStateOf(maintenanceState.isEnabled) }
     var maintMessageInput by remember(maintenanceState.message) { mutableStateOf(maintenanceState.message) }
     var savedMaintToast by remember { mutableStateOf(false) }
+
+    var zaloPhoneInput by remember(savedZaloPhone) { mutableStateOf(savedZaloPhone) }
+    var savedZaloToast by remember { mutableStateOf(false) }
+
+    var resetTargetUser by remember { mutableStateOf<UserAccount?>(null) }
 
     val scope = rememberCoroutineScope()
 
@@ -101,6 +112,66 @@ fun AdminDashboardScreen(
                     color = Color(0xFF2563EB),
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        // Khối Số điện thoại Zalo hỗ trợ của Admin
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.SupportAgent, contentDescription = null, tint = Color(0xFF0284C7))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Số điện thoại Zalo của Admin",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Thành viên bấm 'Quên mật khẩu' ở cổng đăng nhập hoặc cài đặt sẽ chuyển thẳng sang Zalo này.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF64748B)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = zaloPhoneInput,
+                        onValueChange = { zaloPhoneInput = it.filter { ch -> ch.isDigit() }; savedZaloToast = false },
+                        label = { Text("SĐT Zalo (vd: 0912345678)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (savedZaloToast) "Đã lưu số Zalo Admin!" else "Đang dùng: ${savedZaloPhone.ifEmpty { "Chưa cài đặt" }}",
+                            fontSize = 12.sp,
+                            color = if (savedZaloToast) EmeraldPrimary else Color.Gray
+                        )
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    storage.setAdminZaloPhoneOnline(zaloPhoneInput)
+                                    savedZaloToast = true
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                        ) {
+                            Text("Lưu SĐT Zalo")
+                        }
+                    }
+                }
             }
         }
 
@@ -334,6 +405,13 @@ fun AdminDashboardScreen(
 
                     if (!user.username.equals("admin", ignoreCase = true) && user.id != currentUser.id) {
                         Row {
+                            IconButton(onClick = { resetTargetUser = user }) {
+                                Icon(
+                                    Icons.Default.Key,
+                                    contentDescription = "Đổi mật khẩu thành viên",
+                                    tint = Color(0xFF0284C7)
+                                )
+                            }
                             IconButton(onClick = {
                                 scope.launch { storage.toggleUserRoleOnline(user.id, user.role) }
                             }) {
@@ -362,6 +440,67 @@ fun AdminDashboardScreen(
                 }
             }
         }
+    }
+
+    // Hộp thoại Admin đổi mật khẩu cho thành viên
+    if (resetTargetUser != null) {
+        val target = resetTargetUser!!
+        var newPassInput by remember { mutableStateOf("") }
+        var isUpdating by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isUpdating) resetTargetUser = null },
+            title = { Text("Đổi mật khẩu: ${target.displayName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Tài khoản: @${target.username}. Nhập mật khẩu mới để cấp lại cho thành viên này:",
+                        fontSize = 13.sp,
+                        color = Color(0xFF64748B)
+                    )
+                    OutlinedTextField(
+                        value = newPassInput,
+                        onValueChange = { newPassInput = it },
+                        label = { Text("Mật khẩu mới (tối thiểu 6 ký tự)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isUpdating,
+                    onClick = {
+                        isUpdating = true
+                        scope.launch {
+                            val res = storage.adminSetUserPasswordOnline(target.id, newPassInput.trim())
+                            isUpdating = false
+                            res.onSuccess {
+                                Toast.makeText(
+                                    context,
+                                    "Đã cấp mật khẩu mới cho @${target.username}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                resetTargetUser = null
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Lỗi đổi mật khẩu", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                ) {
+                    Text("Lưu mật khẩu")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isUpdating,
+                    onClick = { resetTargetUser = null }
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
     }
 }
 
