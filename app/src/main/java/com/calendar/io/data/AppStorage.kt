@@ -154,7 +154,6 @@ class AppStorage(private val context: Context) {
                 val authRes = firebaseAuth.signInWithEmailAndPassword(email, password).await()
                 uid = authRes.user?.uid
             } catch (authEx: Exception) {
-                // Kiểm tra xem Admin có vừa đặt mật khẩu cấp lại cho user này trên Firestore không
                 val querySnap = firestore.collection("users")
                     .whereEqualTo("username", cleanUser)
                     .limit(1)
@@ -163,7 +162,6 @@ class AppStorage(private val context: Context) {
                 val doc = querySnap.documents.firstOrNull()
                 val adminResetPass = doc?.getString("adminResetPassword")
                 if (doc != null && !adminResetPass.isNullOrEmpty() && adminResetPass == password) {
-                    // Xóa mật khẩu cũ trên Auth nếu có thể bằng cách tạo mới hoặc báo user
                     uid = doc.id
                 } else {
                     throw authEx
@@ -216,7 +214,6 @@ class AppStorage(private val context: Context) {
                 return Result.failure(Exception("Bảo trì máy chủ: $msg"))
             }
 
-            // Nếu user đăng nhập thành công và có lệnh đổi pass từ Admin đang chờ -> tự động cập nhật sang Firebase Auth
             val pendingPass = snap.getString("pendingNewPassword")
             if (!pendingPass.isNullOrEmpty() && firebaseAuth.currentUser != null) {
                 try {
@@ -302,12 +299,27 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    // Admin đổi mật khẩu cho thành viên
+    // Admin đổi mật khẩu trực tiếp (không cần mật khẩu cũ)
     suspend fun adminSetUserPasswordOnline(userId: String, newPassword: String): Result<Unit> {
         if (newPassword.length < 6) {
             return Result.failure(Exception("Mật khẩu mới yêu cầu tối thiểu 6 ký tự"))
         }
         return try {
+            val currentFirebaseUser = auth?.currentUser
+            if (currentFirebaseUser != null && currentFirebaseUser.uid == userId) {
+                try {
+                    currentFirebaseUser.updatePassword(newPassword).await()
+                    db?.collection("users")?.document(userId)?.update(
+                        mapOf(
+                            "adminResetPassword" to null,
+                            "pendingNewPassword" to null
+                        )
+                    )?.await()
+                    return Result.success(Unit)
+                } catch (_: Exception) {
+                }
+            }
+
             db?.collection("users")?.document(userId)?.update(
                 mapOf(
                     "adminResetPassword" to newPassword,
