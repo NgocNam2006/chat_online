@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.MaintenanceState
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.theme.AmberAccent
@@ -32,9 +33,15 @@ fun AdminDashboardScreen(
     val users by storage.observeAllUsers().collectAsState(initial = emptyList())
     val chatMessages by storage.observeGlobalChat().collectAsState(initial = emptyList())
     val liveBanner by storage.observeSystemAnnouncement().collectAsState(initial = "")
+    val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
 
     var announcementInput by remember(liveBanner) { mutableStateOf(liveBanner) }
     var savedBannerToast by remember { mutableStateOf(false) }
+
+    var maintEnabled by remember(maintenanceState.isEnabled) { mutableStateOf(maintenanceState.isEnabled) }
+    var maintMessageInput by remember(maintenanceState.message) { mutableStateOf(maintenanceState.message) }
+    var savedMaintToast by remember { mutableStateOf(false) }
+
     val scope = rememberCoroutineScope()
 
     LazyColumn(
@@ -97,6 +104,103 @@ fun AdminDashboardScreen(
             }
         }
 
+        // Khối Bảo trì máy chủ
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (maintEnabled) Color(0xFFFEF2F2) else Color.White
+                ),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                Icons.Default.Engineering,
+                                contentDescription = null,
+                                tint = if (maintEnabled) DangerRed else AmberAccent
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Bảo trì máy chủ",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = if (maintEnabled) DangerRed else Color(0xFF0F172A)
+                                )
+                                Text(
+                                    text = if (maintEnabled) "ĐANG BẬT: Thành viên & Guest bị đẩy ra cổng đăng nhập"
+                                    else "Tắt: Mọi thành viên truy cập bình thường",
+                                    fontSize = 11.sp,
+                                    color = if (maintEnabled) DangerRed else Color.Gray
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = maintEnabled,
+                            onCheckedChange = { checked ->
+                                maintEnabled = checked
+                                savedMaintToast = false
+                                scope.launch {
+                                    storage.setMaintenanceStateOnline(checked, maintMessageInput)
+                                    savedMaintToast = true
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = DangerRed
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = maintMessageInput,
+                        onValueChange = { maintMessageInput = it; savedMaintToast = false },
+                        label = { Text("Thông báo bảo trì riêng gửi tới thành viên") },
+                        placeholder = { Text("Nhập lý do hoặc thời gian dự kiến hoàn tất...") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        minLines = 2
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (savedMaintToast) "Đã cập nhật trạng thái bảo trì!" else "Chỉ Admin vẫn ở lại được trong app",
+                            fontSize = 12.sp,
+                            color = if (savedMaintToast) EmeraldPrimary else Color.Gray
+                        )
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    storage.setMaintenanceStateOnline(maintEnabled, maintMessageInput)
+                                    savedMaintToast = true
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (maintEnabled) DangerRed else EmeraldPrimary
+                            )
+                        ) {
+                            Text("Lưu bảo trì")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Khối Live Banner
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
