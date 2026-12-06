@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
@@ -123,7 +125,6 @@ fun MainAppScaffold(
             add(NavTabItem("budget", "Ngân sách", Icons.Default.AccountBalanceWallet))
             add(NavTabItem("chat", "Chat Tổng", Icons.Default.Forum))
             add(NavTabItem("alarm", "Báo thức", Icons.Default.Alarm))
-            add(NavTabItem("video", "Tải video", Icons.Default.VideoLibrary))
             add(NavTabItem("donate", "Donate", Icons.Default.Favorite))
             add(NavTabItem("settings", "Cài đặt", Icons.Default.Settings))
             if (isAdmin) {
@@ -230,12 +231,22 @@ fun MainAppScaffold(
                     NavigationBarItem(
                         selected = selectedTabIndex == index,
                         onClick = { selectedTabIndex = index },
-                        icon = { Icon(item.icon, contentDescription = item.label) },
+                        icon = {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        },
                         label = {
                             Text(
                                 text = item.label,
-                                fontSize = 9.sp,
-                                maxLines = 1
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                softWrap = true,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         alwaysShowLabel = true
@@ -255,7 +266,6 @@ fun MainAppScaffold(
                 "budget" -> BudgetScreen(storage = storage, userId = currentUser.id)
                 "chat" -> GlobalChatScreen(storage = storage, currentUser = currentUser)
                 "alarm" -> AlarmScreen(storage = storage, userId = currentUser.id)
-                "video" -> DownloaderScreen()
                 "donate" -> DonateScreen()
                 "settings" -> SettingsScreen(
                     storage = storage,
