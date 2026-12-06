@@ -13,16 +13,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
-import com.calendar.io.data.FirebaseConfig
 import com.calendar.io.model.UserAccount
-import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.EmeraldPrimary
 import kotlinx.coroutines.launch
 
@@ -31,11 +28,7 @@ fun AuthScreen(
     storage: AppStorage,
     onAuthSuccess: (UserAccount) -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    var isFirebaseConnected by remember { mutableStateOf(storage.isFirebaseReady) }
-    var showServerSetupDialog by remember { mutableStateOf(false) }
 
     var isRegisterMode by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
@@ -70,36 +63,6 @@ fun AuthScreen(
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Server Status Pill
-                Surface(
-                    onClick = { showServerSetupDialog = true },
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isFirebaseConnected) EmeraldPrimary.copy(alpha = 0.12f)
-                    else AmberAccent.copy(alpha = 0.15f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            if (isFirebaseConnected) Icons.Default.CloudDone else Icons.Default.CloudOff,
-                            contentDescription = null,
-                            tint = if (isFirebaseConnected) EmeraldPrimary else AmberAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isFirebaseConnected) "Firebase Online: Đã kết nối (Chạm để sửa)"
-                            else "Chưa kết nối Server • Chạm để nhập Firebase Key",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isFirebaseConnected) EmeraldPrimary else Color(0xFF92400E)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = EmeraldPrimary.copy(alpha = 0.12f),
@@ -181,7 +144,7 @@ fun AuthScreen(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it; errorMessage = null },
-                    label = { Text("Tên đăng nhập (vd: admin hoặc nam123)") },
+                    label = { Text("Tên đăng nhập") },
                     leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -223,10 +186,6 @@ fun AuthScreen(
 
                 Button(
                     onClick = {
-                        if (!isFirebaseConnected) {
-                            showServerSetupDialog = true
-                            return@Button
-                        }
                         isLoading = true
                         errorMessage = null
                         scope.launch {
@@ -264,10 +223,6 @@ fun AuthScreen(
 
                 OutlinedButton(
                     onClick = {
-                        if (!isFirebaseConnected) {
-                            showServerSetupDialog = true
-                            return@OutlinedButton
-                        }
                         isLoading = true
                         errorMessage = null
                         scope.launch {
@@ -288,67 +243,7 @@ fun AuthScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Vào nhanh với chế độ Khách (Guest)", fontWeight = FontWeight.SemiBold)
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Mẹo: Đăng ký tài khoản với username là admin để tự động kích hoạt quyền Admin Dashboard.",
-                    fontSize = 11.sp,
-                    color = Color(0xFF64748B)
-                )
             }
         }
-    }
-
-    if (showServerSetupDialog) {
-        val saved = remember { FirebaseConfig.getSavedConfig(context) }
-        var apiKey by remember { mutableStateOf(saved.first) }
-        var appId by remember { mutableStateOf(saved.second) }
-        var projectId by remember { mutableStateOf(saved.third) }
-
-        AlertDialog(
-            onDismissRequest = { showServerSetupDialog = false },
-            title = { Text("Kết nối Firebase Project") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Lấy 3 thông số này trong Firebase Console -> Project Settings -> Your apps:",
-                        fontSize = 12.sp,
-                        color = Color.Gray
-                    )
-                    OutlinedTextField(
-                        value = projectId,
-                        onValueChange = { projectId = it },
-                        label = { Text("Project ID (vd: lich-ngan-sach)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = appId,
-                        onValueChange = { appId = it },
-                        label = { Text("App ID (1:xxx:android:xxx)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        label = { Text("Web/Android API Key (AIzaSy...)") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val ok = FirebaseConfig.saveRuntimeConfig(context, apiKey, appId, projectId)
-                    isFirebaseConnected = ok
-                    showServerSetupDialog = false
-                }) {
-                    Text("Kết nối ngay")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showServerSetupDialog = false }) {
-                    Text("Đóng")
-                }
-            }
-        )
     }
 }
