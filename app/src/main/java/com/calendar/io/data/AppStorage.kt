@@ -625,4 +625,47 @@ class AppStorage(private val context: Context) {
             ctx.startActivity(intent)
         }
     }
+
+    // ==================== HÀM TƯƠNG THÍCH CHO ADMIN DASHBOARD ====================
+
+    suspend fun setAdminZaloPhoneOnline(phone: String) {
+        updateAdminZaloPhoneOnline(phone)
+    }
+
+    suspend fun setMaintenanceStateOnline(enabled: Boolean, message: String) {
+        updateMaintenanceStateOnline(enabled, message)
+    }
+
+    suspend fun setSystemAnnouncementOnline(text: String) {
+        updateSystemAnnouncementOnline(text)
+    }
+
+    suspend fun clearAllChatOnline() {
+        clearAllChatMessagesOnline()
+    }
+
+    suspend fun toggleUserChatBanOnline(userId: String, currentMuted: Boolean) {
+        toggleChatMuteUserOnline(userId, currentMuted)
+    }
+
+    suspend fun toggleUserRoleOnline(userId: String, newRole: UserRole) {
+        setUserRoleOnline(userId, newRole)
+    }
+
+    suspend fun toggleUserRoleOnline(user: UserAccount) {
+        val nextRole = if (user.role == UserRole.ADMIN) UserRole.USER else UserRole.ADMIN
+        setUserRoleOnline(user.id, nextRole)
+    }
+
+    suspend fun toggleUserBanOnline(userId: String, currentBanned: Boolean) {
+        toggleBanUserOnline(userId, currentBanned)
+    }
+
+    suspend fun deleteUserRecordOnline(userId: String) {
+        deleteUserOnline(userId)
+    }
+
+    suspend fun adminSetUserPasswordOnline(userId: String, newPassword: String): Result<Unit> {
+        return resetUserPasswordByAdminOnline(userId, newPassword)
+    }
 }
