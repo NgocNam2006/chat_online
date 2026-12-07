@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -21,7 +22,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
 import com.calendar.io.model.UserAccount
-import com.calendar.io.ui.theme.EmeraldPrimary
+import com.calendar.io.ui.theme.DangerRed
+import com.calendar.io.ui.theme.IndigoPrimary
+import com.calendar.io.ui.theme.TealAccent
 import kotlinx.coroutines.launch
 
 @Composable
@@ -31,24 +34,28 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var isLoginTab by remember { mutableStateOf(true) }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+
     val adminZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
-    var isRegisterMode by remember { mutableStateOf(false) }
-    var username by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val bgGradient = Brush.verticalGradient(
+        colors = listOf(Color(0xFF4F46E5), Color(0xFF0D9488), Color(0xFFF1F5F9))
+    )
+    val logoGradient = Brush.linearGradient(
+        colors = listOf(IndigoPrimary, TealAccent)
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(EmeraldPrimary, Color(0xFF134E4A), Color(0xFFF1F5F9))
-                )
-            )
+            .background(bgGradient)
             .padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -56,115 +63,115 @@ fun AuthScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+            elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
+                modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = EmeraldPrimary.copy(alpha = 0.12f),
-                    modifier = Modifier.size(60.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.AccountBalanceWallet,
-                            contentDescription = null,
-                            tint = EmeraldPrimary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = "Lịch Ngân Sách Online",
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0F172A)
-                )
-                Text(
-                    text = if (isRegisterMode) "Đăng ký tài khoản đám mây" else "Đăng nhập & Chat Tổng thời gian thực",
-                    fontSize = 13.sp,
-                    color = Color(0xFF64748B)
-                )
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Row(
+                // Biểu tượng Chat Online gradient tím -> xanh ngọc
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFF1F5F9), RoundedCornerShape(12.dp))
-                        .padding(4.dp)
+                        .size(68.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(logoGradient)
                 ) {
-                    Button(
-                        onClick = { isRegisterMode = false; errorMessage = null },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (!isRegisterMode) EmeraldPrimary else Color.Transparent,
-                            contentColor = if (!isRegisterMode) Color.White else Color(0xFF475569)
-                        ),
-                        elevation = null
-                    ) {
-                        Text("Đăng nhập", fontWeight = FontWeight.SemiBold)
-                    }
-                    Button(
-                        onClick = { isRegisterMode = true; errorMessage = null },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isRegisterMode) EmeraldPrimary else Color.Transparent,
-                            contentColor = if (isRegisterMode) Color.White else Color(0xFF475569)
-                        ),
-                        elevation = null
-                    ) {
-                        Text("Đăng ký", fontWeight = FontWeight.SemiBold)
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Forum,
+                        contentDescription = "Chat Online",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                if (isRegisterMode) {
+                Text(
+                    text = "Chat Online",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF0F172A)
+                )
+                Text(
+                    text = "Chat Chung & Chat Riêng thời gian thực",
+                    fontSize = 13.sp,
+                    color = Color(0xFF64748B)
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Chuyển đổi Đăng nhập / Đăng ký
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFF1F5F9), RoundedCornerShape(14.dp))
+                        .padding(4.dp)
+                ) {
+                    Button(
+                        onClick = { isLoginTab = true; errorMessage = null },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isLoginTab) IndigoPrimary else Color.Transparent,
+                            contentColor = if (isLoginTab) Color.White else Color(0xFF475569)
+                        ),
+                        elevation = null
+                    ) {
+                        Text("Đăng nhập", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { isLoginTab = false; errorMessage = null },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (!isLoginTab) IndigoPrimary else Color.Transparent,
+                            contentColor = if (!isLoginTab) Color.White else Color(0xFF475569)
+                        ),
+                        elevation = null
+                    ) {
+                        Text("Đăng ký", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (!isLoginTab) {
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("Tên hiển thị trong Chat") },
+                        label = { Text("Tên hiển thị") },
                         leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
                 OutlinedTextField(
                     value = username,
-                    onValueChange = { username = it; errorMessage = null },
+                    onValueChange = { username = it },
                     label = { Text("Tên đăng nhập") },
                     leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp)
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it; errorMessage = null },
+                    onValueChange = { password = it },
                     label = { Text("Mật khẩu (tối thiểu 6 ký tự)") },
                     leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                             Icon(
-                                if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 contentDescription = null
                             )
                         }
@@ -172,14 +179,11 @@ fun AuthScreen(
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp)
                 )
 
-                if (!isRegisterMode) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
+                if (isLoginTab) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         TextButton(
                             onClick = {
                                 scope.launch {
@@ -207,44 +211,49 @@ fun AuthScreen(
                 }
 
                 if (errorMessage != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = errorMessage!!,
-                        color = MaterialTheme.colorScheme.error,
+                        color = DangerRed,
                         fontSize = 13.sp,
-                        modifier = Modifier.fillMaxWidth()
+                        fontWeight = FontWeight.Medium
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Button(
                     onClick = {
+                        if (isLoading) return@Button
                         isLoading = true
                         errorMessage = null
                         scope.launch {
-                            val result = if (isRegisterMode) {
-                                storage.registerOnline(username, password, displayName)
-                            } else {
+                            val res = if (isLoginTab) {
                                 storage.loginOnline(username, password)
+                            } else {
+                                storage.registerOnline(username, password, displayName)
                             }
                             isLoading = false
-                            result.onSuccess { onAuthSuccess(it) }
-                                .onFailure { errorMessage = it.message }
+                            res.onSuccess { onAuthSuccess(it) }
+                                .onFailure { errorMessage = it.message ?: "Có lỗi xảy ra" }
                         }
                     },
                     enabled = !isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                 ) {
                     if (isLoading) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.5.dp
+                        )
                     } else {
                         Text(
-                            text = if (isRegisterMode) "Đăng ký Online" else "Đăng nhập Online",
+                            text = if (isLoginTab) "Đăng nhập Online" else "Tạo tài khoản Online",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -252,30 +261,37 @@ fun AuthScreen(
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(color = Color(0xFFE2E8F0))
-                Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedButton(
                     onClick = {
+                        if (isLoading) return@OutlinedButton
                         isLoading = true
                         errorMessage = null
                         scope.launch {
                             val res = storage.loginAsGuestOnline()
                             isLoading = false
                             res.onSuccess { onAuthSuccess(it) }
-                                .onFailure { errorMessage = it.message }
+                                .onFailure { errorMessage = it.message ?: "Lỗi vào chế độ Guest" }
                         }
                     },
                     enabled = !isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldPrimary)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Icon(
+                        imageVector = Icons.Default.Explore,
+                        contentDescription = null,
+                        tint = IndigoPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Vào nhanh với chế độ Khách (Guest)", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Vào nhanh với chế độ Khách (Guest)",
+                        color = IndigoPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
