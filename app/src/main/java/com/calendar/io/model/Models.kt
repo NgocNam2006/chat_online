@@ -13,7 +13,8 @@ data class UserAccount(
     val username: String = "",
     val passwordHash: String = "",
     val displayName: String = "",
-    val avatarUrl: String = "😀", // Emoji hoặc link ảnh HTTP/HTTPS
+    val avatarUrl: String = "😀", // Hỗ trợ chuỗi ảnh Base64 tải lên hoặc Emoji
+    val bio: String = "",
     val gender: String = "Chưa cập nhật",
     val birthday: String = "",
     val socialLinks: List<String> = emptyList(),
@@ -42,38 +43,4 @@ data class PrivateMessage(
     val receiverId: String = "",
     val content: String = "",
     val timestamp: Long = System.currentTimeMillis()
-)
-
-data class CalendarEvent(
-    val id: String = UUID.randomUUID().toString(),
-    val title: String = "",
-    val dateIso: String = "",
-    val time: String = "08:00",
-    val note: String = "",
-    val colorHex: Long = 0xFF0D9488
-)
-
-enum class TransactionType(val label: String) {
-    INCOME("Khoản Thu"),
-    EXPENSE("Khoản Chi")
-}
-
-data class BudgetTransaction(
-    val id: String = UUID.randomUUID().toString(),
-    val title: String = "",
-    val amount: Long = 0L,
-    val type: TransactionType = TransactionType.EXPENSE,
-    val category: String = "Ăn uống",
-    val dateIso: String = "",
-    val timestamp: Long = System.currentTimeMillis()
-)
-
-data class AlarmItem(
-    val id: String = UUID.randomUUID().toString(),
-    val hour: Int = 7,
-    val minute: Int = 0,
-    val label: String = "Báo thức",
-    val isEnabled: Boolean = true,
-    val vibrate: Boolean = true,
-    val repeatDays: String = "Hàng ngày"
 )
