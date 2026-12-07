@@ -7,12 +7,20 @@ android {
     namespace = "com.calendar.io"
     compileSdk = 34
 
+buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     defaultConfig {
         applicationId = "com.calendar.io"
         minSdk = 26
         targetSdk = 34
         versionCode = 3
         versionName = "4.1"
+
+// Lấy key từ biến môi trường khi build trên GitHub Actions
+        val firebaseApiKey = System.getenv("FIREBASE_API_KEY") ?: ""
+        buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
 
         vectorDrawables {
             useSupportLibrary = true
