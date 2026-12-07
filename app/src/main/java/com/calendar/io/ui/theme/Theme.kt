@@ -10,20 +10,30 @@ import androidx.compose.ui.graphics.Color
 val IndigoPrimary = Color(0xFF4F46E5)
 val IndigoSecondary = Color(0xFF6366F1)
 val IndigoTertiary = Color(0xFF0EA5E9)
+val EmeraldPrimary = Color(0xFF10B981)
+val DangerRed = Color(0xFFEF4444)
+val WarningAmber = Color(0xFFF59E0B)
+val SoftBg = Color(0xFFF8FAFC)
+val CardBg = Color(0xFFFFFFFF)
+val TextPrimary = Color(0xFF0F172A)
+val TextSecondary = Color(0xFF64748B)
 
 private val LightColors = lightColorScheme(
     primary = IndigoPrimary,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE0E7FF),
     onPrimaryContainer = Color(0xFF1E1B4B),
-    secondary = IndigoSecondary,
+    secondary = EmeraldPrimary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEEF2FF),
-    onSecondaryContainer = Color(0xFF1E293B),
+    secondaryContainer = Color(0xFFD1FAE5),
+    onSecondaryContainer = Color(0xFF064E3B),
     tertiary = IndigoTertiary,
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFE0F2FE),
-    onTertiaryContainer = Color(0xFF0C4A6E)
+    onTertiaryContainer = Color(0xFF0C4A6E),
+    background = SoftBg,
+    surface = CardBg,
+    error = DangerRed
 )
 
 private val DarkColors = darkColorScheme(
@@ -31,14 +41,15 @@ private val DarkColors = darkColorScheme(
     onPrimary = Color(0xFF1E1B4B),
     primaryContainer = Color(0xFF312E81),
     onPrimaryContainer = Color(0xFFE0E7FF),
-    secondary = Color(0xFFA5B4FC),
-    onSecondary = Color(0xFF1E1B4B),
-    secondaryContainer = Color(0xFF1E293B),
-    onSecondaryContainer = Color(0xFFE2E8F0),
+    secondary = Color(0xFF34D399),
+    onSecondary = Color(0xFF064E3B),
+    secondaryContainer = Color(0xFF065F46),
+    onSecondaryContainer = Color(0xFFD1FAE5),
     tertiary = Color(0xFF38BDF8),
     onTertiary = Color(0xFF082F49),
     tertiaryContainer = Color(0xFF0C4A6E),
-    onTertiaryContainer = Color(0xFFE0F2FE)
+    onTertiaryContainer = Color(0xFFE0F2FE),
+    error = Color(0xFFF87171)
 )
 
 @Composable
