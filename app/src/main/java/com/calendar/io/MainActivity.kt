@@ -3,7 +3,12 @@ package com.calendar.io
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -12,6 +17,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -25,14 +34,12 @@ import com.calendar.io.data.MaintenanceState
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.screens.*
-import com.calendar.io.ui.theme.AmberAccent
-import com.calendar.io.ui.theme.DangerRed
-import com.calendar.io.ui.theme.EmeraldPrimary
-import com.calendar.io.ui.theme.LichNganSachTheme
+import com.calendar.io.ui.theme.*
 
 data class NavTabItem(
     val route: String,
     val label: String,
+    val subtitle: String,
     val icon: ImageVector
 )
 
@@ -96,7 +103,7 @@ class MainActivity : ComponentActivity() {
                         confirmButton = {
                             Button(
                                 onClick = { maintenancePopupMessage = null },
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                             ) {
                                 Text("OK", fontWeight = FontWeight.Bold)
                             }
@@ -108,7 +115,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainAppScaffold(
     storage: AppStorage,
@@ -119,19 +125,18 @@ fun MainAppScaffold(
     val isAdmin = currentUser.role == UserRole.ADMIN
     val tabs = remember(isAdmin) {
         buildList {
-            add(NavTabItem("calendar", "Lịch", Icons.Default.CalendarMonth))
-            add(NavTabItem("budget", "Ngân sách", Icons.Default.AccountBalanceWallet))
-            add(NavTabItem("chat", "Chat Chung", Icons.Default.Forum))
-            add(NavTabItem("alarm", "Báo thức", Icons.Default.Alarm))
-            add(NavTabItem("donate", "Donate", Icons.Default.Favorite))
-            add(NavTabItem("settings", "Cài đặt", Icons.Default.Settings))
+            add(NavTabItem("chat_public", "Chat Chung", "Phòng trò chuyện cộng đồng", Icons.Default.Forum))
+            add(NavTabItem("chat_private", "Chat Riêng", "Nhắn tin & xem Profile thành viên", Icons.Default.PersonSearch))
+            add(NavTabItem("donate", "Donate", "Ủng hộ phát triển ứng dụng", Icons.Default.Favorite))
+            add(NavTabItem("settings", "Cài đặt", "Chỉnh sửa Profile & bảo mật", Icons.Default.Settings))
             if (isAdmin) {
-                add(NavTabItem("admin", "Admin", Icons.Default.AdminPanelSettings))
+                add(NavTabItem("admin", "Admin", "Quản trị hệ thống Cloud", Icons.Default.AdminPanelSettings))
             }
         }
     }
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
+    val currentTab = tabs.getOrElse(selectedTabIndex) { tabs.first() }
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     var dismissedBannerText by remember { mutableStateOf<String?>(null) }
 
@@ -141,142 +146,245 @@ fun MainAppScaffold(
         }
     }
 
-    Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SoftBg)
+    ) {
+        // Vòng tròn trang trí pastel mềm ở góc trên giống ảnh mẫu
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                color = Color(0xFFE0E7FF).copy(alpha = 0.65f),
+                radius = size.width * 0.42f,
+                center = Offset(size.width * 0.12f, size.height * 0.04f)
+            )
+            drawCircle(
+                color = Color(0xFFCCFBF1).copy(alpha = 0.65f),
+                radius = size.width * 0.36f,
+                center = Offset(size.width * 0.92f, size.height * 0.03f)
+            )
+        }
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = currentUser.avatarUrl.take(2),
-                                fontSize = 18.sp
+                                text = currentTab.label,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF0F172A)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = currentUser.displayName,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
+                                text = currentTab.subtitle,
+                                fontSize = 13.sp,
+                                color = Color(0xFF64748B)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val roleColor = when (currentUser.role) {
-                                UserRole.ADMIN -> DangerRed
-                                UserRole.GUEST -> AmberAccent
-                                UserRole.USER -> EmeraldPrimary
+                        }
+
+                        // Viên thuốc hiển thị Avatar + Tên + Nút đăng xuất (giống nút góc phải trên trong ảnh)
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFFEEF2FF),
+                            shadowElevation = 2.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = currentUser.avatarUrl.take(2), fontSize = 16.sp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = currentUser.displayName,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IndigoPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 95.dp)
+                                )
+                                IconButton(
+                                    onClick = onLogout,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Logout,
+                                        contentDescription = "Đăng xuất",
+                                        tint = DangerRed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
-                            Surface(
-                                color = roleColor.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(6.dp)
+                        }
+                    }
+
+                    if (announcement.isNotBlank() && announcement != dismissedBannerText) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = Color(0xFFFEF3C7),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = currentUser.role.label,
-                                    color = roleColor,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    text = "📢 $announcement",
+                                    color = Color(0xFF92400E),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onLogout) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = "Đăng xuất",
-                                tint = DangerRed
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
-                )
-
-                if (announcement.isNotBlank() && announcement != dismissedBannerText) {
-                    Surface(
-                        color = Color(0xFFFEF3C7),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "📢 $announcement",
-                                color = Color(0xFF92400E),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { dismissedBannerText = announcement },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Ẩn thông báo",
-                                    tint = Color(0xFF92400E),
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                IconButton(
+                                    onClick = { dismissedBannerText = announcement },
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Ẩn",
+                                        tint = Color(0xFF92400E),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            },
+            bottomBar = {
+                FloatingPillBottomBar(
+                    tabs = tabs,
+                    selectedIndex = selectedTabIndex,
+                    onSelect = { selectedTabIndex = it }
+                )
             }
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = Color.White,
-                tonalElevation = 6.dp
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
             ) {
-                tabs.forEachIndexed { index, item ->
-                    NavigationBarItem(
-                        selected = selectedTabIndex == index,
-                        onClick = { selectedTabIndex = index },
-                        icon = {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = item.label,
-                                fontSize = 9.5.sp,
-                                lineHeight = 11.sp,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                softWrap = true,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        alwaysShowLabel = true
+                when (currentTab.route) {
+                    "chat_public" -> GlobalChatScreen(
+                        storage = storage,
+                        currentUser = currentUser,
+                        initialSubTab = 0
                     )
+                    "chat_private" -> GlobalChatScreen(
+                        storage = storage,
+                        currentUser = currentUser,
+                        initialSubTab = 1
+                    )
+                    "donate" -> DonateScreen()
+                    "settings" -> SettingsScreen(
+                        storage = storage,
+                        currentUser = currentUser,
+                        onUserUpdated = onUserUpdated,
+                        onLogout = onLogout
+                    )
+                    "admin" -> if (isAdmin) {
+                        AdminDashboardScreen(storage = storage, currentUser = currentUser)
+                    }
                 }
             }
         }
-    ) { innerPadding ->
-        Box(
+    }
+}
+
+@Composable
+private fun FloatingPillBottomBar(
+    tabs: List<NavTabItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    val activeGradient = Brush.linearGradient(
+        colors = listOf(Color(0xFF6366F1), Color(0xFF14B8A6))
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+                .fillMaxWidth()
+                .shadow(elevation = 14.dp, shape = RoundedCornerShape(28.dp)),
+            shape = RoundedCornerShape(28.dp),
+            color = Color.White
         ) {
-            val currentRoute = tabs.getOrNull(selectedTabIndex)?.route ?: "calendar"
-            when (currentRoute) {
-                "calendar" -> CalendarScreen(storage = storage, userId = currentUser.id)
-                "budget" -> BudgetScreen(storage = storage, userId = currentUser.id)
-                "chat" -> GlobalChatScreen(storage = storage, currentUser = currentUser)
-                "alarm" -> AlarmScreen(storage = storage, userId = currentUser.id)
-                "donate" -> DonateScreen()
-                "settings" -> SettingsScreen(
-                    storage = storage,
-                    currentUser = currentUser,
-                    onUserUpdated = onUserUpdated,
-                    onLogout = onLogout
-                )
-                "admin" -> if (isAdmin) {
-                    AdminDashboardScreen(storage = storage, currentUser = currentUser)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { index, item ->
+                    val isSelected = index == selectedIndex
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onSelect(index) }
+                    ) {
+                        if (isSelected) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(activeGradient)
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = Color(0xFF64748B),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = item.label,
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) IndigoPrimary else Color(0xFF64748B),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
