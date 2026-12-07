@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -32,6 +33,8 @@ import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
+import com.calendar.io.ui.theme.IndigoPrimary
+import com.calendar.io.util.ChatNotificationHelper
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -39,8 +42,12 @@ import java.util.*
 @Composable
 fun GlobalChatScreen(
     storage: AppStorage,
+    notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
-    initialSubTab: Int = 0
+    initialSubTab: Int = 0,
+    unreadPrivateMap: Map<String, Int> = emptyMap(),
+    onActivePrivatePartnerChange: (String?) -> Unit = {},
+    onReadStateChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -48,6 +55,18 @@ fun GlobalChatScreen(
     var selectedSubTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
     var activePrivatePartner by remember(initialSubTab) { mutableStateOf<UserAccount?>(null) }
     var viewingProfileUser by remember { mutableStateOf<UserAccount?>(null) }
+
+    LaunchedEffect(selectedSubTab, activePrivatePartner) {
+        if (selectedSubTab == 1) {
+            onActivePrivatePartnerChange(activePrivatePartner?.id)
+        } else {
+            onActivePrivatePartnerChange(null)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onActivePrivatePartnerChange(null) }
+    }
 
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
     val liveUserDoc by storage.observeCurrentUserDoc(currentUser.id).collectAsState(initial = currentUser)
@@ -61,8 +80,10 @@ fun GlobalChatScreen(
         if (selectedSubTab == 0) {
             PublicChatContent(
                 storage = storage,
+                notifHelper = notifHelper,
                 currentUser = currentUser,
                 isChatMuted = isChatMuted,
+                onReadStateChanged = onReadStateChanged,
                 onOpenProfile = { senderId ->
                     val found = allUsers.find { it.id == senderId }
                     if (found != null) {
@@ -81,15 +102,23 @@ fun GlobalChatScreen(
             if (partner == null) {
                 PrivateUserListContent(
                     users = allUsers.filter { it.id != currentUser.id },
-                    onSelectChat = { activePrivatePartner = it },
+                    notifHelper = notifHelper,
+                    unreadPrivateMap = unreadPrivateMap,
+                    onSelectChat = { selected ->
+                        notifHelper.markPrivateRead(selected.id)
+                        onReadStateChanged()
+                        activePrivatePartner = selected
+                    },
                     onViewProfile = { viewingProfileUser = it }
                 )
             } else {
                 PrivateChatRoomContent(
                     storage = storage,
+                    notifHelper = notifHelper,
                     currentUser = currentUser,
                     partner = partner,
                     isChatMuted = isChatMuted,
+                    onReadStateChanged = onReadStateChanged,
                     onBack = { activePrivatePartner = null },
                     onViewProfile = { viewingProfileUser = partner }
                 )
@@ -105,6 +134,8 @@ fun GlobalChatScreen(
             onDismiss = { viewingProfileUser = null },
             onStartPrivateChat = {
                 viewingProfileUser = null
+                notifHelper.markPrivateRead(target.id)
+                onReadStateChanged()
                 selectedSubTab = 1
                 activePrivatePartner = target
             }
@@ -115,13 +146,16 @@ fun GlobalChatScreen(
 @Composable
 private fun PublicChatContent(
     storage: AppStorage,
+    notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
     isChatMuted: Boolean,
+    onReadStateChanged: () -> Unit,
     onOpenProfile: (String) -> Unit
 ) {
     val context = LocalContext.current
     val messages by storage.observeGlobalChat().collectAsState(initial = emptyList())
     var inputText by remember { mutableStateOf("") }
+    var isGlobalNotifMuted by remember { mutableStateOf(notifHelper.isGlobalMuted()) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val isAdmin = currentUser.role == UserRole.ADMIN
@@ -130,10 +164,68 @@ private fun PublicChatContent(
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
+            notifHelper.markGlobalRead(messages.last().timestamp)
+            onReadStateChanged()
         }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Thanh công cụ bật/tắt thông báo Chat Chung
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(14.dp),
+            shadowElevation = 1.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (isGlobalNotifMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                        contentDescription = null,
+                        tint = if (isGlobalNotifMuted) Color(0xFF94A3B8) else IndigoPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isGlobalNotifMuted) "Thông báo Chat Chung: Đang tắt" else "Thông báo Chat Chung: Đang bật",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isGlobalNotifMuted) Color(0xFF64748B) else Color(0xFF0F172A)
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        val next = !isGlobalNotifMuted
+                        isGlobalNotifMuted = next
+                        notifHelper.setGlobalMuted(next)
+                        Toast.makeText(
+                            context,
+                            if (next) "Đã tắt thông báo Chat Chung" else "Đã bật thông báo Chat Chung",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = if (isGlobalNotifMuted) "Bật lại" else "Tắt thông báo",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isGlobalNotifMuted) IndigoPrimary else DangerRed
+                    )
+                }
+            }
+        }
+
         if (pinnedMessages.isNotEmpty()) {
             val latestPinned = pinnedMessages.last()
             Surface(
@@ -204,16 +296,23 @@ private fun PublicChatContent(
 @Composable
 private fun PrivateUserListContent(
     users: List<UserAccount>,
+    notifHelper: ChatNotificationHelper,
+    unreadPrivateMap: Map<String, Int>,
     onSelectChat: (UserAccount) -> Unit,
     onViewProfile: (UserAccount) -> Unit
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
-    val filtered = remember(users, searchQuery) {
-        if (searchQuery.isBlank()) users
+    var muteStateTick by remember { mutableIntStateOf(0) }
+
+    val filtered = remember(users, searchQuery, unreadPrivateMap) {
+        val base = if (searchQuery.isBlank()) users
         else users.filter {
             it.displayName.contains(searchQuery, ignoreCase = true) ||
                 it.username.contains(searchQuery, ignoreCase = true)
         }
+        // Đưa người có tin nhắn chưa đọc lên đầu danh sách
+        base.sortedByDescending { unreadPrivateMap[it.id] ?: 0 }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
@@ -239,6 +338,11 @@ private fun PrivateUserListContent(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { user ->
+                    val unreadCount = unreadPrivateMap[user.id] ?: 0
+                    val isMuted = remember(user.id, muteStateTick) {
+                        notifHelper.isPrivateMuted(user.id)
+                    }
+
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -251,16 +355,46 @@ private fun PrivateUserListContent(
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            UserAvatarView(
-                                avatarData = user.avatarUrl,
-                                size = 44.dp,
-                                emojiFontSize = 20.sp,
-                                modifier = Modifier.clickable { onViewProfile(user) }
-                            )
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                UserAvatarView(
+                                    avatarData = user.avatarUrl,
+                                    size = 46.dp,
+                                    emojiFontSize = 20.sp,
+                                    modifier = Modifier.clickable { onViewProfile(user) }
+                                )
+                                // Chấm đỏ số tin nhắn chưa đọc trên Avatar từng người
+                                if (unreadCount > 0) {
+                                    Surface(
+                                        color = DangerRed,
+                                        shape = CircleShape,
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .offset(x = 3.dp, y = (-2).dp)
+                                            .defaultMinSize(minWidth = 19.dp, minHeight = 19.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(user.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text(
+                                        text = user.displayName,
+                                        fontWeight = if (unreadCount > 0) FontWeight.ExtraBold else FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     val roleColor = when (user.role) {
                                         UserRole.ADMIN -> DangerRed
@@ -270,18 +404,40 @@ private fun PrivateUserListContent(
                                     Text(user.role.name, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = roleColor)
                                 }
                                 Text(
-                                    text = if (user.bio.isNotBlank()) user.bio else "@${user.username}",
+                                    text = if (unreadCount > 0) "$unreadCount tin nhắn mới chưa đọc"
+                                    else if (user.bio.isNotBlank()) user.bio
+                                    else "@${user.username}",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF64748B),
+                                    fontWeight = if (unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (unreadCount > 0) DangerRed else Color(0xFF64748B),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+
+                            // Nút bật/tắt thông báo riêng từng người
+                            IconButton(
+                                onClick = {
+                                    val next = !isMuted
+                                    notifHelper.setPrivateMuted(user.id, next)
+                                    muteStateTick++
+                                    Toast.makeText(
+                                        context,
+                                        if (next) "Đã tắt thông báo từ ${user.displayName}"
+                                        else "Đã bật thông báo từ ${user.displayName}",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (isMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                                    contentDescription = "Bật/tắt thông báo",
+                                    tint = if (isMuted) Color(0xFF94A3B8) else AmberAccent
+                                )
+                            }
+
                             IconButton(onClick = { onViewProfile(user) }) {
                                 Icon(Icons.Default.AccountCircle, contentDescription = "Xem Profile", tint = Color(0xFF0284C7))
-                            }
-                            IconButton(onClick = { onSelectChat(user) }) {
-                                Icon(Icons.Default.Chat, contentDescription = "Nhắn riêng", tint = EmeraldPrimary)
                             }
                         }
                     }
@@ -294,9 +450,11 @@ private fun PrivateUserListContent(
 @Composable
 private fun PrivateChatRoomContent(
     storage: AppStorage,
+    notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
     partner: UserAccount,
     isChatMuted: Boolean,
+    onReadStateChanged: () -> Unit,
     onBack: () -> Unit,
     onViewProfile: () -> Unit
 ) {
@@ -306,12 +464,15 @@ private fun PrivateChatRoomContent(
     }
     val messages by storage.observePrivateChat(roomId).collectAsState(initial = emptyList())
     var inputText by remember { mutableStateOf("") }
+    var isPartnerMuted by remember(partner.id) { mutableStateOf(notifHelper.isPrivateMuted(partner.id)) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
+            notifHelper.markPrivateRead(partner.id, messages.last().timestamp)
+            onReadStateChanged()
         }
     }
 
@@ -343,8 +504,33 @@ private fun PrivateChatRoomContent(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(partner.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text("Chạm để xem Profile", fontSize = 11.sp, color = Color(0xFF0284C7))
+                        Text(
+                            text = if (isPartnerMuted) "Đã tắt thông báo • Chạm xem Profile" else "Chạm để xem Profile",
+                            fontSize = 11.sp,
+                            color = if (isPartnerMuted) Color(0xFF94A3B8) else Color(0xFF0284C7)
+                        )
                     }
+                }
+
+                // Nút bật/tắt thông báo ngay trong phòng Chat Riêng với người này
+                IconButton(
+                    onClick = {
+                        val next = !isPartnerMuted
+                        isPartnerMuted = next
+                        notifHelper.setPrivateMuted(partner.id, next)
+                        Toast.makeText(
+                            context,
+                            if (next) "Đã tắt thông báo từ ${partner.displayName}"
+                            else "Đã bật thông báo từ ${partner.displayName}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isPartnerMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                        contentDescription = "Bật/tắt thông báo người này",
+                        tint = if (isPartnerMuted) Color(0xFF94A3B8) else IndigoPrimary
+                    )
                 }
             }
         }
