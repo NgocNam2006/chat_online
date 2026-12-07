@@ -1,15 +1,14 @@
 package com.calendar.io.model
 
-import java.util.UUID
-
 enum class UserRole(val label: String) {
     ADMIN("Quản trị viên"),
+    COLLABORATOR("Cộng tác viên"),
     USER("Thành viên"),
     GUEST("Khách")
 }
 
 data class UserAccount(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = "",
     val username: String = "",
     val passwordHash: String = "",
     val displayName: String = "",
@@ -32,8 +31,67 @@ data class UserAccount(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+data class PollOption(
+    val id: String = "",
+    val text: String = "",
+    val voterIds: List<String> = emptyList()
+)
+
+data class ChatMessage(
+    val id: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderAvatar: String = "😀",
+    val senderRole: UserRole = UserRole.USER,
+    val content: String = "",
+    val imageUrl: String = "",
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val pollQuestion: String = "",
+    val pollOptions: List<PollOption> = emptyList(),
+    val timestamp: Long = System.currentTimeMillis(),
+    val isPinned: Boolean = false
+)
+
+data class PrivateMessage(
+    val id: String = "",
+    val chatRoomId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val receiverId: String = "",
+    val content: String = "",
+    val imageUrl: String = "",
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val pollQuestion: String = "",
+    val pollOptions: List<PollOption> = emptyList(),
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class ChatGroup(
+    val id: String = "",
+    val name: String = "",
+    val avatarEmoji: String = "👥",
+    val creatorId: String = "",
+    val memberIds: List<String> = emptyList(),
+    val lastMessage: String = "",
+    val lastTimestamp: Long = System.currentTimeMillis()
+)
+
+data class GroupMessage(
+    val id: String = "",
+    val groupId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderAvatar: String = "😀",
+    val content: String = "",
+    val imageUrl: String = "",
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val pollQuestion: String = "",
+    val pollOptions: List<PollOption> = emptyList(),
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 data class SocialPost(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = "",
     val authorId: String = "",
     val authorName: String = "",
     val authorAvatar: String = "😀",
@@ -46,7 +104,7 @@ data class SocialPost(
 )
 
 data class PostComment(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = "",
     val postId: String = "",
     val authorId: String = "",
     val authorName: String = "",
@@ -66,54 +124,13 @@ data class FriendRequest(
 )
 
 data class AppNotification(
-    val id: String = UUID.randomUUID().toString(),
-    val type: String = "LIKE", // LIKE, COMMENT, SHARE, MESSAGE, FRIEND_ACCEPTED
+    val id: String = "",
+    val type: String = "LIKE",
     val actorId: String = "",
     val actorName: String = "",
     val actorAvatar: String = "😀",
     val targetId: String = "",
     val previewText: String = "",
     val isRead: Boolean = false,
-    val timestamp: Long = System.currentTimeMillis()
-)
-
-data class ChatGroup(
-    val id: String = UUID.randomUUID().toString(),
-    val name: String = "",
-    val avatarEmoji: String = "👥",
-    val creatorId: String = "",
-    val memberIds: List<String> = emptyList(),
-    val lastMessage: String = "",
-    val lastTimestamp: Long = System.currentTimeMillis()
-)
-
-data class GroupMessage(
-    val id: String = UUID.randomUUID().toString(),
-    val groupId: String = "",
-    val senderId: String = "",
-    val senderName: String = "",
-    val senderAvatar: String = "😀",
-    val content: String = "",
-    val timestamp: Long = System.currentTimeMillis()
-)
-
-data class ChatMessage(
-    val id: String = UUID.randomUUID().toString(),
-    val senderId: String = "",
-    val senderName: String = "",
-    val senderAvatar: String = "😀",
-    val senderRole: UserRole = UserRole.USER,
-    val content: String = "",
-    val timestamp: Long = System.currentTimeMillis(),
-    val isPinned: Boolean = false
-)
-
-data class PrivateMessage(
-    val id: String = UUID.randomUUID().toString(),
-    val chatRoomId: String = "",
-    val senderId: String = "",
-    val senderName: String = "",
-    val receiverId: String = "",
-    val content: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )
