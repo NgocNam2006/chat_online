@@ -7,6 +7,7 @@ import android.widget.Toast
 import com.calendar.io.model.*
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
@@ -44,6 +45,28 @@ class AppStorage(private val context: Context) {
     private fun toSyntheticEmail(username: String): String {
         val clean = username.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "")
         return if (clean.contains("@")) clean else "$clean@calendar.io"
+    }
+
+    private fun parseUserDoc(doc: DocumentSnapshot): UserAccount {
+        val roleStr = doc.getString("role") ?: UserRole.USER.name
+        val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
+        val rawLinks = doc.get("socialLinks") as? List<*>
+        val links = rawLinks?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
+
+        return UserAccount(
+            id = doc.id,
+            username = doc.getString("username") ?: "",
+            passwordHash = "",
+            displayName = doc.getString("displayName") ?: "",
+            avatarUrl = doc.getString("avatarUrl")?.takeIf { it.isNotBlank() } ?: "😀",
+            gender = doc.getString("gender")?.takeIf { it.isNotBlank() } ?: "Chưa cập nhật",
+            birthday = doc.getString("birthday") ?: "",
+            socialLinks = links,
+            role = role,
+            isBanned = doc.getBoolean("isBanned") ?: false,
+            isChatBanned = doc.getBoolean("isChatBanned") ?: false,
+            createdAt = doc.getLong("createdAt") ?: 0L
+        )
     }
 
     // --- ZALO ADMIN HELPER ---
@@ -116,6 +139,10 @@ class AppStorage(private val context: Context) {
                 username = cleanUser,
                 passwordHash = hashPassword(password),
                 displayName = displayName.trim().ifEmpty { cleanUser },
+                avatarUrl = "😀",
+                gender = "Chưa cập nhật",
+                birthday = "",
+                socialLinks = emptyList(),
                 role = if (isRootAdmin) UserRole.ADMIN else UserRole.USER,
                 isBanned = false,
                 isChatBanned = false,
@@ -126,6 +153,10 @@ class AppStorage(private val context: Context) {
                 "id" to account.id,
                 "username" to account.username,
                 "displayName" to account.displayName,
+                "avatarUrl" to account.avatarUrl,
+                "gender" to account.gender,
+                "birthday" to account.birthday,
+                "socialLinks" to account.socialLinks,
                 "role" to account.role.name,
                 "isBanned" to account.isBanned,
                 "isChatBanned" to account.isChatBanned,
@@ -173,18 +204,8 @@ class AppStorage(private val context: Context) {
             val finalUid = uid ?: return Result.failure(Exception("Lỗi xác thực UID"))
             val snap = firestore.collection("users").document(finalUid).get().await()
             val account = if (snap.exists()) {
-                val roleStr = snap.getString("role") ?: UserRole.USER.name
-                val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
-                UserAccount(
-                    id = finalUid,
-                    username = snap.getString("username") ?: cleanUser,
-                    passwordHash = "",
-                    displayName = snap.getString("displayName") ?: cleanUser,
-                    role = if (cleanUser.equals("admin", ignoreCase = true)) UserRole.ADMIN else role,
-                    isBanned = snap.getBoolean("isBanned") ?: false,
-                    isChatBanned = snap.getBoolean("isChatBanned") ?: false,
-                    createdAt = snap.getLong("createdAt") ?: System.currentTimeMillis()
-                )
+                val parsed = parseUserDoc(snap)
+                if (cleanUser.equals("admin", ignoreCase = true)) parsed.copy(role = UserRole.ADMIN) else parsed
             } else {
                 val fallback = UserAccount(
                     id = finalUid,
@@ -198,6 +219,10 @@ class AppStorage(private val context: Context) {
                         "id" to fallback.id,
                         "username" to fallback.username,
                         "displayName" to fallback.displayName,
+                        "avatarUrl" to fallback.avatarUrl,
+                        "gender" to fallback.gender,
+                        "birthday" to fallback.birthday,
+                        "socialLinks" to fallback.socialLinks,
                         "role" to fallback.role.name,
                         "isBanned" to false,
                         "isChatBanned" to false,
@@ -249,22 +274,14 @@ class AppStorage(private val context: Context) {
 
             val snap = firestore.collection("users").document(uid).get().await()
             val guest = if (snap.exists()) {
-                UserAccount(
-                    id = uid,
-                    username = snap.getString("username") ?: "guest_$shortTag",
-                    passwordHash = "",
-                    displayName = snap.getString("displayName") ?: "Khách #$shortTag",
-                    role = UserRole.GUEST,
-                    isBanned = snap.getBoolean("isBanned") ?: false,
-                    isChatBanned = snap.getBoolean("isChatBanned") ?: false,
-                    createdAt = snap.getLong("createdAt") ?: System.currentTimeMillis()
-                )
+                parseUserDoc(snap).copy(role = UserRole.GUEST)
             } else {
                 val created = UserAccount(
                     id = uid,
                     username = "guest_$shortTag",
                     passwordHash = "",
                     displayName = "Khách #$shortTag",
+                    avatarUrl = "🕵️",
                     role = UserRole.GUEST,
                     isBanned = false,
                     isChatBanned = false,
@@ -275,6 +292,10 @@ class AppStorage(private val context: Context) {
                         "id" to created.id,
                         "username" to created.username,
                         "displayName" to created.displayName,
+                        "avatarUrl" to created.avatarUrl,
+                        "gender" to created.gender,
+                        "birthday" to created.birthday,
+                        "socialLinks" to created.socialLinks,
                         "role" to UserRole.GUEST.name,
                         "isBanned" to false,
                         "isChatBanned" to false,
@@ -301,19 +322,56 @@ class AppStorage(private val context: Context) {
         setCurrentSession(null)
     }
 
-    suspend fun updateDisplayNameOnline(user: UserAccount, newDisplayName: String): Result<UserAccount> {
-        val cleanName = newDisplayName.trim()
+    // --- PROFILE UPDATE ---
+    suspend fun updateUserProfileOnline(
+        user: UserAccount,
+        displayName: String,
+        avatarUrl: String,
+        gender: String,
+        birthday: String,
+        socialLinks: List<String>
+    ): Result<UserAccount> {
+        val cleanName = displayName.trim()
         if (cleanName.length < 2) {
             return Result.failure(Exception("Tên hiển thị tối thiểu 2 ký tự"))
         }
+        val cleanAvatar = avatarUrl.trim().ifEmpty { "😀" }
+        val cleanGender = gender.trim().ifEmpty { "Chưa cập nhật" }
+        val cleanBirthday = birthday.trim()
+        val cleanLinks = socialLinks.map { it.trim() }.filter { it.isNotEmpty() }
+
         return try {
-            db?.collection("users")?.document(user.id)
-                ?.set(hashMapOf("displayName" to cleanName), SetOptions.merge())?.await()
-            val updated = user.copy(displayName = cleanName)
+            db?.collection("users")?.document(user.id)?.set(
+                hashMapOf(
+                    "displayName" to cleanName,
+                    "avatarUrl" to cleanAvatar,
+                    "gender" to cleanGender,
+                    "birthday" to cleanBirthday,
+                    "socialLinks" to cleanLinks
+                ),
+                SetOptions.merge()
+            )?.await()
+
+            val updated = user.copy(
+                displayName = cleanName,
+                avatarUrl = cleanAvatar,
+                gender = cleanGender,
+                birthday = cleanBirthday,
+                socialLinks = cleanLinks
+            )
             setCurrentSession(updated)
             Result.success(updated)
         } catch (e: Exception) {
-            Result.failure(Exception(e.localizedMessage ?: "Không thể đổi tên hiển thị"))
+            Result.failure(Exception(e.localizedMessage ?: "Không thể cập nhật Profile"))
+        }
+    }
+
+    suspend fun getUserProfileById(userId: String): UserAccount? {
+        return try {
+            val doc = db?.collection("users")?.document(userId)?.get()?.await()
+            if (doc != null && doc.exists()) parseUserDoc(doc) else null
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -395,27 +453,14 @@ class AppStorage(private val context: Context) {
             .addSnapshotListener { doc, _ ->
                 if (doc == null || !doc.exists()) {
                     trySend(null)
-                    return@addSnapshotListener
+                } else {
+                    trySend(parseUserDoc(doc))
                 }
-                val roleStr = doc.getString("role") ?: UserRole.USER.name
-                val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
-                trySend(
-                    UserAccount(
-                        id = doc.id,
-                        username = doc.getString("username") ?: "",
-                        passwordHash = "",
-                        displayName = doc.getString("displayName") ?: "",
-                        role = role,
-                        isBanned = doc.getBoolean("isBanned") ?: false,
-                        isChatBanned = doc.getBoolean("isChatBanned") ?: false,
-                        createdAt = doc.getLong("createdAt") ?: 0L
-                    )
-                )
             }
         awaitClose { listener.remove() }
     }
 
-    // --- REALTIME GLOBAL CHAT ---
+    // --- REALTIME PUBLIC CHAT (CHAT CHUNG) ---
     fun observeGlobalChat(): Flow<List<ChatMessage>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
@@ -436,6 +481,7 @@ class AppStorage(private val context: Context) {
                         id = doc.id,
                         senderId = doc.getString("senderId") ?: "",
                         senderName = doc.getString("senderName") ?: "Ẩn danh",
+                        senderAvatar = doc.getString("senderAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
                         senderRole = role,
                         content = doc.getString("content") ?: "",
                         timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis(),
@@ -466,6 +512,7 @@ class AppStorage(private val context: Context) {
             val payload = hashMapOf(
                 "senderId" to user.id,
                 "senderName" to user.displayName,
+                "senderAvatar" to user.avatarUrl,
                 "senderRole" to user.role.name,
                 "content" to clean,
                 "timestamp" to System.currentTimeMillis(),
@@ -475,6 +522,85 @@ class AppStorage(private val context: Context) {
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Không thể gửi tin nhắn"))
+        }
+    }
+
+    // --- REALTIME PRIVATE CHAT (CHAT RIÊNG 1-1) ---
+    fun buildPrivateRoomId(userA: String, userB: String): String {
+        return listOf(userA, userB).sorted().joinToString("_")
+    }
+
+    fun observePrivateChat(roomId: String): Flow<List<PrivateMessage>> = callbackFlow {
+        val firestore = db
+        if (firestore == null || roomId.isEmpty()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val listener = firestore.collection("private_chats")
+            .document(roomId)
+            .collection("messages")
+            .orderBy("timestamp", Query.Direction.ASCENDING)
+            .limitToLast(150)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val list = snapshot.documents.map { doc ->
+                    PrivateMessage(
+                        id = doc.id,
+                        chatRoomId = roomId,
+                        senderId = doc.getString("senderId") ?: "",
+                        senderName = doc.getString("senderName") ?: "",
+                        receiverId = doc.getString("receiverId") ?: "",
+                        content = doc.getString("content") ?: "",
+                        timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
+                    )
+                }
+                trySend(list)
+            }
+        awaitClose { listener.remove() }
+    }
+
+    suspend fun sendPrivateMessageOnline(
+        sender: UserAccount,
+        receiver: UserAccount,
+        text: String
+    ): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối máy chủ"))
+        val clean = text.trim()
+        if (clean.isEmpty()) return Result.success(Unit)
+
+        return try {
+            if (sender.role != UserRole.ADMIN) {
+                val userSnap = firestore.collection("users").document(sender.id).get().await()
+                val isChatBanned = userSnap.getBoolean("isChatBanned") ?: false
+                val isBanned = userSnap.getBoolean("isBanned") ?: false
+                if (isBanned || isChatBanned) {
+                    return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
+                }
+            }
+
+            val roomId = buildPrivateRoomId(sender.id, receiver.id)
+            val now = System.currentTimeMillis()
+            val roomMeta = hashMapOf(
+                "participants" to listOf(sender.id, receiver.id),
+                "lastMessage" to clean,
+                "updatedAt" to now
+            )
+            firestore.collection("private_chats").document(roomId)
+                .set(roomMeta, SetOptions.merge()).await()
+
+            val msgPayload = hashMapOf(
+                "senderId" to sender.id,
+                "senderName" to sender.displayName,
+                "receiverId" to receiver.id,
+                "content" to clean,
+                "timestamp" to now
+            )
+            firestore.collection("private_chats").document(roomId)
+                .collection("messages").add(msgPayload).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể gửi tin nhắn riêng"))
         }
     }
 
@@ -506,28 +632,16 @@ class AppStorage(private val context: Context) {
         val listener = firestore.collection("users")
             .addSnapshotListener { snapshot, _ ->
                 if (snapshot == null) return@addSnapshotListener
-                val users = snapshot.documents.map { doc ->
-                    val roleStr = doc.getString("role") ?: UserRole.USER.name
-                    val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
-                    UserAccount(
-                        id = doc.id,
-                        username = doc.getString("username") ?: "",
-                        passwordHash = "",
-                        displayName = doc.getString("displayName") ?: "",
-                        role = role,
-                        isBanned = doc.getBoolean("isBanned") ?: false,
-                        isChatBanned = doc.getBoolean("isChatBanned") ?: false,
-                        createdAt = doc.getLong("createdAt") ?: 0L
+                val users = snapshot.documents.map { parseUserDoc(it) }
+                    .sortedWith(
+                        compareBy<UserAccount> {
+                            when (it.role) {
+                                UserRole.ADMIN -> 0
+                                UserRole.USER -> 1
+                                UserRole.GUEST -> 2
+                            }
+                        }.thenByDescending { it.createdAt }
                     )
-                }.sortedWith(
-                    compareBy<UserAccount> {
-                        when (it.role) {
-                            UserRole.ADMIN -> 0
-                            UserRole.USER -> 1
-                            UserRole.GUEST -> 2
-                        }
-                    }.thenByDescending { it.createdAt }
-                )
                 trySend(users)
             }
         awaitClose { listener.remove() }
