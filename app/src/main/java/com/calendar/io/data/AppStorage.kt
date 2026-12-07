@@ -67,9 +67,9 @@ class AppStorage(private val context: Context) {
     private fun parseUserDoc(doc: DocumentSnapshot): UserAccount {
         val roleStr = doc.getString("role") ?: "USER"
         val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
-        val links = (doc.get("socialLinks") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
-        val friends = (doc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
-        val blocked = (doc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
+        val links = (doc.get("socialLinks") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
+        val friends = (doc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
+        val blocked = (doc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
 
         return UserAccount(
             id = doc.id,
@@ -113,28 +113,28 @@ class AppStorage(private val context: Context) {
             val assignedRole = if (allCheck.isEmpty) UserRole.ADMIN else UserRole.USER
             val newId = UUID.randomUUID().toString()
             val now = System.currentTimeMillis()
-            val userMap = hashMapOf(
-                "username" to cleanUser,
-                "passwordHash" to hashPassword(password),
-                "displayName" to cleanName,
-                "avatarUrl" to "😀",
-                "coverUrl" to "",
-                "thoughtNote" to "",
-                "bio" to "",
-                "currentCity" to "",
-                "hometown" to "",
-                "relationshipStatus" to "",
-                "education" to "",
-                "gender" to "Chưa cập nhật",
-                "birthday" to "",
-                "socialLinks" to emptyList<String>(),
-                "friendIds" to emptyList<String>(),
-                "blockedIds" to emptyList<String>(),
-                "role" to assignedRole.name,
-                "isBanned" to false,
-                "isChatBanned" to false,
-                "createdAt" to now
-            )
+            val userMap = HashMap<String, Any>()
+            userMap["username"] = cleanUser
+            userMap["passwordHash"] = hashPassword(password)
+            userMap["displayName"] = cleanName
+            userMap["avatarUrl"] = "😀"
+            userMap["coverUrl"] = ""
+            userMap["thoughtNote"] = ""
+            userMap["bio"] = ""
+            userMap["currentCity"] = ""
+            userMap["hometown"] = ""
+            userMap["relationshipStatus"] = ""
+            userMap["education"] = ""
+            userMap["gender"] = "Chưa cập nhật"
+            userMap["birthday"] = ""
+            userMap["socialLinks"] = ArrayList<String>()
+            userMap["friendIds"] = ArrayList<String>()
+            userMap["blockedIds"] = ArrayList<String>()
+            userMap["role"] = assignedRole.name
+            userMap["isBanned"] = false
+            userMap["isChatBanned"] = false
+            userMap["createdAt"] = now
+
             firestore.collection("users").document(newId).set(userMap).await()
             val account = UserAccount(id = newId, username = cleanUser, displayName = cleanName, avatarUrl = "😀", role = assignedRole, createdAt = now)
             setCurrentSession(account)
@@ -176,28 +176,28 @@ class AppStorage(private val context: Context) {
             val guestUsername = "guest_$suffix"
             val guestName = "Khách #$suffix"
             val now = System.currentTimeMillis()
-            val guestMap = hashMapOf(
-                "username" to guestUsername,
-                "passwordHash" to "",
-                "displayName" to guestName,
-                "avatarUrl" to "🧭",
-                "coverUrl" to "",
-                "thoughtNote" to "",
-                "bio" to "",
-                "currentCity" to "",
-                "hometown" to "",
-                "relationshipStatus" to "",
-                "education" to "",
-                "gender" to "Chưa cập nhật",
-                "birthday" to "",
-                "socialLinks" to emptyList<String>(),
-                "friendIds" to emptyList<String>(),
-                "blockedIds" to emptyList<String>(),
-                "role" to UserRole.GUEST.name,
-                "isBanned" to false,
-                "isChatBanned" to false,
-                "createdAt" to now
-            )
+            val guestMap = HashMap<String, Any>()
+            guestMap["username"] = guestUsername
+            guestMap["passwordHash"] = ""
+            guestMap["displayName"] = guestName
+            guestMap["avatarUrl"] = "🧭"
+            guestMap["coverUrl"] = ""
+            guestMap["thoughtNote"] = ""
+            guestMap["bio"] = ""
+            guestMap["currentCity"] = ""
+            guestMap["hometown"] = ""
+            guestMap["relationshipStatus"] = ""
+            guestMap["education"] = ""
+            guestMap["gender"] = "Chưa cập nhật"
+            guestMap["birthday"] = ""
+            guestMap["socialLinks"] = ArrayList<String>()
+            guestMap["friendIds"] = ArrayList<String>()
+            guestMap["blockedIds"] = ArrayList<String>()
+            guestMap["role"] = UserRole.GUEST.name
+            guestMap["isBanned"] = false
+            guestMap["isChatBanned"] = false
+            guestMap["createdAt"] = now
+
             firestore.collection("users").document(guestId).set(guestMap).await()
             val guestAccount = UserAccount(id = guestId, username = guestUsername, displayName = guestName, avatarUrl = "🧭", role = UserRole.GUEST, createdAt = now)
             setCurrentSession(guestAccount)
@@ -225,17 +225,15 @@ class AppStorage(private val context: Context) {
         val cleanLinks = socialLinks.map { it.trim() }.filter { it.isNotEmpty() }
 
         return try {
-            db?.collection("users")?.document(user.id)?.set(
-                hashMapOf(
-                    "displayName" to cleanName,
-                    "avatarUrl" to cleanAvatar,
-                    "bio" to bio.trim(),
-                    "gender" to cleanGender,
-                    "birthday" to birthday.trim(),
-                    "socialLinks" to cleanLinks
-                ),
-                SetOptions.merge()
-            )?.await()
+            val payload = HashMap<String, Any>()
+            payload["displayName"] = cleanName
+            payload["avatarUrl"] = cleanAvatar
+            payload["bio"] = bio.trim()
+            payload["gender"] = cleanGender
+            payload["birthday"] = birthday.trim()
+            payload["socialLinks"] = cleanLinks
+
+            db?.collection("users")?.document(user.id)?.set(payload, SetOptions.merge())?.await()
 
             val updated = user.copy(displayName = cleanName, avatarUrl = cleanAvatar, bio = bio.trim(), gender = cleanGender, birthday = birthday.trim(), socialLinks = cleanLinks)
             setCurrentSession(updated)
@@ -266,23 +264,21 @@ class AppStorage(private val context: Context) {
         val cleanLinks = socialLinks.map { it.trim() }.filter { it.isNotEmpty() }
 
         return try {
-            db?.collection("users")?.document(user.id)?.set(
-                hashMapOf(
-                    "displayName" to cleanName,
-                    "avatarUrl" to cleanAvatar,
-                    "coverUrl" to coverUrl,
-                    "thoughtNote" to thoughtNote.trim(),
-                    "bio" to bio.trim(),
-                    "currentCity" to currentCity.trim(),
-                    "hometown" to hometown.trim(),
-                    "relationshipStatus" to relationshipStatus.trim(),
-                    "education" to education.trim(),
-                    "gender" to gender.trim().ifEmpty { "Chưa cập nhật" },
-                    "birthday" to birthday.trim(),
-                    "socialLinks" to cleanLinks
-                ),
-                SetOptions.merge()
-            )?.await()
+            val payload = HashMap<String, Any>()
+            payload["displayName"] = cleanName
+            payload["avatarUrl"] = cleanAvatar
+            payload["coverUrl"] = coverUrl
+            payload["thoughtNote"] = thoughtNote.trim()
+            payload["bio"] = bio.trim()
+            payload["currentCity"] = currentCity.trim()
+            payload["hometown"] = hometown.trim()
+            payload["relationshipStatus"] = relationshipStatus.trim()
+            payload["education"] = education.trim()
+            payload["gender"] = gender.trim().ifEmpty { "Chưa cập nhật" }
+            payload["birthday"] = birthday.trim()
+            payload["socialLinks"] = cleanLinks
+
+            db?.collection("users")?.document(user.id)?.set(payload, SetOptions.merge())?.await()
 
             val updated = user.copy(
                 displayName = cleanName,
@@ -350,13 +346,13 @@ class AppStorage(private val context: Context) {
     fun observeAllUsers(): Flow<List<UserAccount>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
         val reg = firestore.collection("users")
             .addSnapshotListener { snap, _ ->
-                val list = snap?.documents?.map { parseUserDoc(it) }?.sortedByDescending { it.createdAt } ?: emptyList()
+                val list = snap?.documents?.map { parseUserDoc(it) }?.sortedByDescending { it.createdAt } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -374,11 +370,15 @@ class AppStorage(private val context: Context) {
             val myDoc = myRef.get().await()
             val targetDoc = targetRef.get().await()
 
-            val myBlocked = ((myDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + targetUserId
-            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - targetUserId
-            val targetFriends = ((targetDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - myUserId
+            val myBlocked = ((myDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) + targetUserId
+            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
+            val targetFriends = ((targetDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - myUserId
 
-            myRef.update(mapOf("blockedIds" to myBlocked.distinct(), "friendIds" to myFriends)).await()
+            val myUpdates = HashMap<String, Any>()
+            myUpdates["blockedIds"] = myBlocked.distinct()
+            myUpdates["friendIds"] = myFriends
+
+            myRef.update(myUpdates).await()
             targetRef.update("friendIds", targetFriends).await()
             runCatching { firestore.collection("friend_requests").document("${myUserId}_$targetUserId").delete().await() }
             runCatching { firestore.collection("friend_requests").document("${targetUserId}_$myUserId").delete().await() }
@@ -393,7 +393,7 @@ class AppStorage(private val context: Context) {
         return try {
             val myRef = firestore.collection("users").document(myUserId)
             val myDoc = myRef.get().await()
-            val myBlocked = ((myDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - targetUserId
+            val myBlocked = ((myDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
             myRef.update("blockedIds", myBlocked).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -408,16 +408,15 @@ class AppStorage(private val context: Context) {
         val firestore = db ?: return
         runCatching {
             val notifId = UUID.randomUUID().toString()
-            val data = hashMapOf(
-                "type" to type,
-                "actorId" to actor.id,
-                "actorName" to actor.displayName,
-                "actorAvatar" to actor.avatarUrl,
-                "targetId" to targetId,
-                "previewText" to previewText.take(120),
-                "isRead" to false,
-                "timestamp" to System.currentTimeMillis()
-            )
+            val data = HashMap<String, Any>()
+            data["type"] = type
+            data["actorId"] = actor.id
+            data["actorName"] = actor.displayName
+            data["actorAvatar"] = actor.avatarUrl
+            data["targetId"] = targetId
+            data["previewText"] = previewText.take(120)
+            data["isRead"] = false
+            data["timestamp"] = System.currentTimeMillis()
             firestore.collection("users").document(targetUserId).collection("notifications").document(notifId).set(data).await()
         }
     }
@@ -425,7 +424,7 @@ class AppStorage(private val context: Context) {
     fun observeAppNotifications(myUserId: String): Flow<List<AppNotification>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -445,7 +444,7 @@ class AppStorage(private val context: Context) {
                         isRead = doc.getBoolean("isRead") ?: false,
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
-                } ?: emptyList()
+                } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -474,7 +473,7 @@ class AppStorage(private val context: Context) {
     fun observeSocialPosts(): Flow<List<SocialPost>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -483,7 +482,7 @@ class AppStorage(private val context: Context) {
             .limit(100)
             .addSnapshotListener { snap, _ ->
                 val list = snap?.documents?.map { doc ->
-                    val likes = (doc.get("likedBy") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                    val likes = (doc.get("likedBy") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
                     SocialPost(
                         id = doc.id,
                         authorId = doc.getString("authorId") ?: "",
@@ -496,7 +495,7 @@ class AppStorage(private val context: Context) {
                         shareCount = (doc.getLong("shareCount") ?: 0L).toInt(),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
-                } ?: emptyList()
+                } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -509,17 +508,16 @@ class AppStorage(private val context: Context) {
 
         return try {
             val postId = UUID.randomUUID().toString()
-            val data = hashMapOf(
-                "authorId" to author.id,
-                "authorName" to author.displayName,
-                "authorAvatar" to author.avatarUrl,
-                "content" to cleanText,
-                "imageUrl" to imageUrl,
-                "likedBy" to emptyList<String>(),
-                "commentCount" to 0,
-                "shareCount" to 0,
-                "timestamp" to System.currentTimeMillis()
-            )
+            val data = HashMap<String, Any>()
+            data["authorId"] = author.id
+            data["authorName"] = author.displayName
+            data["authorAvatar"] = author.avatarUrl
+            data["content"] = cleanText
+            data["imageUrl"] = imageUrl
+            data["likedBy"] = ArrayList<String>()
+            data["commentCount"] = 0
+            data["shareCount"] = 0
+            data["timestamp"] = System.currentTimeMillis()
             firestore.collection("social_posts").document(postId).set(data).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -545,17 +543,16 @@ class AppStorage(private val context: Context) {
             val newPostId = UUID.randomUUID().toString()
             val sharedHeader = "🔁 Đã chia sẻ bài viết của ${post.authorName}"
             val fullContent = if (post.content.isNotBlank()) "$sharedHeader:\n\"${post.content}\"" else sharedHeader
-            val data = hashMapOf(
-                "authorId" to sharer.id,
-                "authorName" to sharer.displayName,
-                "authorAvatar" to sharer.avatarUrl,
-                "content" to fullContent,
-                "imageUrl" to post.imageUrl,
-                "likedBy" to emptyList<String>(),
-                "commentCount" to 0,
-                "shareCount" to 0,
-                "timestamp" to System.currentTimeMillis()
-            )
+            val data = HashMap<String, Any>()
+            data["authorId"] = sharer.id
+            data["authorName"] = sharer.displayName
+            data["authorAvatar"] = sharer.avatarUrl
+            data["content"] = fullContent
+            data["imageUrl"] = post.imageUrl
+            data["likedBy"] = ArrayList<String>()
+            data["commentCount"] = 0
+            data["shareCount"] = 0
+            data["timestamp"] = System.currentTimeMillis()
             firestore.collection("social_posts").document(newPostId).set(data).await()
             firestore.collection("social_posts").document(post.id).update("shareCount", post.shareCount + 1).await()
             pushNotificationOnline(post.authorId, "SHARE", sharer, post.id, post.content.ifBlank { "bài viết có hình ảnh" })
@@ -572,7 +569,7 @@ class AppStorage(private val context: Context) {
     fun observePostComments(postId: String): Flow<List<PostComment>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -589,7 +586,7 @@ class AppStorage(private val context: Context) {
                         content = doc.getString("content") ?: "",
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
-                } ?: emptyList()
+                } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -603,13 +600,12 @@ class AppStorage(private val context: Context) {
         return try {
             val postRef = firestore.collection("social_posts").document(post.id)
             val commentId = UUID.randomUUID().toString()
-            val commentData = hashMapOf(
-                "authorId" to author.id,
-                "authorName" to author.displayName,
-                "authorAvatar" to author.avatarUrl,
-                "content" to cleanText,
-                "timestamp" to System.currentTimeMillis()
-            )
+            val commentData = HashMap<String, Any>()
+            commentData["authorId"] = author.id
+            commentData["authorName"] = author.displayName
+            commentData["authorAvatar"] = author.avatarUrl
+            commentData["content"] = cleanText
+            commentData["timestamp"] = System.currentTimeMillis()
             postRef.collection("comments").document(commentId).set(commentData).await()
             val snap = postRef.collection("comments").get().await()
             postRef.update("commentCount", snap.size()).await()
@@ -625,7 +621,7 @@ class AppStorage(private val context: Context) {
     fun observeFriendRequests(myUserId: String): Flow<List<FriendRequest>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -644,7 +640,7 @@ class AppStorage(private val context: Context) {
                         status = doc.getString("status") ?: "PENDING",
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
-                } ?: emptyList()
+                } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -656,18 +652,17 @@ class AppStorage(private val context: Context) {
 
         return try {
             val targetDoc = firestore.collection("users").document(toUserId).get().await()
-            val targetBlocked = (targetDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            val targetBlocked = (targetDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
             if (targetBlocked.contains(fromUser.id)) return Result.failure(Exception("Không thể gửi lời mời kết bạn cho người dùng này"))
 
             val reqId = "${fromUser.id}_$toUserId"
-            val data = hashMapOf(
-                "fromUserId" to fromUser.id,
-                "fromUserName" to fromUser.displayName,
-                "fromUserAvatar" to fromUser.avatarUrl,
-                "toUserId" to toUserId,
-                "status" to "PENDING",
-                "timestamp" to System.currentTimeMillis()
-            )
+            val data = HashMap<String, Any>()
+            data["fromUserId"] = fromUser.id
+            data["fromUserName"] = fromUser.displayName
+            data["fromUserAvatar"] = fromUser.avatarUrl
+            data["toUserId"] = toUserId
+            data["status"] = "PENDING"
+            data["timestamp"] = System.currentTimeMillis()
             firestore.collection("friend_requests").document(reqId).set(data).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -683,8 +678,8 @@ class AppStorage(private val context: Context) {
             val myDoc = myRef.get().await()
             val otherDoc = otherRef.get().await()
 
-            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + request.fromUserId
-            val otherFriends = ((otherDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + myUser.id
+            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) + request.fromUserId
+            val otherFriends = ((otherDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) + myUser.id
 
             myRef.update("friendIds", myFriends.distinct()).await()
             otherRef.update("friendIds", otherFriends.distinct()).await()
@@ -707,8 +702,8 @@ class AppStorage(private val context: Context) {
             val targetRef = firestore.collection("users").document(targetUserId)
             val myDoc = myRef.get().await()
             val targetDoc = targetRef.get().await()
-            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - targetUserId
-            val targetFriends = ((targetDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - myUserId
+            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
+            val targetFriends = ((targetDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - myUserId
             myRef.update("friendIds", myFriends).await()
             targetRef.update("friendIds", targetFriends).await()
         }
@@ -719,7 +714,7 @@ class AppStorage(private val context: Context) {
     fun observeMyGroups(myUserId: String): Flow<List<ChatGroup>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -727,7 +722,7 @@ class AppStorage(private val context: Context) {
             .whereArrayContains("memberIds", myUserId)
             .addSnapshotListener { snap, _ ->
                 val list = snap?.documents?.map { doc ->
-                    val members = (doc.get("memberIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                    val members = (doc.get("memberIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
                     ChatGroup(
                         id = doc.id,
                         name = doc.getString("name") ?: "Nhóm chat",
@@ -737,7 +732,7 @@ class AppStorage(private val context: Context) {
                         lastMessage = doc.getString("lastMessage") ?: "",
                         lastTimestamp = doc.getLong("lastTimestamp") ?: 0L
                     )
-                }?.sortedByDescending { it.lastTimestamp } ?: emptyList()
+                }?.sortedByDescending { it.lastTimestamp } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -755,14 +750,13 @@ class AppStorage(private val context: Context) {
             val now = System.currentTimeMillis()
             val cleanEmoji = emoji.trim().ifEmpty { "👥" }
             val welcomeMsg = "${creator.displayName} đã tạo nhóm \"$cleanName\""
-            val data = hashMapOf(
-                "name" to cleanName,
-                "avatarEmoji" to cleanEmoji,
-                "creatorId" to creator.id,
-                "memberIds" to allMembers,
-                "lastMessage" to welcomeMsg,
-                "lastTimestamp" to now
-            )
+            val data = HashMap<String, Any>()
+            data["name"] = cleanName
+            data["avatarEmoji"] = cleanEmoji
+            data["creatorId"] = creator.id
+            data["memberIds"] = allMembers
+            data["lastMessage"] = welcomeMsg
+            data["lastTimestamp"] = now
             firestore.collection("group_chats").document(groupId).set(data).await()
             Result.success(ChatGroup(id = groupId, name = cleanName, avatarEmoji = cleanEmoji, creatorId = creator.id, memberIds = allMembers, lastMessage = welcomeMsg, lastTimestamp = now))
         } catch (e: Exception) {
@@ -773,7 +767,7 @@ class AppStorage(private val context: Context) {
     fun observeGroupMessages(groupId: String): Flow<List<GroupMessage>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -795,7 +789,7 @@ class AppStorage(private val context: Context) {
                         pollOptions = ChatExtrasHelper.parsePollOptions(doc),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
-                } ?: emptyList()
+                } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -813,21 +807,23 @@ class AppStorage(private val context: Context) {
 
             val now = System.currentTimeMillis()
             val msgId = UUID.randomUUID().toString()
-            val data = hashMapOf(
-                "senderId" to sender.id,
-                "senderName" to sender.displayName,
-                "senderAvatar" to sender.avatarUrl,
-                "content" to cleanText,
-                "imageUrl" to imageUrl,
-                "reactions" to emptyMap<String, List<String>>(),
-                "pollQuestion" to "",
-                "pollOptions" to emptyList>(),
-                "timestamp" to now
-            )
+            val data = HashMap<String, Any>()
+            data["senderId"] = sender.id
+            data["senderName"] = sender.displayName
+            data["senderAvatar"] = sender.avatarUrl
+            data["content"] = cleanText
+            data["imageUrl"] = imageUrl
+            data["reactions"] = HashMap<String, Any>()
+            data["pollQuestion"] = ""
+            data["pollOptions"] = ArrayList<Any>()
+            data["timestamp"] = now
             val preview = cleanText.ifEmpty { "[Hình ảnh]" }
             val groupRef = firestore.collection("group_chats").document(groupId)
             groupRef.collection("messages").document(msgId).set(data).await()
-            groupRef.update(mapOf("lastMessage" to "${sender.displayName}: $preview", "lastTimestamp" to now)).await()
+            val groupUpdates = HashMap<String, Any>()
+            groupUpdates["lastMessage"] = "${sender.displayName}: $preview"
+            groupUpdates["lastTimestamp"] = now
+            groupRef.update(groupUpdates).await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi gửi tin nhắn nhóm"))
@@ -847,20 +843,22 @@ class AppStorage(private val context: Context) {
 
             val now = System.currentTimeMillis()
             val msgId = UUID.randomUUID().toString()
-            val data = hashMapOf(
-                "senderId" to sender.id,
-                "senderName" to sender.displayName,
-                "senderAvatar" to sender.avatarUrl,
-                "content" to "",
-                "imageUrl" to "",
-                "reactions" to emptyMap<String, List<String>>(),
-                "pollQuestion" to cleanQuestion,
-                "pollOptions" to serializedOpts,
-                "timestamp" to now
-            )
+            val data = HashMap<String, Any>()
+            data["senderId"] = sender.id
+            data["senderName"] = sender.displayName
+            data["senderAvatar"] = sender.avatarUrl
+            data["content"] = ""
+            data["imageUrl"] = ""
+            data["reactions"] = HashMap<String, Any>()
+            data["pollQuestion"] = cleanQuestion
+            data["pollOptions"] = serializedOpts
+            data["timestamp"] = now
             val groupRef = firestore.collection("group_chats").document(groupId)
             groupRef.collection("messages").document(msgId).set(data).await()
-            groupRef.update(mapOf("lastMessage" to "${sender.displayName} đã tạo bình chọn: $cleanQuestion", "lastTimestamp" to now)).await()
+            val groupUpdates = HashMap<String, Any>()
+            groupUpdates["lastMessage"] = "${sender.displayName} đã tạo bình chọn: $cleanQuestion"
+            groupUpdates["lastTimestamp"] = now
+            groupRef.update(groupUpdates).await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi tạo bình chọn nhóm"))
@@ -891,7 +889,7 @@ class AppStorage(private val context: Context) {
     fun observeGlobalChat(): Flow<List<ChatMessage>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -915,7 +913,7 @@ class AppStorage(private val context: Context) {
                         timestamp = doc.getLong("timestamp") ?: 0L,
                         isPinned = doc.getBoolean("isPinned") ?: false
                     )
-                } ?: emptyList()
+                } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -932,19 +930,18 @@ class AppStorage(private val context: Context) {
             if (isMuted && sender.role != UserRole.ADMIN) return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
 
             val msgId = UUID.randomUUID().toString()
-            val data = hashMapOf(
-                "senderId" to sender.id,
-                "senderName" to sender.displayName,
-                "senderAvatar" to sender.avatarUrl,
-                "senderRole" to sender.role.name,
-                "content" to cleanText,
-                "imageUrl" to imageUrl,
-                "reactions" to emptyMap<String, List<String>>(),
-                "pollQuestion" to "",
-                "pollOptions" to emptyList>(),
-                "timestamp" to System.currentTimeMillis(),
-                "isPinned" to false
-            )
+            val data = HashMap<String, Any>()
+            data["senderId"] = sender.id
+            data["senderName"] = sender.displayName
+            data["senderAvatar"] = sender.avatarUrl
+            data["senderRole"] = sender.role.name
+            data["content"] = cleanText
+            data["imageUrl"] = imageUrl
+            data["reactions"] = HashMap<String, Any>()
+            data["pollQuestion"] = ""
+            data["pollOptions"] = ArrayList<Any>()
+            data["timestamp"] = System.currentTimeMillis()
+            data["isPinned"] = false
             firestore.collection("global_chat").document(msgId).set(data).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -961,19 +958,18 @@ class AppStorage(private val context: Context) {
 
         return try {
             val msgId = UUID.randomUUID().toString()
-            val data = hashMapOf(
-                "senderId" to sender.id,
-                "senderName" to sender.displayName,
-                "senderAvatar" to sender.avatarUrl,
-                "senderRole" to sender.role.name,
-                "content" to "",
-                "imageUrl" to "",
-                "reactions" to emptyMap<String, List<String>>(),
-                "pollQuestion" to cleanQuestion,
-                "pollOptions" to serializedOpts,
-                "timestamp" to System.currentTimeMillis(),
-                "isPinned" to false
-            )
+            val data = HashMap<String, Any>()
+            data["senderId"] = sender.id
+            data["senderName"] = sender.displayName
+            data["senderAvatar"] = sender.avatarUrl
+            data["senderRole"] = sender.role.name
+            data["content"] = ""
+            data["imageUrl"] = ""
+            data["reactions"] = HashMap<String, Any>()
+            data["pollQuestion"] = cleanQuestion
+            data["pollOptions"] = serializedOpts
+            data["timestamp"] = System.currentTimeMillis()
+            data["isPinned"] = false
             firestore.collection("global_chat").document(msgId).set(data).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -1014,7 +1010,7 @@ class AppStorage(private val context: Context) {
     fun observePrivateChat(roomId: String): Flow<List<PrivateMessage>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -1036,7 +1032,7 @@ class AppStorage(private val context: Context) {
                         pollOptions = ChatExtrasHelper.parsePollOptions(doc),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
-                } ?: emptyList()
+                } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -1045,7 +1041,7 @@ class AppStorage(private val context: Context) {
     fun observeIncomingPrivateMessages(myUserId: String): Flow<List<PrivateMessage>> = callbackFlow {
         val firestore = db
         if (firestore == null) {
-            trySend(emptyList())
+            trySend(ArrayList())
             close()
             return@callbackFlow
         }
@@ -1075,7 +1071,7 @@ class AppStorage(private val context: Context) {
                         pollOptions = ChatExtrasHelper.parsePollOptions(doc),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
-                }?.sortedBy { it.timestamp } ?: emptyList()
+                }?.sortedBy { it.timestamp } ?: ArrayList()
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -1092,29 +1088,28 @@ class AppStorage(private val context: Context) {
             val isMuted = senderDoc.getBoolean("isChatBanned") ?: false
             if (isMuted && sender.role != UserRole.ADMIN) return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
 
-            val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
-            val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+            val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
             if (senderBlocked.contains(receiver.id)) return Result.failure(Exception("Bạn đã chặn người dùng này. Hãy bỏ chặn để nhắn tin riêng!"))
             if (receiverBlocked.contains(sender.id)) return Result.failure(Exception("Bạn đã bị người dùng này chặn nhắn tin riêng!"))
 
             if (sender.role != UserRole.ADMIN && receiver.role != UserRole.ADMIN) {
-                val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
                 if (!friends.contains(receiver.id)) return Result.failure(Exception("Hai bạn cần kết bạn trước khi gửi tin nhắn riêng!"))
             }
 
             val roomId = buildPrivateRoomId(sender.id, receiver.id)
             val msgId = UUID.randomUUID().toString()
-            val data = hashMapOf(
-                "senderId" to sender.id,
-                "senderName" to sender.displayName,
-                "receiverId" to receiver.id,
-                "content" to cleanText,
-                "imageUrl" to imageUrl,
-                "reactions" to emptyMap<String, List<String>>(),
-                "pollQuestion" to "",
-                "pollOptions" to emptyList>(),
-                "timestamp" to System.currentTimeMillis()
-            )
+            val data = HashMap<String, Any>()
+            data["senderId"] = sender.id
+            data["senderName"] = sender.displayName
+            data["receiverId"] = receiver.id
+            data["content"] = cleanText
+            data["imageUrl"] = imageUrl
+            data["reactions"] = HashMap<String, Any>()
+            data["pollQuestion"] = ""
+            data["pollOptions"] = ArrayList<Any>()
+            data["timestamp"] = System.currentTimeMillis()
             firestore.collection("private_chats").document(roomId).collection("messages").document(msgId).set(data).await()
             pushNotificationOnline(receiver.id, "MESSAGE", sender, sender.id, cleanText.ifEmpty { "📷 Đã gửi một hình ảnh" })
             Result.success(Unit)
@@ -1135,28 +1130,27 @@ class AppStorage(private val context: Context) {
             val isMuted = senderDoc.getBoolean("isChatBanned") ?: false
             if (isMuted && sender.role != UserRole.ADMIN) return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
 
-            val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
-            val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+            val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
             if (senderBlocked.contains(receiver.id) || receiverBlocked.contains(sender.id)) return Result.failure(Exception("Không thể gửi bình chọn do đang có trạng thái chặn!"))
 
             if (sender.role != UserRole.ADMIN && receiver.role != UserRole.ADMIN) {
-                val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
                 if (!friends.contains(receiver.id)) return Result.failure(Exception("Hai bạn cần kết bạn trước khi gửi tin nhắn riêng!"))
             }
 
             val roomId = buildPrivateRoomId(sender.id, receiver.id)
             val msgId = UUID.randomUUID().toString()
-            val data = hashMapOf(
-                "senderId" to sender.id,
-                "senderName" to sender.displayName,
-                "receiverId" to receiver.id,
-                "content" to "",
-                "imageUrl" to "",
-                "reactions" to emptyMap<String, List<String>>(),
-                "pollQuestion" to cleanQuestion,
-                "pollOptions" to serializedOpts,
-                "timestamp" to System.currentTimeMillis()
-            )
+            val data = HashMap<String, Any>()
+            data["senderId"] = sender.id
+            data["senderName"] = sender.displayName
+            data["receiverId"] = receiver.id
+            data["content"] = ""
+            data["imageUrl"] = ""
+            data["reactions"] = HashMap<String, Any>()
+            data["pollQuestion"] = cleanQuestion
+            data["pollOptions"] = serializedOpts
+            data["timestamp"] = System.currentTimeMillis()
             firestore.collection("private_chats").document(roomId).collection("messages").document(msgId).set(data).await()
             pushNotificationOnline(receiver.id, "MESSAGE", sender, sender.id, "📊 Bình chọn: $cleanQuestion")
             Result.success(Unit)
@@ -1217,7 +1211,9 @@ class AppStorage(private val context: Context) {
     }
 
     suspend fun updateSystemAnnouncementOnline(text: String) {
-        runCatching { db?.collection("system")?.document("config")?.set(hashMapOf("announcement" to text.trim()), SetOptions.merge())?.await() }
+        val payload = HashMap<String, Any>()
+        payload["announcement"] = text.trim()
+        runCatching { db?.collection("system")?.document("config")?.set(payload, SetOptions.merge())?.await() }
     }
 
     fun observeMaintenanceState(): Flow<MaintenanceState> = callbackFlow {
@@ -1236,12 +1232,10 @@ class AppStorage(private val context: Context) {
     }
 
     suspend fun updateMaintenanceStateOnline(enabled: Boolean, message: String) {
-        runCatching {
-            db?.collection("system")?.document("config")?.set(
-                hashMapOf("maintenanceEnabled" to enabled, "maintenanceMessage" to message.trim().ifEmpty { "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!" }),
-                SetOptions.merge()
-            )?.await()
-        }
+        val payload = HashMap<String, Any>()
+        payload["maintenanceEnabled"] = enabled
+        payload["maintenanceMessage"] = message.trim().ifEmpty { "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!" }
+        runCatching { db?.collection("system")?.document("config")?.set(payload, SetOptions.merge())?.await() }
     }
 
     fun observeGuestLoginEnabled(): Flow<Boolean> = callbackFlow {
@@ -1258,7 +1252,9 @@ class AppStorage(private val context: Context) {
     }
 
     suspend fun updateGuestLoginEnabledOnline(enabled: Boolean) {
-        runCatching { db?.collection("system")?.document("config")?.set(hashMapOf("guestLoginEnabled" to enabled), SetOptions.merge())?.await() }
+        val payload = HashMap<String, Any>()
+        payload["guestLoginEnabled"] = enabled
+        runCatching { db?.collection("system")?.document("config")?.set(payload, SetOptions.merge())?.await() }
     }
 
     suspend fun setGuestLoginEnabledOnline(enabled: Boolean) = updateGuestLoginEnabledOnline(enabled)
@@ -1282,7 +1278,9 @@ class AppStorage(private val context: Context) {
 
     suspend fun updateAdminZaloPhoneOnline(phone: String) {
         val cleanPhone = phone.replace(" ", "").trim()
-        runCatching { db?.collection("system")?.document("config")?.set(hashMapOf("adminZaloPhone" to cleanPhone), SetOptions.merge())?.await() }
+        val payload = HashMap<String, Any>()
+        payload["adminZaloPhone"] = cleanPhone
+        runCatching { db?.collection("system")?.document("config")?.set(payload, SetOptions.merge())?.await() }
     }
 
     fun openAdminZalo(ctx: Context, phone: String) {
