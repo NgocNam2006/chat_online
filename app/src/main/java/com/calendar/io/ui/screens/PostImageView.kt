@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -31,21 +30,21 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun PostImageView(
-    imageUrl: String,
+    imageData: String,
     modifier: Modifier = Modifier,
     maxHeight: Dp = 260.dp,
     onClick: (() -> Unit)? = null
 ) {
-    if (imageUrl.isBlank()) return
+    if (imageData.isBlank()) return
 
     var showFullScreen by remember { mutableStateOf(false) }
 
-    val imageBitmap = remember(imageUrl) {
+    val imageBitmap = remember(imageData) {
         runCatching {
-            val cleanBase64 = if (imageUrl.contains(",")) {
-                imageUrl.substringAfter(",")
+            val cleanBase64 = if (imageData.contains(",")) {
+                imageData.substringAfter(",")
             } else {
-                imageUrl
+                imageData
             }
             val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
