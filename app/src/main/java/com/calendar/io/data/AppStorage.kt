@@ -8,11 +8,13 @@ import com.calendar.io.model.ChatGroup
 import com.calendar.io.model.ChatMessage
 import com.calendar.io.model.FriendRequest
 import com.calendar.io.model.GroupMessage
+import com.calendar.io.model.PollOption
 import com.calendar.io.model.PostComment
 import com.calendar.io.model.PrivateMessage
 import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
@@ -97,6 +99,99 @@ class AppStorage(private val context: Context) {
             isChatBanned = doc.getBoolean("isChatBanned") ?: false,
             createdAt = doc.getLong("createdAt") ?: 0L
         )
+    }
+
+    private fun parseReactions(doc: DocumentSnapshot): Map<String, List<String>> {
+        val raw = doc.get("reactions") as? Map<*, *> ?: return emptyMap()
+        val out = LinkedHashMap<String, List<String>>()
+        for ((k, v) in raw) {
+            val emoji = k?.toString()?.takeIf { it.isNotBlank() } ?: continue
+            val users = (v as? List<*>)?.mapNotNull { it?.toString()?.takeIf { id -> id.isNotBlank() } } ?: emptyList()
+            if (users.isNotEmpty()) {
+                out[emoji] = users
+            }
+        }
+        return out
+    }
+
+    private fun parsePollOptions(doc: DocumentSnapshot): List<PollOption> {
+        val rawList = doc.get("pollOptions") as? List<*> ?: return emptyList()
+        return rawList.mapIndexedNotNull { index, item ->
+            val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
+            val text = map["text"]?.toString()?.trim().orEmpty()
+            if (text.isEmpty()) return@mapIndexedNotNull null
+            val id = map["id"]?.toString()?.takeIf { it.isNotBlank() } ?: "opt_$index"
+            val voters = (map["voterIds"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            PollOption(id = id, text = text, voterIds = voters)
+        }
+    }
+
+    private fun serializePollOptions(options: List<String>): List> {
+        return options.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .mapIndexed { idx, optText ->
+                hashMapOf(
+                    "id" to "opt_${idx}_${UUID.randomUUID().toString().take(4)}",
+                    "text" to optText,
+                    "voterIds" to emptyList<String>()
+                )
+            }
+    }
+
+    private suspend fun toggleReactionOnDoc(docRef: DocumentReference, emoji: String, userId: String) {
+        val firestore = db ?: return
+        runCatching {
+            firestore.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val rawMap = snap.get("reactions") as? Map<*, *> ?: emptyMap<Any, Any>()
+                val mutableMap = HashMap<String, List<String>>()
+                for ((k, v) in rawMap) {
+                    val key = k?.toString() ?: continue
+                    val list = (v as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                    if (list.isNotEmpty()) mutableMap[key] = list
+                }
+                val currentUsers = mutableMap[emoji].orEmpty()
+                val nextUsers = if (currentUsers.contains(userId)) {
+                    currentUsers - userId
+                } else {
+                    currentUsers + userId
+                }
+                if (nextUsers.isEmpty()) {
+                    mutableMap.remove(emoji)
+                } else {
+                    mutableMap[emoji] = nextUsers.distinct()
+                }
+                tx.update(docRef, "reactions", mutableMap)
+            }.await()
+        }
+    }
+
+    private suspend fun votePollOnDoc(docRef: DocumentReference, optionId: String, userId: String) {
+        val firestore = db ?: return
+        runCatching {
+            firestore.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val rawOptions = snap.get("pollOptions") as? List<*> ?: return@runTransaction
+                val updatedOptions = rawOptions.mapIndexedNotNull { idx, item ->
+                    val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
+                    val id = map["id"]?.toString() ?: "opt_$idx"
+                    val text = map["text"]?.toString() ?: ""
+                    val voters = (map["voterIds"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                    val nextVoters = if (id == optionId) {
+                        if (voters.contains(userId)) voters - userId else (voters + userId).distinct()
+                    } else {
+                        voters - userId
+                    }
+                    hashMapOf(
+                        "id" to id,
+                        "text" to text,
+                        "voterIds" to nextVoters
+                    )
+                }
+                tx.update(docRef, "pollOptions", updatedOptions)
+            }.await()
+        }
     }
 
     // ==================== ĐĂNG KÝ / ĐĂNG NHẬP / GUEST ====================
@@ -443,7 +538,7 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    // ==================== CHẶN / BỎ CHẶN NGƯỜI DÙNG (CHỈ ÁP DỤNG CHAT RIÊNG) ====================
+    // ==================== CHẶN / BỎ CHẶN NGƯỜI DÙNG ====================
 
     suspend fun blockUserOnline(myUserId: String, targetUserId: String): Result<Unit> {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
@@ -490,7 +585,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    // ==================== THÔNG BÁO TẬP TRUNG (LIKE / COMMENT / SHARE / TIN NHẮN) ====================
+    // ==================== THÔNG BÁO TẬP TRUNG ====================
 
     private suspend fun pushNotificationOnline(
         targetUserId: String,
@@ -577,7 +672,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    // ==================== MẠNG XÃ HỘI (BÀI VIẾT, LIKE, BÌNH LUẬN, CHIA SẺ, XÓA BÀI) ====================
+    // ==================== MẠNG XÃ HỘI ====================
 
     fun observeSocialPosts(): Flow<List<SocialPost>> = callbackFlow {
         val firestore = db
@@ -981,6 +1076,10 @@ class AppStorage(private val context: Context) {
                         senderName = doc.getString("senderName") ?: "Thành viên",
                         senderAvatar = doc.getString("senderAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
                         content = doc.getString("content") ?: "",
+                        imageUrl = doc.getString("imageUrl") ?: "",
+                        reactions = parseReactions(doc),
+                        pollQuestion = doc.getString("pollQuestion") ?: "",
+                        pollOptions = parsePollOptions(doc),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
                 } ?: emptyList()
@@ -992,11 +1091,12 @@ class AppStorage(private val context: Context) {
     suspend fun sendGroupMessageOnline(
         groupId: String,
         sender: UserAccount,
-        content: String
+        content: String,
+        imageUrl: String = ""
     ): Result<Unit> {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
-        if (cleanText.isEmpty()) return Result.success(Unit)
+        if (cleanText.isEmpty() && imageUrl.isEmpty()) return Result.success(Unit)
 
         return try {
             val latestDoc = firestore.collection("users").document(sender.id).get().await()
@@ -1012,13 +1112,22 @@ class AppStorage(private val context: Context) {
                 "senderName" to sender.displayName,
                 "senderAvatar" to sender.avatarUrl,
                 "content" to cleanText,
+                "imageUrl" to imageUrl,
+                "reactions" to emptyMap<String, List<String>>(),
+                "pollQuestion" to "",
+                "pollOptions" to emptyList>(),
                 "timestamp" to now
             )
+            val preview = when {
+                cleanText.isNotEmpty() -> cleanText
+                imageUrl.isNotEmpty() -> "[Hình ảnh]"
+                else -> ""
+            }
             val groupRef = firestore.collection("group_chats").document(groupId)
             groupRef.collection("messages").document(msgId).set(data).await()
             groupRef.update(
                 mapOf(
-                    "lastMessage" to "${sender.displayName}: $cleanText",
+                    "lastMessage" to "${sender.displayName}: $preview",
                     "lastTimestamp" to now
                 )
             ).await()
@@ -1026,6 +1135,65 @@ class AppStorage(private val context: Context) {
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi gửi tin nhắn nhóm"))
         }
+    }
+
+    suspend fun createGroupPollOnline(
+        groupId: String,
+        sender: UserAccount,
+        question: String,
+        options: List<String>
+    ): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        val cleanQuestion = question.trim()
+        val serializedOpts = serializePollOptions(options)
+        if (cleanQuestion.isEmpty() || serializedOpts.size < 2) {
+            return Result.failure(Exception("Nhập câu hỏi và ít nhất 2 lựa chọn bình chọn"))
+        }
+
+        return try {
+            val latestDoc = firestore.collection("users").document(sender.id).get().await()
+            val isMuted = latestDoc.getBoolean("isChatBanned") ?: false
+            if (isMuted && sender.role != UserRole.ADMIN) {
+                return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
+            }
+
+            val now = System.currentTimeMillis()
+            val msgId = UUID.randomUUID().toString()
+            val data = hashMapOf(
+                "senderId" to sender.id,
+                "senderName" to sender.displayName,
+                "senderAvatar" to sender.avatarUrl,
+                "content" to "",
+                "imageUrl" to "",
+                "reactions" to emptyMap<String, List<String>>(),
+                "pollQuestion" to cleanQuestion,
+                "pollOptions" to serializedOpts,
+                "timestamp" to now
+            )
+            val groupRef = firestore.collection("group_chats").document(groupId)
+            groupRef.collection("messages").document(msgId).set(data).await()
+            groupRef.update(
+                mapOf(
+                    "lastMessage" to "${sender.displayName} đã tạo bình chọn: $cleanQuestion",
+                    "lastTimestamp" to now
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi tạo bình chọn nhóm"))
+        }
+    }
+
+    suspend fun toggleGroupReactionOnline(groupId: String, messageId: String, emoji: String, userId: String) {
+        val docRef = db?.collection("group_chats")?.document(groupId)
+            ?.collection("messages")?.document(messageId) ?: return
+        toggleReactionOnDoc(docRef, emoji, userId)
+    }
+
+    suspend fun voteGroupPollOnline(groupId: String, messageId: String, optionId: String, userId: String) {
+        val docRef = db?.collection("group_chats")?.document(groupId)
+            ?.collection("messages")?.document(messageId) ?: return
+        votePollOnDoc(docRef, optionId, userId)
     }
 
     suspend fun leaveGroupChatOnline(group: ChatGroup, myUserId: String) {
@@ -1063,6 +1231,10 @@ class AppStorage(private val context: Context) {
                         senderAvatar = doc.getString("senderAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
                         senderRole = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER),
                         content = doc.getString("content") ?: "",
+                        imageUrl = doc.getString("imageUrl") ?: "",
+                        reactions = parseReactions(doc),
+                        pollQuestion = doc.getString("pollQuestion") ?: "",
+                        pollOptions = parsePollOptions(doc),
                         timestamp = doc.getLong("timestamp") ?: 0L,
                         isPinned = doc.getBoolean("isPinned") ?: false
                     )
@@ -1072,10 +1244,14 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun sendChatMessageOnline(sender: UserAccount, content: String): Result<Unit> {
+    suspend fun sendChatMessageOnline(
+        sender: UserAccount,
+        content: String,
+        imageUrl: String = ""
+    ): Result<Unit> {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
-        if (cleanText.isEmpty()) return Result.success(Unit)
+        if (cleanText.isEmpty() && imageUrl.isEmpty()) return Result.success(Unit)
 
         return try {
             val latestDoc = firestore.collection("users").document(sender.id).get().await()
@@ -1091,6 +1267,10 @@ class AppStorage(private val context: Context) {
                 "senderAvatar" to sender.avatarUrl,
                 "senderRole" to sender.role.name,
                 "content" to cleanText,
+                "imageUrl" to imageUrl,
+                "reactions" to emptyMap<String, List<String>>(),
+                "pollQuestion" to "",
+                "pollOptions" to emptyList>(),
                 "timestamp" to System.currentTimeMillis(),
                 "isPinned" to false
             )
@@ -1099,6 +1279,53 @@ class AppStorage(private val context: Context) {
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi gửi tin nhắn"))
         }
+    }
+
+    suspend fun createGlobalPollOnline(
+        sender: UserAccount,
+        question: String,
+        options: List<String>
+    ): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        if (sender.role != UserRole.ADMIN) {
+            return Result.failure(Exception("Ở Chat Chung chỉ Quản trị viên (Admin) mới được tạo bình chọn!"))
+        }
+        val cleanQuestion = question.trim()
+        val serializedOpts = serializePollOptions(options)
+        if (cleanQuestion.isEmpty() || serializedOpts.size < 2) {
+            return Result.failure(Exception("Nhập câu hỏi và ít nhất 2 lựa chọn bình chọn"))
+        }
+
+        return try {
+            val msgId = UUID.randomUUID().toString()
+            val data = hashMapOf(
+                "senderId" to sender.id,
+                "senderName" to sender.displayName,
+                "senderAvatar" to sender.avatarUrl,
+                "senderRole" to sender.role.name,
+                "content" to "",
+                "imageUrl" to "",
+                "reactions" to emptyMap<String, List<String>>(),
+                "pollQuestion" to cleanQuestion,
+                "pollOptions" to serializedOpts,
+                "timestamp" to System.currentTimeMillis(),
+                "isPinned" to false
+            )
+            firestore.collection("global_chat").document(msgId).set(data).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi tạo bình chọn"))
+        }
+    }
+
+    suspend fun toggleGlobalReactionOnline(messageId: String, emoji: String, userId: String) {
+        val docRef = db?.collection("global_chat")?.document(messageId) ?: return
+        toggleReactionOnDoc(docRef, emoji, userId)
+    }
+
+    suspend fun voteGlobalPollOnline(messageId: String, optionId: String, userId: String) {
+        val docRef = db?.collection("global_chat")?.document(messageId) ?: return
+        votePollOnDoc(docRef, optionId, userId)
     }
 
     suspend fun togglePinMessageOnline(messageId: String, currentPinned: Boolean) {
@@ -1149,6 +1376,10 @@ class AppStorage(private val context: Context) {
                         senderName = doc.getString("senderName") ?: "",
                         receiverId = doc.getString("receiverId") ?: "",
                         content = doc.getString("content") ?: "",
+                        imageUrl = doc.getString("imageUrl") ?: "",
+                        reactions = parseReactions(doc),
+                        pollQuestion = doc.getString("pollQuestion") ?: "",
+                        pollOptions = parsePollOptions(doc),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
                 } ?: emptyList()
@@ -1168,13 +1399,26 @@ class AppStorage(private val context: Context) {
             .whereEqualTo("receiverId", myUserId)
             .addSnapshotListener { snap, _ ->
                 val list = snap?.documents?.map { doc ->
+                    val rawContent = doc.getString("content") ?: ""
+                    val rawImg = doc.getString("imageUrl") ?: ""
+                    val rawPoll = doc.getString("pollQuestion") ?: ""
+                    val resolvedContent = when {
+                        rawContent.isNotEmpty() -> rawContent
+                        rawPoll.isNotEmpty() -> "📊 Bình chọn: $rawPoll"
+                        rawImg.isNotEmpty() -> "📷 Đã gửi một hình ảnh"
+                        else -> ""
+                    }
                     PrivateMessage(
                         id = doc.id,
                         chatRoomId = doc.reference.parent.parent?.id ?: "",
                         senderId = doc.getString("senderId") ?: "",
                         senderName = doc.getString("senderName") ?: "Thành viên",
                         receiverId = doc.getString("receiverId") ?: "",
-                        content = doc.getString("content") ?: "",
+                        content = resolvedContent,
+                        imageUrl = rawImg,
+                        reactions = parseReactions(doc),
+                        pollQuestion = rawPoll,
+                        pollOptions = parsePollOptions(doc),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
                 }?.sortedBy { it.timestamp } ?: emptyList()
@@ -1186,11 +1430,12 @@ class AppStorage(private val context: Context) {
     suspend fun sendPrivateMessageOnline(
         sender: UserAccount,
         receiver: UserAccount,
-        content: String
+        content: String,
+        imageUrl: String = ""
     ): Result<Unit> {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
-        if (cleanText.isEmpty()) return Result.success(Unit)
+        if (cleanText.isEmpty() && imageUrl.isEmpty()) return Result.success(Unit)
 
         return try {
             val senderDoc = firestore.collection("users").document(sender.id).get().await()
@@ -1224,6 +1469,10 @@ class AppStorage(private val context: Context) {
                 "senderName" to sender.displayName,
                 "receiverId" to receiver.id,
                 "content" to cleanText,
+                "imageUrl" to imageUrl,
+                "reactions" to emptyMap<String, List<String>>(),
+                "pollQuestion" to "",
+                "pollOptions" to emptyList>(),
                 "timestamp" to System.currentTimeMillis()
             )
             firestore.collection("private_chats")
@@ -1238,12 +1487,92 @@ class AppStorage(private val context: Context) {
                 type = "MESSAGE",
                 actor = sender,
                 targetId = sender.id,
-                previewText = cleanText
+                previewText = cleanText.ifEmpty { "📷 Đã gửi một hình ảnh" }
             )
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi gửi tin nhắn riêng"))
         }
+    }
+
+    suspend fun createPrivatePollOnline(
+        sender: UserAccount,
+        receiver: UserAccount,
+        question: String,
+        options: List<String>
+    ): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        val cleanQuestion = question.trim()
+        val serializedOpts = serializePollOptions(options)
+        if (cleanQuestion.isEmpty() || serializedOpts.size < 2) {
+            return Result.failure(Exception("Nhập câu hỏi và ít nhất 2 lựa chọn bình chọn"))
+        }
+
+        return try {
+            val senderDoc = firestore.collection("users").document(sender.id).get().await()
+            val receiverDoc = firestore.collection("users").document(receiver.id).get().await()
+
+            val isMuted = senderDoc.getBoolean("isChatBanned") ?: false
+            if (isMuted && sender.role != UserRole.ADMIN) {
+                return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
+            }
+
+            val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            if (senderBlocked.contains(receiver.id) || receiverBlocked.contains(sender.id)) {
+                return Result.failure(Exception("Không thể gửi bình chọn do đang có trạng thái chặn!"))
+            }
+
+            if (sender.role != UserRole.ADMIN && receiver.role != UserRole.ADMIN) {
+                val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                if (!friends.contains(receiver.id)) {
+                    return Result.failure(Exception("Hai bạn cần kết bạn trước khi gửi tin nhắn riêng!"))
+                }
+            }
+
+            val roomId = buildPrivateRoomId(sender.id, receiver.id)
+            val msgId = UUID.randomUUID().toString()
+            val data = hashMapOf(
+                "senderId" to sender.id,
+                "senderName" to sender.displayName,
+                "receiverId" to receiver.id,
+                "content" to "",
+                "imageUrl" to "",
+                "reactions" to emptyMap<String, List<String>>(),
+                "pollQuestion" to cleanQuestion,
+                "pollOptions" to serializedOpts,
+                "timestamp" to System.currentTimeMillis()
+            )
+            firestore.collection("private_chats")
+                .document(roomId)
+                .collection("messages")
+                .document(msgId)
+                .set(data)
+                .await()
+
+            pushNotificationOnline(
+                targetUserId = receiver.id,
+                type = "MESSAGE",
+                actor = sender,
+                targetId = sender.id,
+                previewText = "📊 Bình chọn: $cleanQuestion"
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi tạo bình chọn"))
+        }
+    }
+
+    suspend fun togglePrivateReactionOnline(roomId: String, messageId: String, emoji: String, userId: String) {
+        val docRef = db?.collection("private_chats")?.document(roomId)
+            ?.collection("messages")?.document(messageId) ?: return
+        toggleReactionOnDoc(docRef, emoji, userId)
+    }
+
+    suspend fun votePrivatePollOnline(roomId: String, messageId: String, optionId: String, userId: String) {
+        val docRef = db?.collection("private_chats")?.document(roomId)
+            ?.collection("messages")?.document(messageId) ?: return
+        votePollOnDoc(docRef, optionId, userId)
     }
 
     // ==================== QUẢN TRỊ ADMIN & HỆ THỐNG ====================
@@ -1409,7 +1738,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    // ==================== HÀM TƯƠNG THÍCH CHO ADMIN DASHBOARD ====================
+    // ==================== HÀM TƯƠNG THÍCH ====================
 
     suspend fun setAdminZaloPhoneOnline(phone: String) {
         updateAdminZaloPhoneOnline(phone)
