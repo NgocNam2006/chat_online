@@ -1,12 +1,9 @@
-name: Build Chat Online APK & Auto Release
+name: Build Chat Online APK
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   build:
@@ -80,16 +77,4 @@ jobs:
           name: ChatOnline-debug
           path: output_apk/ChatOnline.apk
           if-no-files-found: error
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Chat Online v1.0.${{ github.run_number }}
-          body: |
-            Bản dựng tự động từ commit `${{ github.sha }}`.
-            Tải trực tiếp tệp `ChatOnline.apk` bên dưới để cài đặt trên Android.
-          files: output_apk/ChatOnline.apk
-          draft: false
-          prerelease: false
           
