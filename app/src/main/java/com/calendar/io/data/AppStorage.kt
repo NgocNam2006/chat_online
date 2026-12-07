@@ -457,6 +457,32 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
+    fun observeIncomingPrivateMessages(myUserId: String): Flow<List<PrivateMessage>> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collectionGroup("messages")
+            .whereEqualTo("receiverId", myUserId)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.map { doc ->
+                    PrivateMessage(
+                        id = doc.id,
+                        chatRoomId = doc.reference.parent.parent?.id ?: "",
+                        senderId = doc.getString("senderId") ?: "",
+                        senderName = doc.getString("senderName") ?: "Thành viên",
+                        receiverId = doc.getString("receiverId") ?: "",
+                        content = doc.getString("content") ?: "",
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                }?.sortedBy { it.timestamp } ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
     suspend fun sendPrivateMessageOnline(
         sender: UserAccount,
         receiver: UserAccount,
