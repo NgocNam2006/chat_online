@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <cache-path name="apk_updates" path="updates/" />
+    <external-cache-path name="ext_apk_updates" path="updates/" />
     <cache-path name="shared_qr" path="qr_images/" />
     <external-path name="external_files" path="." />
 </paths>
