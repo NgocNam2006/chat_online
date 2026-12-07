@@ -212,6 +212,12 @@ class AppStorage(private val context: Context) {
     suspend fun loginAsGuestOnline(): Result<UserAccount> {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối được Firebase Cloud"))
         return try {
+            val configDoc = firestore.collection("system").document("config").get().await()
+            val isGuestAllowed = configDoc.getBoolean("guestLoginEnabled") ?: true
+            if (!isGuestAllowed) {
+                return Result.failure(Exception("Quản trị viên đã tạm khóa tính năng đăng nhập Khách (Guest)!"))
+            }
+
             val suffix = (1000..9999).random()
             val guestId = "guest_${UUID.randomUUID().toString().take(8)}"
             val guestUsername = "guest_$suffix"
@@ -462,7 +468,6 @@ class AppStorage(private val context: Context) {
             ).await()
             targetRef.update("friendIds", targetFriends).await()
 
-            // Xóa lời mời kết bạn đang chờ giữa 2 người nếu có
             runCatching { firestore.collection("friend_requests").document("${myUserId}_$targetUserId").delete().await() }
             runCatching { firestore.collection("friend_requests").document("${targetUserId}_$myUserId").delete().await() }
 
@@ -1196,7 +1201,6 @@ class AppStorage(private val context: Context) {
                 return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
             }
 
-            // Kiểm tra chặn 2 chiều (chỉ áp dụng cho chat riêng)
             val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
             val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
             if (senderBlocked.contains(receiver.id)) {
@@ -1206,7 +1210,6 @@ class AppStorage(private val context: Context) {
                 return Result.failure(Exception("Bạn đã bị người dùng này chặn nhắn tin riêng!"))
             }
 
-            // Bắt buộc phải là bạn bè mới được nhắn tin riêng (trừ Admin)
             if (sender.role != UserRole.ADMIN && receiver.role != UserRole.ADMIN) {
                 val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
                 if (!friends.contains(receiver.id)) {
@@ -1337,6 +1340,32 @@ class AppStorage(private val context: Context) {
                     SetOptions.merge()
                 )?.await()
         }
+    }
+
+    fun observeGuestLoginEnabled(): Flow<Boolean> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(true)
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("system").document("config")
+            .addSnapshotListener { snap, _ ->
+                trySend(snap?.getBoolean("guestLoginEnabled") ?: true)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun updateGuestLoginEnabledOnline(enabled: Boolean) {
+        runCatching {
+            db?.collection("system")?.document("config")
+                ?.set(hashMapOf("guestLoginEnabled" to enabled), SetOptions.merge())
+                ?.await()
+        }
+    }
+
+    suspend fun setGuestLoginEnabledOnline(enabled: Boolean) {
+        updateGuestLoginEnabledOnline(enabled)
     }
 
     fun observeAdminZaloPhone(): Flow<String> = callbackFlow {
