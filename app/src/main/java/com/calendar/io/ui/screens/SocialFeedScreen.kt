@@ -29,6 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.UpgradeRepository
+import com.calendar.io.data.UserPresenceInfo
 import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
@@ -52,9 +54,34 @@ fun SocialFeedScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val posts by storage.observeSocialPosts().collectAsState(initial = emptyList())
+    val bookmarkedIds by UpgradeRepository.observeBookmarkedPostIds(currentUser.id)
+        .collectAsState(initial = emptySet())
+
+    var searchQuery by remember { mutableStateOf("") }
+    var onlyBookmarked by remember { mutableStateOf(false) }
+    var searchedUsers by remember { mutableStateOf<List<UserPresenceInfo>>(emptyList()) }
+
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            searchedUsers = emptyList()
+        } else {
+            searchedUsers = UpgradeRepository.searchUsersByKeyword(searchQuery)
+        }
+    }
+
+    val visiblePosts = remember(posts, searchQuery, onlyBookmarked, bookmarkedIds) {
+        val q = searchQuery.trim().lowercase()
+        posts.filter { post ->
+            val matchBookmark = !onlyBookmarked || bookmarkedIds.contains(post.id)
+            val matchQuery = q.isBlank() ||
+                post.content.lowercase().contains(q) ||
+                post.authorName.lowercase().contains(q)
+            matchBookmark && matchQuery
+        }
+    }
 
     var showCreatePostDialog by remember { mutableStateOf(false) }
-    var activeCommentPost by remember { mutableStateOf< SocialPost? >(null) }
+    var activeCommentPost by remember { mutableStateOf<SocialPost?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -114,7 +141,81 @@ fun SocialFeedScreen(
             }
         }
 
-        if (posts.isEmpty()) {
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Tìm bài viết hoặc người dùng...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Xóa")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !onlyBookmarked,
+                            onClick = { onlyBookmarked = false },
+                            label = { Text("Tất cả", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        )
+                        FilterChip(
+                            selected = onlyBookmarked,
+                            onClick = { onlyBookmarked = true },
+                            label = { Text("Đã lưu (${bookmarkedIds.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        )
+                    }
+
+                    if (searchedUsers.isNotEmpty()) {
+                        HorizontalDivider(color = Color(0xFFF1F5F9))
+                        Text("Người dùng phù hợp:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
+                        searchedUsers.take(4).forEach { u ->
+                            val onlineNow = u.isOnlineNow()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenUserProfile(u.userId) }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                UserAvatarView(avatarData = u.avatar, size = 32.dp, emojiFontSize = 14.sp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(u.displayName, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (onlineNow) "● Đang hoạt động" else u.formatStatusText(),
+                                        fontSize = 11.sp,
+                                        color = if (onlineNow) Color(0xFF16A34A) else Color(0xFF64748B)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (visiblePosts.isEmpty()) {
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -134,12 +235,13 @@ fun SocialFeedScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Chưa có bài viết nào trên bảng tin",
+                            text = if (onlyBookmarked) "Chưa có bài viết đã lưu nào" else "Chưa có bài viết phù hợp",
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF475569)
                         )
                         Text(
-                            text = "Hãy là người đầu tiên chia sẻ trạng thái hoặc hình ảnh!",
+                            text = if (onlyBookmarked) "Bấm biểu tượng lưu trên bài viết để xem lại sau."
+                            else "Hãy là người đầu tiên chia sẻ trạng thái hoặc hình ảnh!",
                             fontSize = 12.sp,
                             color = Color(0xFF94A3B8)
                         )
@@ -147,10 +249,24 @@ fun SocialFeedScreen(
                 }
             }
         } else {
-            items(posts, key = { it.id }) { post ->
+            items(visiblePosts, key = { it.id }) { post ->
+                val isBookmarked = bookmarkedIds.contains(post.id)
                 SocialPostCard(
                     post = post,
                     currentUser = currentUser,
+                    isBookmarked = isBookmarked,
+                    onToggleBookmark = {
+                        scope.launch {
+                            UpgradeRepository.toggleBookmarkPost(currentUser.id, post.id, isBookmarked)
+                                .onSuccess { saved ->
+                                    Toast.makeText(
+                                        context,
+                                        if (saved) "Đã lưu bài viết" else "Đã bỏ lưu bài viết",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                        }
+                    },
                     onClickAuthor = { onOpenUserProfile(post.authorId) },
                     onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, currentUser) } },
                     onOpenComments = { activeCommentPost = post },
@@ -209,6 +325,8 @@ fun SocialFeedScreen(
 fun SocialPostCard(
     post: SocialPost,
     currentUser: UserAccount,
+    isBookmarked: Boolean = false,
+    onToggleBookmark: () -> Unit = {},
     onClickAuthor: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
@@ -267,6 +385,14 @@ fun SocialPostCard(
                             modifier = Modifier.size(13.dp)
                         )
                     }
+                }
+
+                IconButton(onClick = onToggleBookmark) {
+                    Icon(
+                        imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = "Lưu bài viết",
+                        tint = if (isBookmarked) IndigoPrimary else Color(0xFF64748B)
+                    )
                 }
 
                 if (canDelete) {
