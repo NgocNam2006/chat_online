@@ -1,6 +1,7 @@
 package com.calendar.io.data
 
 import android.content.Context
+import com.calendar.io.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 
@@ -10,7 +11,7 @@ import com.google.firebase.FirebaseOptions
  * - Project ID: calendar-b3db0
  */
 object FirebaseConfig {
-    const val DEFAULT_API_KEY = "AIzaSyB64gWmzRRgabjHlSUDCyPVibJmhaRzhDQ"
+    val DEFAULT_API_KEY: String = BuildConfig.FIREBASE_API_KEY
     const val DEFAULT_APP_ID = "1:520431161544:android:e063d159830ea22a4d55fd"
     const val DEFAULT_PROJECT_ID = "calendar-b3db0"
 
