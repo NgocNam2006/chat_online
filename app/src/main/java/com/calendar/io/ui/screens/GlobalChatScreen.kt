@@ -39,13 +39,14 @@ import java.util.*
 @Composable
 fun GlobalChatScreen(
     storage: AppStorage,
-    currentUser: UserAccount
+    currentUser: UserAccount,
+    initialSubTab: Int = 0
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Chat Chung, 1 = Chat Riêng
-    var activePrivatePartner by remember { mutableStateOf<UserAccount?>(null) }
+    var selectedSubTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
+    var activePrivatePartner by remember(initialSubTab) { mutableStateOf<UserAccount?>(null) }
     var viewingProfileUser by remember { mutableStateOf<UserAccount?>(null) }
 
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
@@ -55,46 +56,8 @@ fun GlobalChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF1F5F9))
+            .background(Color.Transparent)
     ) {
-        // Thanh chuyển đổi Chat Chung / Chat Riêng
-        Surface(color = Color.White, shadowElevation = 2.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = { selectedSubTab = 0; activePrivatePartner = null },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (selectedSubTab == 0) EmeraldPrimary else Color(0xFFF1F5F9),
-                        contentColor = if (selectedSubTab == 0) Color.White else Color(0xFF475569)
-                    )
-                ) {
-                    Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Chat Chung", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-
-                Button(
-                    onClick = { selectedSubTab = 1 },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (selectedSubTab == 1) EmeraldPrimary else Color(0xFFF1F5F9),
-                        contentColor = if (selectedSubTab == 1) Color.White else Color(0xFF475569)
-                    )
-                ) {
-                    Icon(Icons.Default.PersonSearch, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Chat Riêng", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-            }
-        }
-
         if (selectedSubTab == 0) {
             PublicChatContent(
                 storage = storage,
@@ -174,7 +137,13 @@ private fun PublicChatContent(
     Column(modifier = Modifier.fillMaxSize()) {
         if (pinnedMessages.isNotEmpty()) {
             val latestPinned = pinnedMessages.last()
-            Surface(color = Color(0xFFFEF3C7), modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = Color(0xFFFEF3C7),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -187,6 +156,7 @@ private fun PublicChatContent(
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF92400E),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -247,14 +217,18 @@ private fun PrivateUserListContent(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             placeholder = { Text("Tìm thành viên để nhắn riêng...") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White
+            ),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(10.dp))
@@ -267,9 +241,9 @@ private fun PrivateUserListContent(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { user ->
                     Card(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White),
-                        elevation = CardDefaults.cardElevation(1.dp)
+                        elevation = CardDefaults.cardElevation(2.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -343,7 +317,14 @@ private fun PrivateChatRoomContent(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Header người đang chat riêng
-        Surface(color = Color.White, shadowElevation = 2.dp) {
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(16.dp),
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -428,7 +409,14 @@ private fun ChatInputBar(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit
 ) {
-    Surface(color = Color.White, shadowElevation = 6.dp) {
+    Surface(
+        color = Color.White,
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
         if (isChatMuted) {
             Row(
                 modifier = Modifier
@@ -446,7 +434,7 @@ private fun ChatInputBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
@@ -454,7 +442,7 @@ private fun ChatInputBar(
                     onValueChange = onInputChange,
                     placeholder = { Text(placeholder) },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(20.dp),
                     maxLines = 3
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -464,7 +452,7 @@ private fun ChatInputBar(
                         containerColor = EmeraldPrimary,
                         contentColor = Color.White
                     ),
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(46.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gửi", tint = Color.White)
                 }
