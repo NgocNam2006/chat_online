@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -62,7 +63,6 @@ fun SocialFeedScreen(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Thanh "Bạn đang nghĩ gì?" giống ảnh 1 (không có phần Story)
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -152,8 +152,15 @@ fun SocialFeedScreen(
                     post = post,
                     currentUser = currentUser,
                     onClickAuthor = { onOpenUserProfile(post.authorId) },
-                    onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, currentUser.id) } },
+                    onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, currentUser) } },
                     onOpenComments = { activeCommentPost = post },
+                    onSharePost = {
+                        scope.launch {
+                            storage.shareSocialPostOnline(post, currentUser)
+                                .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết lên bảng tin!", Toast.LENGTH_SHORT).show() }
+                                .onFailure { Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show() }
+                        }
+                    },
                     onDeletePost = {
                         scope.launch {
                             storage.deleteSocialPostOnline(post.id)
@@ -205,6 +212,7 @@ fun SocialPostCard(
     onClickAuthor: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
+    onSharePost: () -> Unit = {},
     onDeletePost: () -> Unit
 ) {
     val isLiked = post.likedBy.contains(currentUser.id)
@@ -221,7 +229,6 @@ fun SocialPostCard(
         elevation = CardDefaults.cardElevation(2.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header bài viết
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -280,7 +287,6 @@ fun SocialPostCard(
                 }
             }
 
-            // Nội dung chữ
             if (post.content.isNotBlank()) {
                 Text(
                     text = post.content,
@@ -290,7 +296,6 @@ fun SocialPostCard(
                 )
             }
 
-            // Hình ảnh đính kèm bài viết
             if (post.imageUrl.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Base64ImageView(
@@ -303,8 +308,7 @@ fun SocialPostCard(
                 )
             }
 
-            // Thống kê lượt thích & bình luận
-            if (post.likedBy.isNotEmpty() || post.commentCount > 0) {
+            if (post.likedBy.isNotEmpty() || post.commentCount > 0 || post.shareCount > 0) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -339,24 +343,32 @@ fun SocialPostCard(
                         Spacer(modifier = Modifier.width(1.dp))
                     }
 
-                    if (post.commentCount > 0) {
-                        Text(
-                            text = "${post.commentCount} bình luận",
-                            fontSize = 12.sp,
-                            color = Color(0xFF64748B),
-                            modifier = Modifier.clickable { onOpenComments() }
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (post.commentCount > 0) {
+                            Text(
+                                text = "${post.commentCount} bình luận",
+                                fontSize = 12.sp,
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.clickable { onOpenComments() }
+                            )
+                        }
+                        if (post.shareCount > 0) {
+                            Text(
+                                text = "${post.shareCount} chia sẻ",
+                                fontSize = 12.sp,
+                                color = Color(0xFF64748B)
+                            )
+                        }
                     }
                 }
             }
 
             HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
 
-            // Thanh nút Thích / Bình luận giống ảnh 1
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 TextButton(
@@ -367,14 +379,14 @@ fun SocialPostCard(
                         imageVector = if (isLiked) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp,
                         contentDescription = "Thích",
                         tint = if (isLiked) Color(0xFF2563EB) else Color(0xFF64748B),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = if (isLiked) "Đã thích" else "Thích",
                         color = if (isLiked) Color(0xFF2563EB) else Color(0xFF475569),
                         fontWeight = if (isLiked) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
                 }
 
@@ -386,14 +398,33 @@ fun SocialPostCard(
                         imageVector = Icons.Outlined.ChatBubbleOutline,
                         contentDescription = "Bình luận",
                         tint = Color(0xFF64748B),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "Bình luận",
                         color = Color(0xFF475569),
                         fontWeight = FontWeight.Medium,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
+                    )
+                }
+
+                TextButton(
+                    onClick = onSharePost,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = "Chia sẻ",
+                        tint = Color(0xFF64748B),
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Chia sẻ",
+                        color = Color(0xFF475569),
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp
                     )
                 }
             }
