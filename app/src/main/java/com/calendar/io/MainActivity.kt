@@ -38,7 +38,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.GlobalAnnouncement
 import com.calendar.io.data.MaintenanceState
+import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.UserAvatarView
@@ -59,6 +61,7 @@ import com.calendar.io.util.ChatNotificationHelper
 import com.calendar.io.util.GithubReleaseInfo
 import com.calendar.io.util.GithubUpdateChecker
 import com.calendar.io.util.InAppUpdater
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 data class NavTabItem(
@@ -78,8 +81,8 @@ class MainActivity : ComponentActivity() {
                 val notifHelper = remember { ChatNotificationHelper(context) }
                 var currentUser by remember { mutableStateOf(storage.getCurrentSession()) }
                 val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
-                var systemPopupTitle by remember { mutableStateOf< String? >(null) }
-                var systemPopupMessage by remember { mutableStateOf< String? >(null) }
+                var systemPopupTitle by remember { mutableStateOf<String?>(null) }
+                var systemPopupMessage by remember { mutableStateOf<String?>(null) }
 
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
@@ -200,11 +203,23 @@ fun MainAppScaffold(
         allUsers.find { it.id == currentUser.id } ?: liveSelfDoc ?: currentUser
     }
 
-    var availableUpdate by remember { mutableStateOf< GithubReleaseInfo? >(null) }
-    var updateDialogInfo by remember { mutableStateOf< GithubReleaseInfo? >(null) }
+    // Cập nhật trạng thái Online định kỳ mỗi 45 giây
+    LaunchedEffect(liveSelf.id) {
+        if (liveSelf.id.isBlank()) return@LaunchedEffect
+        while (true) {
+            UpgradeRepository.updateUserHeartbeat(liveSelf.id)
+            delay(45_000L)
+        }
+    }
+
+    val pinnedAnnouncement by UpgradeRepository.observeGlobalAnnouncement()
+        .collectAsState(initial = GlobalAnnouncement())
+
+    var availableUpdate by remember { mutableStateOf<GithubReleaseInfo?>(null) }
+    var updateDialogInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
     var updateDownloadProgress by remember { mutableIntStateOf(0) }
-    var updateDownloadError by remember { mutableStateOf< String? >(null) }
+    var updateDownloadError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         GithubUpdateChecker.checkForUpdate(context).onSuccess { info ->
@@ -251,12 +266,12 @@ fun MainAppScaffold(
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val currentTab = tabs.getOrElse(selectedTabIndex) { tabs.first() }
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
-    var dismissedBannerText by remember { mutableStateOf< String? >(null) }
+    var dismissedBannerText by remember { mutableStateOf<String?>(null) }
 
-    var viewingProfileUserId by remember { mutableStateOf< String? >(null) }
+    var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
     var chatSubTabIndex by remember { mutableIntStateOf(0) }
-    var directPrivatePartnerId by remember { mutableStateOf< String? >(null) }
-    var activePrivatePartnerId by remember { mutableStateOf< String? >(null) }
+    var directPrivatePartnerId by remember { mutableStateOf<String?>(null) }
+    var activePrivatePartnerId by remember { mutableStateOf<String?>(null) }
     var badgeTick by remember { mutableIntStateOf(0) }
 
     val globalMessages by storage.observeGlobalChat().collectAsState(initial = emptyList())
@@ -483,6 +498,45 @@ fun MainAppScaffold(
                                         contentDescription = "Ẩn",
                                         tint = Color(0xFF92400E),
                                         modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (pinnedAnnouncement.active && pinnedAnnouncement.content.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            color = Color(0xFFE0E7FF),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.Campaign,
+                                    contentDescription = null,
+                                    tint = IndigoPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    if (pinnedAnnouncement.title.isNotBlank()) {
+                                        Text(
+                                            text = pinnedAnnouncement.title,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = IndigoPrimary
+                                        )
+                                    }
+                                    Text(
+                                        text = pinnedAnnouncement.content,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF1E293B)
                                     )
                                 }
                             }
@@ -756,9 +810,9 @@ fun MainAppScaffold(
 
 @Composable
 private fun FloatingPillBottomBar(
-    tabs: List< NavTabItem >,
+    tabs: List<NavTabItem>,
     selectedIndex: Int,
-    badgeCounts: Map< String, Int >,
+    badgeCounts: Map<String, Int>,
     onSelect: (Int) -> Unit
 ) {
     val activeGradient = Brush.linearGradient(
