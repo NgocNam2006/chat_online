@@ -387,7 +387,7 @@ private fun VietcombankLogo(modifier: Modifier = Modifier) {
         // 3. Mảng sáng đan chéo ở đỉnh nhọn chữ V phía trên tạo hiệu ứng 3D
         val topAccent = Path().apply {
             moveTo(w * 0.36f, h * 0.24f)
-            quadraticTo(w * 0.50f, h * 0.32f, w * 0.64f, h * 0.24f)
+            quadraticBezierTo(w * 0.50f, h * 0.32f, w * 0.64f, h * 0.24f)
             lineTo(w * 0.50f, h * 0.56f)
             close()
         }
