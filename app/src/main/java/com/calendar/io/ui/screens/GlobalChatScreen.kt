@@ -1,14 +1,20 @@
 package com.calendar.io.ui.screens
 
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -18,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -27,24 +34,34 @@ import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
 import com.calendar.io.model.ChatGroup
 import com.calendar.io.model.ChatMessage
+import com.calendar.io.model.GroupMessage
+import com.calendar.io.model.PollOption
+import com.calendar.io.model.PrivateMessage
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.PostImageView
 import com.calendar.io.ui.components.UserAvatarView
+import com.calendar.io.ui.components.encodeUriToPostImageDataUrl
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
 import com.calendar.io.ui.theme.IndigoPrimary
 import com.calendar.io.util.ChatNotificationHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
+
+private val QUICK_REACTIONS = listOf("❤️", "😂", "😮", "😢", "👍", "🔥")
 
 @Composable
 fun GlobalChatScreen(
     storage: AppStorage,
     notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
-    initialSubTab: Int = 0, // 0: Chat Chung, 1: Chat Riêng, 2: Nhóm Chat
+    initialSubTab: Int = 0,
     initialPartnerId: String? = null,
     unreadGlobalCount: Int = 0,
     unreadPrivateMap: Map<String, Int> = emptyMap(),
@@ -53,191 +70,213 @@ fun GlobalChatScreen(
     onActivePrivatePartnerChange: (String?) -> Unit = {},
     onReadStateChanged: () -> Unit = {}
 ) {
-    val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
-    val liveUserDoc by storage.observeCurrentUserDoc(currentUser.id).collectAsState(initial = currentUser)
-    val liveSelf = remember(allUsers, liveUserDoc, currentUser) {
-        allUsers.find { it.id == currentUser.id } ?: liveUserDoc ?: currentUser
-    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    var selectedSubTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
-    var activePrivatePartner by remember(initialPartnerId) {
-        mutableStateOf(if (initialPartnerId != null) allUsers.find { it.id == initialPartnerId } else null)
+    var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
+    var selectedPartner by remember { mutableStateOf<UserAccount?>(null) }
+    var selectedGroup by remember { mutableStateOf<ChatGroup?>(null) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+
+    val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
+    val myGroups by storage.observeMyGroups(currentUser.id).collectAsState(initial = emptyList())
+
+    val friendUsers = remember(allUsers, currentUser.friendIds, currentUser.blockedIds, currentUser.role) {
+        allUsers.filter { other ->
+            other.id != currentUser.id &&
+                !currentUser.blockedIds.contains(other.id) &&
+                !other.blockedIds.contains(currentUser.id) &&
+                (currentUser.friendIds.contains(other.id) || other.role == UserRole.ADMIN || currentUser.role == UserRole.ADMIN)
+        }
     }
-    var activeGroup by remember { mutableStateOf<ChatGroup?>(null) }
 
     LaunchedEffect(initialPartnerId, allUsers) {
-        if (initialPartnerId != null) {
-            selectedSubTab = 1
-            activePrivatePartner = allUsers.find { it.id == initialPartnerId }
+        if (!initialPartnerId.isNullOrBlank()) {
+            val found = allUsers.find { it.id == initialPartnerId }
+            if (found != null) {
+                subTab = 1
+                selectedPartner = found
+                selectedGroup = null
+                onSubTabChanged(1)
+                onActivePrivatePartnerChange(found.id)
+                notifHelper.markPrivateRead(found.id)
+                onReadStateChanged()
+            }
         }
     }
 
-    LaunchedEffect(selectedSubTab) {
-        onSubTabChanged(selectedSubTab)
-        if (selectedSubTab != 1) {
-            onActivePrivatePartnerChange(null)
-        }
-    }
-
-    LaunchedEffect(selectedSubTab, activePrivatePartner) {
-        if (selectedSubTab == 1) {
-            onActivePrivatePartnerChange(activePrivatePartner?.id)
+    LaunchedEffect(subTab, selectedPartner?.id) {
+        if (subTab == 1 && selectedPartner != null) {
+            onActivePrivatePartnerChange(selectedPartner!!.id)
         } else {
             onActivePrivatePartnerChange(null)
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { onActivePrivatePartnerChange(null) }
-    }
-
-    val isChatMuted = liveSelf.isChatBanned && liveSelf.role != UserRole.ADMIN
-    val totalPrivateUnread = unreadPrivateMap.values.sum()
+    val totalPrivateUnread = remember(unreadPrivateMap) { unreadPrivateMap.values.sum() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Transparent)
+            .padding(horizontal = 14.dp)
     ) {
-        // Thanh phân chia 3 tab phía trên: Chat Chung | Chat Riêng | Nhóm Chat
-        Surface(
-            color = Color.White,
-            shape = RoundedCornerShape(16.dp),
-            shadowElevation = 2.dp,
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ChatSegmentTab(
-                    label = "Chat Chung",
-                    badge = if (selectedSubTab != 0) unreadGlobalCount else 0,
-                    selected = selectedSubTab == 0,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        selectedSubTab = 0
-                        activePrivatePartner = null
-                        activeGroup = null
-                    }
-                )
-                ChatSegmentTab(
-                    label = "Chat Riêng",
-                    badge = totalPrivateUnread,
-                    selected = selectedSubTab == 1,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        selectedSubTab = 1
-                        activeGroup = null
-                    }
-                )
-                ChatSegmentTab(
-                    label = "Nhóm Chat",
-                    badge = 0,
-                    selected = selectedSubTab == 2,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        selectedSubTab = 2
-                        activePrivatePartner = null
-                    }
-                )
-            }
+            SubChatTabChip(
+                selected = subTab == 0,
+                label = "Chat Chung",
+                badge = unreadGlobalCount,
+                onClick = {
+                    subTab = 0
+                    selectedPartner = null
+                    selectedGroup = null
+                    onSubTabChanged(0)
+                },
+                modifier = Modifier.weight(1f)
+            )
+            SubChatTabChip(
+                selected = subTab == 1,
+                label = "Chat Riêng",
+                badge = totalPrivateUnread,
+                onClick = {
+                    subTab = 1
+                    selectedGroup = null
+                    onSubTabChanged(1)
+                },
+                modifier = Modifier.weight(1f)
+            )
+            SubChatTabChip(
+                selected = subTab == 2,
+                label = "Nhóm (${myGroups.size})",
+                badge = 0,
+                onClick = {
+                    subTab = 2
+                    selectedPartner = null
+                    onSubTabChanged(2)
+                },
+                modifier = Modifier.weight(1f)
+            )
         }
 
-        when (selectedSubTab) {
-            0 -> PublicChatContent(
+        when (subTab) {
+            0 -> PublicGlobalChatPane(
                 storage = storage,
                 notifHelper = notifHelper,
-                currentUser = liveSelf,
-                isChatMuted = isChatMuted,
-                onReadStateChanged = onReadStateChanged,
-                onOpenProfile = { senderId -> onOpenUserProfile(senderId) }
+                currentUser = currentUser,
+                onOpenUserProfile = onOpenUserProfile
             )
+
             1 -> {
-                val partner = activePrivatePartner
+                val partner = selectedPartner
                 if (partner == null) {
-                    PrivateUserListContent(
-                        storage = storage,
-                        currentUser = liveSelf,
-                        users = allUsers.filter { it.id != liveSelf.id },
-                        notifHelper = notifHelper,
-                        unreadPrivateMap = unreadPrivateMap,
-                        onSelectChat = { selected ->
-                            notifHelper.markPrivateRead(selected.id)
+                    PrivateContactsListPane(
+                        friends = friendUsers,
+                        unreadMap = unreadPrivateMap,
+                        onSelectPartner = { chosen ->
+                            selectedPartner = chosen
+                            notifHelper.markPrivateRead(chosen.id)
                             onReadStateChanged()
-                            activePrivatePartner = selected
                         },
-                        onViewProfile = { onOpenUserProfile(it.id) }
+                        onOpenUserProfile = onOpenUserProfile
                     )
                 } else {
-                    val livePartner = allUsers.find { it.id == partner.id } ?: partner
-                    PrivateChatRoomContent(
+                    PrivateRoomChatPane(
                         storage = storage,
                         notifHelper = notifHelper,
-                        currentUser = liveSelf,
-                        partner = livePartner,
-                        isChatMuted = isChatMuted,
-                        onReadStateChanged = onReadStateChanged,
-                        onBack = { activePrivatePartner = null },
-                        onViewProfile = { onOpenUserProfile(livePartner.id) }
+                        currentUser = currentUser,
+                        partner = partner,
+                        onBack = {
+                            selectedPartner = null
+                            onActivePrivatePartnerChange(null)
+                        },
+                        onOpenUserProfile = onOpenUserProfile,
+                        onReadStateChanged = onReadStateChanged
                     )
                 }
             }
+
             2 -> {
-                val group = activeGroup
-                if (group == null) {
-                    GroupChatListContent(
-                        storage = storage,
-                        currentUser = liveSelf,
-                        allUsers = allUsers,
-                        onOpenGroup = { activeGroup = it }
+                val activeGroup = myGroups.find { it.id == selectedGroup?.id } ?: selectedGroup
+                if (activeGroup == null) {
+                    GroupListPane(
+                        groups = myGroups,
+                        onCreateGroupClick = { showCreateGroupDialog = true },
+                        onSelectGroup = { selectedGroup = it }
                     )
                 } else {
-                    GroupChatRoomContent(
+                    GroupRoomChatPane(
                         storage = storage,
-                        currentUser = liveSelf,
-                        group = group,
+                        currentUser = currentUser,
+                        group = activeGroup,
                         allUsers = allUsers,
-                        isChatMuted = isChatMuted,
-                        onBack = { activeGroup = null },
+                        onBack = { selectedGroup = null },
+                        onLeaveGroup = {
+                            scope.launch {
+                                storage.leaveGroupChatOnline(activeGroup, currentUser.id)
+                                selectedGroup = null
+                                Toast.makeText(context, "Đã rời khỏi nhóm ${activeGroup.name}", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         onOpenUserProfile = onOpenUserProfile
                     )
                 }
             }
         }
     }
+
+    if (showCreateGroupDialog) {
+        CreateGroupDialog(
+            friends = friendUsers,
+            onDismiss = { showCreateGroupDialog = false },
+            onCreate = { name, emoji, memberIds ->
+                scope.launch {
+                    storage.createGroupChatOnline(currentUser, name, emoji, memberIds)
+                        .onSuccess { created ->
+                            showCreateGroupDialog = false
+                            selectedGroup = created
+                            Toast.makeText(context, "Đã tạo nhóm \"${created.name}\"!", Toast.LENGTH_SHORT).show()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi tạo nhóm", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun ChatSegmentTab(
+private fun SubChatTabChip(
+    selected: Boolean,
     label: String,
     badge: Int,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) IndigoPrimary else Color.Transparent,
-        modifier = modifier
-            .height(38.dp)
-            .clickable { onClick() }
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) IndigoPrimary else Color.White,
+        shadowElevation = if (selected) 3.dp else 1.dp,
+        modifier = modifier.clickable { onClick() }
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = label,
                 fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = if (selected) Color.White else Color(0xFF475569),
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (badge > 0) {
                 Spacer(modifier = Modifier.width(4.dp))
@@ -255,57 +294,793 @@ private fun ChatSegmentTab(
     }
 }
 
-// ==================== NHÓM CHAT (GROUP CHAT) ====================
+// ==================== 1. CHAT CHUNG ====================
 
 @Composable
-private fun GroupChatListContent(
+private fun PublicGlobalChatPane(
     storage: AppStorage,
+    notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
-    allUsers: List<UserAccount>,
-    onOpenGroup: (ChatGroup) -> Unit
+    onOpenUserProfile: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val groups by storage.observeMyGroups(currentUser.id).collectAsState(initial = emptyList())
-    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    val messages by storage.observeGlobalChat().collectAsState(initial = emptyList())
+    val listState = rememberLazyListState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+    var inputText by remember { mutableStateOf("") }
+    var selectedImageData by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
+    var isGlobalMuted by remember { mutableStateOf(notifHelper.isGlobalMuted()) }
+    var reactionTargetMsgId by remember { mutableStateOf<String?>(null) }
+    var showPollDialog by remember { mutableStateOf(false) }
+
+    val isAdmin = currentUser.role == UserRole.ADMIN
+    val pinnedMessage = remember(messages) { messages.lastOrNull { it.isPinned } }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) {
+                    encodeUriToPostImageDataUrl(context, uri)
+                }
+                if (encoded != null) {
+                    selectedImageData = encoded
+                } else {
+                    Toast.makeText(context, "Không thể đọc ảnh đã chọn", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Phòng trò chuyện cộng đồng (${messages.size})",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF64748B)
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (isGlobalMuted) Color(0xFFFEE2E2) else Color(0xFFECFDF5),
+                modifier = Modifier.clickable {
+                    isGlobalMuted = !isGlobalMuted
+                    notifHelper.setGlobalMuted(isGlobalMuted)
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isGlobalMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                        contentDescription = null,
+                        tint = if (isGlobalMuted) DangerRed else EmeraldPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isGlobalMuted) "Đang tắt TB" else "Bật TB",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isGlobalMuted) DangerRed else EmeraldPrimary
+                    )
+                }
+            }
+        }
+
+        if (pinnedMessage != null) {
+            Surface(
+                color = Color(0xFFEEF2FF),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.PushPin, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tin nhắn ghim • ${pinnedMessage.senderName}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IndigoPrimary)
+                        Text(
+                            text = when {
+                                pinnedMessage.content.isNotEmpty() -> pinnedMessage.content
+                                pinnedMessage.pollQuestion.isNotEmpty() -> "📊 Bình chọn: ${pinnedMessage.pollQuestion}"
+                                pinnedMessage.imageUrl.isNotEmpty() -> "📷 Hình ảnh"
+                                else -> ""
+                            },
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (isAdmin) {
+                        IconButton(
+                            onClick = {
+                                scope.launch { storage.togglePinMessageOnline(pinnedMessage.id, true) }
+                            },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Bỏ ghim", tint = IndigoPrimary, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(vertical = 4.dp)
+        ) {
+            items(messages, key = { it.id }) { msg ->
+                GlobalMessageBubble(
+                    message = msg,
+                    currentUserId = currentUser.id,
+                    isAdmin = isAdmin,
+                    showReactionPicker = reactionTargetMsgId == msg.id,
+                    onToggleReactionPicker = {
+                        reactionTargetMsgId = if (reactionTargetMsgId == msg.id) null else msg.id
+                    },
+                    onPickReaction = { emoji ->
+                        reactionTargetMsgId = null
+                        scope.launch {
+                            storage.toggleGlobalReactionOnline(msg.id, emoji, currentUser.id)
+                        }
+                    },
+                    onVotePoll = { optionId ->
+                        scope.launch {
+                            storage.voteGlobalPollOnline(msg.id, optionId, currentUser.id)
+                        }
+                    },
+                    onOpenUserProfile = onOpenUserProfile,
+                    onTogglePin = {
+                        scope.launch { storage.togglePinMessageOnline(msg.id, msg.isPinned) }
+                    },
+                    onDelete = {
+                        scope.launch { storage.deleteChatMessageOnline(msg.id) }
+                    }
+                )
+            }
+        }
+
+        ChatComposerBar(
+            inputText = inputText,
+            onInputTextChange = { inputText = it },
+            selectedImageData = selectedImageData,
+            onClearImage = { selectedImageData = "" },
+            onPickImageClick = { imagePicker.launch("image/*") },
+            canCreatePoll = isAdmin,
+            onCreatePollClick = {
+                if (isAdmin) {
+                    showPollDialog = true
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Ở Chat Chung chỉ Quản trị viên (Admin) mới được tạo bình chọn!",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            placeholder = if (currentUser.isChatBanned && !isAdmin) "Bạn đang bị cấm chat..." else "Nhập tin nhắn chung...",
+            enabled = !currentUser.isChatBanned || isAdmin,
+            isSending = isSending,
+            onSend = {
+                if ((inputText.isBlank() && selectedImageData.isEmpty()) || isSending) return@ChatComposerBar
+                val toSend = inputText
+                val imgToSend = selectedImageData
+                inputText = ""
+                selectedImageData = ""
+                isSending = true
+                scope.launch {
+                    storage.sendChatMessageOnline(currentUser, toSend, imgToSend)
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi gửi tin", Toast.LENGTH_SHORT).show()
+                        }
+                    isSending = false
+                }
+            }
+        )
+    }
+
+    if (showPollDialog && isAdmin) {
+        CreatePollDialog(
+            title = "Tạo bình chọn Chat Chung",
+            onDismiss = { showPollDialog = false },
+            onSubmit = { question, options ->
+                scope.launch {
+                    storage.createGlobalPollOnline(currentUser, question, options)
+                        .onSuccess {
+                            showPollDialog = false
+                            Toast.makeText(context, "Đã tạo bình chọn!", Toast.LENGTH_SHORT).show()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi tạo bình chọn", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun GlobalMessageBubble(
+    message: ChatMessage,
+    currentUserId: String,
+    isAdmin: Boolean,
+    showReactionPicker: Boolean,
+    onToggleReactionPicker: () -> Unit,
+    onPickReaction: (String) -> Unit,
+    onVotePoll: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isMine = message.senderId == currentUserId
+    val timeStr = remember(message.timestamp) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestamp))
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom
     ) {
+        if (!isMine) {
+            Box(modifier = Modifier.clickable { onOpenUserProfile(message.senderId) }) {
+                UserAvatarView(avatarData = message.senderAvatar, size = 34.dp, emojiFontSize = 16.sp)
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+
+        Column(
+            horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+            modifier = Modifier.widthIn(max = 285.dp)
+        ) {
+            if (!isMine) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { onOpenUserProfile(message.senderId) }
+                ) {
+                    Text(
+                        text = message.senderName,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF475569)
+                    )
+                    if (message.senderRole == UserRole.ADMIN) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ADMIN", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = DangerRed)
+                    } else if (message.senderRole == UserRole.COLLABORATOR) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("CTV", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0284C7))
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+            }
+
+            if (showReactionPicker) {
+                ReactionPickerRow(onSelect = onPickReaction)
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+
+            Surface(
+                color = if (isMine) IndigoPrimary else Color.White,
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomStart = if (isMine) 18.dp else 4.dp,
+                    bottomEnd = if (isMine) 4.dp else 18.dp
+                ),
+                shadowElevation = 1.dp,
+                modifier = Modifier.clickable { onToggleReactionPicker() }
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (message.pollQuestion.isNotEmpty() && message.pollOptions.isNotEmpty()) {
+                        ChatPollCard(
+                            question = message.pollQuestion,
+                            options = message.pollOptions,
+                            currentUserId = currentUserId,
+                            isMineBubble = isMine,
+                            onVote = onVotePoll
+                        )
+                    }
+
+                    if (message.imageUrl.isNotEmpty()) {
+                        PostImageView(
+                            imageData = message.imageUrl,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 210.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        if (message.content.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                    }
+
+                    if (message.content.isNotEmpty()) {
+                        Text(
+                            text = message.content,
+                            color = if (isMine) Color.White else Color(0xFF0F172A),
+                            fontSize = 14.sp
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 3.dp)
+                    ) {
+                        Text(
+                            text = timeStr,
+                            fontSize = 10.sp,
+                            color = if (isMine) Color.White.copy(alpha = 0.75f) else Color(0xFF94A3B8)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            Icons.Default.AddReaction,
+                            contentDescription = "Thả cảm xúc",
+                            tint = if (isMine) Color.White.copy(alpha = 0.8f) else Color(0xFF94A3B8),
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clickable { onToggleReactionPicker() }
+                        )
+                        if (isAdmin) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                Icons.Default.PushPin,
+                                contentDescription = "Ghim",
+                                tint = if (message.isPinned) AmberAccent else Color(0xFF94A3B8),
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clickable { onTogglePin() }
+                            )
+                        }
+                        if (isAdmin || isMine) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = "Xóa",
+                                tint = if (isMine) Color.White.copy(alpha = 0.8f) else DangerRed,
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clickable { onDelete() }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (message.reactions.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                ReactionsSummaryRow(
+                    reactions = message.reactions,
+                    currentUserId = currentUserId,
+                    onToggleReaction = onPickReaction
+                )
+            }
+        }
+    }
+}
+
+// ==================== 2. CHAT RIÊNG ====================
+
+@Composable
+private fun PrivateContactsListPane(
+    friends: List<UserAccount>,
+    unreadMap: Map<String, Int>,
+    onSelectPartner: (UserAccount) -> Unit,
+    onOpenUserProfile: (String) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    val filtered = remember(friends, search) {
+        if (search.isBlank()) friends
+        else friends.filter {
+            it.displayName.contains(search, ignoreCase = true) ||
+                it.username.contains(search, ignoreCase = true)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Tìm bạn bè để nhắn tin riêng...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "Chưa có bạn bè nào. Hãy kết bạn trên Bảng tin để nhắn tin riêng!",
+                    color = Color(0xFF64748B),
+                    fontSize = 13.sp
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filtered, key = { it.id }) { friend ->
+                    val unread = unreadMap[friend.id] ?: 0
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(1.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectPartner(friend) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.clickable { onOpenUserProfile(friend.id) }) {
+                                UserAvatarView(avatarData = friend.avatarUrl, size = 44.dp, emojiFontSize = 18.sp)
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(friend.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("@${friend.username}", fontSize = 12.sp, color = Color(0xFF64748B))
+                            }
+                            if (unread > 0) {
+                                Surface(color = DangerRed, shape = CircleShape) {
+                                    Text(
+                                        text = unread.toString(),
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else {
+                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF94A3B8))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivateRoomChatPane(
+    storage: AppStorage,
+    notifHelper: ChatNotificationHelper,
+    currentUser: UserAccount,
+    partner: UserAccount,
+    onBack: () -> Unit,
+    onOpenUserProfile: (String) -> Unit,
+    onReadStateChanged: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val roomId = remember(currentUser.id, partner.id) {
+        storage.buildPrivateRoomId(currentUser.id, partner.id)
+    }
+    val messages by storage.observePrivateChat(roomId).collectAsState(initial = emptyList())
+    val listState = rememberLazyListState()
+
+    var inputText by remember { mutableStateOf("") }
+    var selectedImageData by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
+    var isMuted by remember(partner.id) { mutableStateOf(notifHelper.isPrivateMuted(partner.id)) }
+    var reactionTargetMsgId by remember { mutableStateOf<String?>(null) }
+    var showPollDialog by remember { mutableStateOf(false) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) {
+                    encodeUriToPostImageDataUrl(context, uri)
+                }
+                if (encoded != null) {
+                    selectedImageData = encoded
+                } else {
+                    Toast.makeText(context, "Không thể đọc ảnh đã chọn", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+            val latestTs = messages.maxOfOrNull { it.timestamp } ?: System.currentTimeMillis()
+            notifHelper.markPrivateRead(partner.id, latestTs)
+            onReadStateChanged()
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(16.dp),
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onOpenUserProfile(partner.id) }
+                ) {
+                    UserAvatarView(avatarData = partner.avatarUrl, size = 36.dp, emojiFontSize = 16.sp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(partner.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Nhấn để xem trang cá nhân", fontSize = 11.sp, color = Color(0xFF64748B))
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        isMuted = !isMuted
+                        notifHelper.setPrivateMuted(partner.id, isMuted)
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                        contentDescription = "Tắt/Bật thông báo",
+                        tint = if (isMuted) DangerRed else EmeraldPrimary
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(messages, key = { it.id }) { msg ->
+                val isMine = msg.senderId == currentUser.id
+                val timeStr = remember(msg.timestamp) {
+                    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp))
+                }
+                val showPicker = reactionTargetMsgId == msg.id
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+                ) {
+                    Column(
+                        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                        modifier = Modifier.widthIn(max = 285.dp)
+                    ) {
+                        if (showPicker) {
+                            ReactionPickerRow(
+                                onSelect = { emoji ->
+                                    reactionTargetMsgId = null
+                                    scope.launch {
+                                        storage.togglePrivateReactionOnline(roomId, msg.id, emoji, currentUser.id)
+                                    }
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+
+                        Surface(
+                            color = if (isMine) IndigoPrimary else Color.White,
+                            shape = RoundedCornerShape(16.dp),
+                            shadowElevation = 1.dp,
+                            modifier = Modifier.clickable {
+                                reactionTargetMsgId = if (showPicker) null else msg.id
+                            }
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                if (msg.pollQuestion.isNotEmpty() && msg.pollOptions.isNotEmpty()) {
+                                    ChatPollCard(
+                                        question = msg.pollQuestion,
+                                        options = msg.pollOptions,
+                                        currentUserId = currentUser.id,
+                                        isMineBubble = isMine,
+                                        onVote = { optionId ->
+                                            scope.launch {
+                                                storage.votePrivatePollOnline(roomId, msg.id, optionId, currentUser.id)
+                                            }
+                                        }
+                                    )
+                                }
+
+                                if (msg.imageUrl.isNotEmpty()) {
+                                    PostImageView(
+                                        imageData = msg.imageUrl,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 210.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                    if (msg.content.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                }
+
+                                if (msg.content.isNotEmpty()) {
+                                    Text(
+                                        text = msg.content,
+                                        color = if (isMine) Color.White else Color(0xFF0F172A),
+                                        fontSize = 14.sp
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(top = 3.dp)
+                                ) {
+                                    Text(
+                                        text = timeStr,
+                                        fontSize = 10.sp,
+                                        color = if (isMine) Color.White.copy(alpha = 0.75f) else Color(0xFF94A3B8)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        Icons.Default.AddReaction,
+                                        contentDescription = "Thả cảm xúc",
+                                        tint = if (isMine) Color.White.copy(alpha = 0.8f) else Color(0xFF94A3B8),
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .clickable {
+                                                reactionTargetMsgId = if (showPicker) null else msg.id
+                                            }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (msg.reactions.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            ReactionsSummaryRow(
+                                reactions = msg.reactions,
+                                currentUserId = currentUser.id,
+                                onToggleReaction = { emoji ->
+                                    scope.launch {
+                                        storage.togglePrivateReactionOnline(roomId, msg.id, emoji, currentUser.id)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        ChatComposerBar(
+            inputText = inputText,
+            onInputTextChange = { inputText = it },
+            selectedImageData = selectedImageData,
+            onClearImage = { selectedImageData = "" },
+            onPickImageClick = { imagePicker.launch("image/*") },
+            canCreatePoll = true,
+            onCreatePollClick = { showPollDialog = true },
+            placeholder = "Nhắn riêng cho ${partner.displayName}...",
+            enabled = true,
+            isSending = isSending,
+            onSend = {
+                if ((inputText.isBlank() && selectedImageData.isEmpty()) || isSending) return@ChatComposerBar
+                val toSend = inputText
+                val imgToSend = selectedImageData
+                inputText = ""
+                selectedImageData = ""
+                isSending = true
+                scope.launch {
+                    storage.sendPrivateMessageOnline(currentUser, partner, toSend, imgToSend)
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi gửi tin nhắn", Toast.LENGTH_SHORT).show()
+                        }
+                    isSending = false
+                }
+            }
+        )
+    }
+
+    if (showPollDialog) {
+        CreatePollDialog(
+            title = "Tạo bình chọn với ${partner.displayName}",
+            onDismiss = { showPollDialog = false },
+            onSubmit = { question, options ->
+                scope.launch {
+                    storage.createPrivatePollOnline(currentUser, partner, question, options)
+                        .onSuccess {
+                            showPollDialog = false
+                            Toast.makeText(context, "Đã gửi bình chọn!", Toast.LENGTH_SHORT).show()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi tạo bình chọn", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+        )
+    }
+}
+
+// ==================== 3. NHÓM CHAT (GROUP CHAT) ====================
+
+@Composable
+private fun GroupListPane(
+    groups: List<ChatGroup>,
+    onCreateGroupClick: () -> Unit,
+    onSelectGroup: (ChatGroup) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
-            onClick = { showCreateGroupDialog = true },
+            onClick = onCreateGroupClick,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
         ) {
-            Icon(Icons.Default.GroupAdd, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.GroupAdd, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text("Tạo nhóm chat mới", fontWeight = FontWeight.Bold)
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
         if (groups.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.Groups, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(46.dp))
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("Bạn chưa tham gia nhóm chat nào", fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-                    Text("Bấm \"Tạo nhóm chat mới\" phía trên để bắt đầu", fontSize = 12.sp, color = Color(0xFF94A3B8))
-                }
+                Text(
+                    text = "Bạn chưa tham gia nhóm chat nào. Bấm \"Tạo nhóm chat mới\" phía trên!",
+                    color = Color(0xFF64748B),
+                    fontSize = 13.sp
+                )
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(groups, key = { it.id }) { grp ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(groups, key = { it.id }) { group ->
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White),
                         elevation = CardDefaults.cardElevation(2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenGroup(grp) }
+                            .clickable { onSelectGroup(group) }
                     ) {
                         Row(
                             modifier = Modifier
@@ -316,26 +1091,33 @@ private fun GroupChatListContent(
                             Surface(
                                 shape = CircleShape,
                                 color = IndigoPrimary.copy(alpha = 0.14f),
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier.size(46.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(grp.avatarEmoji, fontSize = 22.sp)
+                                    Text(group.avatarEmoji, fontSize = 22.sp)
                                 }
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(grp.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                                    Text(
+                                        text = group.name,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "${grp.memberIds.size} TV",
+                                        text = "(${group.memberIds.size} TV)",
                                         fontSize = 11.sp,
                                         color = IndigoPrimary,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                                 Text(
-                                    text = grp.lastMessage.ifBlank { "Chưa có tin nhắn trong nhóm" },
+                                    text = group.lastMessage.ifBlank { "Chưa có tin nhắn" },
                                     fontSize = 12.sp,
                                     color = Color(0xFF64748B),
                                     maxLines = 1,
@@ -349,155 +1131,50 @@ private fun GroupChatListContent(
             }
         }
     }
-
-    if (showCreateGroupDialog) {
-        CreateGroupDialog(
-            currentUser = currentUser,
-            candidates = allUsers.filter { it.id != currentUser.id && !currentUser.blockedIds.contains(it.id) },
-            onDismiss = { showCreateGroupDialog = false },
-            onCreate = { name, emoji, memberIds ->
-                scope.launch {
-                    storage.createGroupChatOnline(currentUser, name, emoji, memberIds)
-                        .onSuccess { created ->
-                            showCreateGroupDialog = false
-                            Toast.makeText(context, "Đã tạo nhóm \"${created.name}\"!", Toast.LENGTH_SHORT).show()
-                            onOpenGroup(created)
-                        }
-                        .onFailure {
-                            Toast.makeText(context, it.message ?: "Lỗi tạo nhóm", Toast.LENGTH_SHORT).show()
-                        }
-                }
-            }
-        )
-    }
 }
 
 @Composable
-private fun CreateGroupDialog(
-    currentUser: UserAccount,
-    candidates: List<UserAccount>,
-    onDismiss: () -> Unit,
-    onCreate: (String, String, List<String>) -> Unit
-) {
-    var groupName by remember { mutableStateOf("") }
-    var selectedEmoji by remember { mutableStateOf("👥") }
-    val selectedIds = remember { mutableStateListOf<String>() }
-    val emojis = listOf("👥", "🔥", "🎮", "💼", "🎉", "💬", "🚀", "❤️")
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Tạo Group Chat mới", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = groupName,
-                    onValueChange = { groupName = it },
-                    label = { Text("Tên nhóm chat") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    emojis.forEach { emo ->
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selectedEmoji == emo) IndigoPrimary.copy(alpha = 0.22f) else Color(0xFFF1F5F9),
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clickable { selectedEmoji = emo }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(emo, fontSize = 16.sp)
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Chọn thành viên (${selectedIds.size} đã chọn):",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
-
-                if (candidates.isEmpty()) {
-                    Text("Chưa có thành viên nào khác để thêm vào nhóm", fontSize = 12.sp, color = Color.Gray)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(candidates, key = { it.id }) { u ->
-                            val checked = selectedIds.contains(u.id)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (checked) selectedIds.remove(u.id) else selectedIds.add(u.id)
-                                    }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { isChecked ->
-                                        if (isChecked) {
-                                            if (!selectedIds.contains(u.id)) selectedIds.add(u.id)
-                                        } else {
-                                            selectedIds.remove(u.id)
-                                        }
-                                    }
-                                )
-                                UserAvatarView(avatarData = u.avatarUrl, size = 32.dp, emojiFontSize = 14.sp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(u.displayName, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    if (currentUser.friendIds.contains(u.id)) {
-                                        Text("Bạn bè", fontSize = 10.sp, color = EmeraldPrimary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onCreate(groupName, selectedEmoji, selectedIds.toList()) },
-                enabled = groupName.trim().length >= 2 && selectedIds.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
-            ) {
-                Text("Tạo nhóm", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Hủy") }
-        }
-    )
-}
-
-@Composable
-private fun GroupChatRoomContent(
+private fun GroupRoomChatPane(
     storage: AppStorage,
     currentUser: UserAccount,
     group: ChatGroup,
     allUsers: List<UserAccount>,
-    isChatMuted: Boolean,
     onBack: () -> Unit,
+    onLeaveGroup: () -> Unit,
     onOpenUserProfile: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val messages by storage.observeGroupMessages(group.id).collectAsState(initial = emptyList())
-    var inputText by remember { mutableStateOf("") }
-    var showMembersDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+
+    var inputText by remember { mutableStateOf("") }
+    var selectedImageData by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
+    var showMembersDialog by remember { mutableStateOf(false) }
+    var showPollDialog by remember { mutableStateOf(false) }
+    var reactionTargetMsgId by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) {
+                    encodeUriToPostImageDataUrl(context, uri)
+                }
+                if (encoded != null) {
+                    selectedImageData = encoded
+                } else {
+                    Toast.makeText(context, "Không thể đọc ảnh đã chọn", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            listState.animateScrollToItem(messages.lastIndex)
         }
     }
 
@@ -508,48 +1185,28 @@ private fun GroupChatRoomContent(
             shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(bottom = 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = IndigoPrimary.copy(alpha = 0.14f),
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(group.avatarEmoji, fontSize = 18.sp)
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
+                Text(group.avatarEmoji, fontSize = 22.sp)
+                Spacer(modifier = Modifier.width(8.dp))
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clickable { showMembersDialog = true }
                 ) {
-                    Text(group.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                    Text(
-                        text = "${group.memberIds.size} thành viên • Chạm xem danh sách",
-                        fontSize = 11.sp,
-                        color = Color(0xFF0284C7)
-                    )
+                    Text(group.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${group.memberIds.size} thành viên • Bấm để xem", fontSize = 11.sp, color = Color(0xFF64748B))
                 }
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            storage.leaveGroupChatOnline(group, currentUser.id)
-                            Toast.makeText(context, "Đã rời nhóm ${group.name}", Toast.LENGTH_SHORT).show()
-                            onBack()
-                        }
-                    }
-                ) {
+                IconButton(onClick = onLeaveGroup) {
                     Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Rời nhóm", tint = DangerRed)
                 }
             }
@@ -559,82 +1216,212 @@ private fun GroupChatRoomContent(
             state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(messages, key = { it.id }) { msg ->
+            items(messages, key = { it.id }) { msg: GroupMessage ->
                 val isMine = msg.senderId == currentUser.id
-                val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp))
-                Column(
+                val timeStr = remember(msg.timestamp) {
+                    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp))
+                }
+                val showPicker = reactionTargetMsgId == msg.id
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
+                    horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { onOpenUserProfile(msg.senderId) }
-                    ) {
-                        UserAvatarView(avatarData = msg.senderAvatar, size = 18.dp, emojiFontSize = 10.sp)
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(msg.senderName, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(timeStr, fontSize = 10.sp, color = Color.Gray)
+                    if (!isMine) {
+                        Box(modifier = Modifier.clickable { onOpenUserProfile(msg.senderId) }) {
+                            UserAvatarView(avatarData = msg.senderAvatar, size = 32.dp, emojiFontSize = 15.sp)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Surface(
-                        color = if (isMine) IndigoPrimary else Color.White,
-                        shape = RoundedCornerShape(16.dp),
-                        shadowElevation = 1.dp
+                    Column(
+                        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                        modifier = Modifier.widthIn(max = 285.dp)
                     ) {
-                        Text(
-                            text = msg.content,
-                            color = if (isMine) Color.White else Color(0xFF0F172A),
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-                        )
+                        if (!isMine) {
+                            Text(
+                                text = msg.senderName,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF475569),
+                                modifier = Modifier.clickable { onOpenUserProfile(msg.senderId) }
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
+
+                        if (showPicker) {
+                            ReactionPickerRow(
+                                onSelect = { emoji ->
+                                    reactionTargetMsgId = null
+                                    scope.launch {
+                                        storage.toggleGroupReactionOnline(group.id, msg.id, emoji, currentUser.id)
+                                    }
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+
+                        Surface(
+                            color = if (isMine) IndigoPrimary else Color.White,
+                            shape = RoundedCornerShape(16.dp),
+                            shadowElevation = 1.dp,
+                            modifier = Modifier.clickable {
+                                reactionTargetMsgId = if (showPicker) null else msg.id
+                            }
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                if (msg.pollQuestion.isNotEmpty() && msg.pollOptions.isNotEmpty()) {
+                                    ChatPollCard(
+                                        question = msg.pollQuestion,
+                                        options = msg.pollOptions,
+                                        currentUserId = currentUser.id,
+                                        isMineBubble = isMine,
+                                        onVote = { optionId ->
+                                            scope.launch {
+                                                storage.voteGroupPollOnline(group.id, msg.id, optionId, currentUser.id)
+                                            }
+                                        }
+                                    )
+                                }
+
+                                if (msg.imageUrl.isNotEmpty()) {
+                                    PostImageView(
+                                        imageData = msg.imageUrl,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 210.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                    if (msg.content.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                }
+
+                                if (msg.content.isNotEmpty()) {
+                                    Text(
+                                        text = msg.content,
+                                        color = if (isMine) Color.White else Color(0xFF0F172A),
+                                        fontSize = 14.sp
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(top = 3.dp)
+                                ) {
+                                    Text(
+                                        text = timeStr,
+                                        fontSize = 10.sp,
+                                        color = if (isMine) Color.White.copy(alpha = 0.75f) else Color(0xFF94A3B8)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        Icons.Default.AddReaction,
+                                        contentDescription = "Thả cảm xúc",
+                                        tint = if (isMine) Color.White.copy(alpha = 0.8f) else Color(0xFF94A3B8),
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .clickable {
+                                                reactionTargetMsgId = if (showPicker) null else msg.id
+                                            }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (msg.reactions.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            ReactionsSummaryRow(
+                                reactions = msg.reactions,
+                                currentUserId = currentUser.id,
+                                onToggleReaction = { emoji ->
+                                    scope.launch {
+                                        storage.toggleGroupReactionOnline(group.id, msg.id, emoji, currentUser.id)
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        ChatInputBar(
-            isChatMuted = isChatMuted,
-            placeholder = "Nhắn vào nhóm ${group.name}...",
+        ChatComposerBar(
             inputText = inputText,
-            onInputChange = { inputText = it },
+            onInputTextChange = { inputText = it },
+            selectedImageData = selectedImageData,
+            onClearImage = { selectedImageData = "" },
+            onPickImageClick = { imagePicker.launch("image/*") },
+            canCreatePoll = true,
+            onCreatePollClick = { showPollDialog = true },
+            placeholder = "Nhắn tin vào nhóm ${group.name}...",
+            enabled = true,
+            isSending = isSending,
             onSend = {
-                val text = inputText
-                if (text.isNotBlank()) {
-                    inputText = ""
-                    scope.launch {
-                        storage.sendGroupMessageOnline(group.id, currentUser, text)
-                            .onFailure { Toast.makeText(context, it.message ?: "Lỗi gửi tin", Toast.LENGTH_SHORT).show() }
-                    }
+                if ((inputText.isBlank() && selectedImageData.isEmpty()) || isSending) return@ChatComposerBar
+                val toSend = inputText
+                val imgToSend = selectedImageData
+                inputText = ""
+                selectedImageData = ""
+                isSending = true
+                scope.launch {
+                    storage.sendGroupMessageOnline(group.id, currentUser, toSend, imgToSend)
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi gửi tin nhắn nhóm", Toast.LENGTH_SHORT).show()
+                        }
+                    isSending = false
+                }
+            }
+        )
+    }
+
+    if (showPollDialog) {
+        CreatePollDialog(
+            title = "Tạo bình chọn trong ${group.name}",
+            onDismiss = { showPollDialog = false },
+            onSubmit = { question, options ->
+                scope.launch {
+                    storage.createGroupPollOnline(group.id, currentUser, question, options)
+                        .onSuccess {
+                            showPollDialog = false
+                            Toast.makeText(context, "Đã tạo bình chọn nhóm!", Toast.LENGTH_SHORT).show()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi tạo bình chọn", Toast.LENGTH_SHORT).show()
+                        }
                 }
             }
         )
     }
 
     if (showMembersDialog) {
-        val members = allUsers.filter { group.memberIds.contains(it.id) }
+        val groupMembers = remember(allUsers, group.memberIds) {
+            allUsers.filter { group.memberIds.contains(it.id) }
+        }
         AlertDialog(
             onDismissRequest = { showMembersDialog = false },
-            title = { Text("Thành viên nhóm (${members.size})", fontWeight = FontWeight.Bold) },
+            title = { Text("Thành viên nhóm (${groupMembers.size})", fontWeight = FontWeight.Bold) },
             text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(members, key = { it.id }) { m ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    groupMembers.forEach { member ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
                                     showMembersDialog = false
-                                    onOpenUserProfile(m.id)
+                                    onOpenUserProfile(member.id)
                                 }
                         ) {
-                            UserAvatarView(avatarData = m.avatarUrl, size = 36.dp, emojiFontSize = 16.sp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(m.displayName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            UserAvatarView(avatarData = member.avatarUrl, size = 34.dp, emojiFontSize = 15.sp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(member.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("@${member.username}", fontSize = 11.sp, color = Color(0xFF64748B))
+                            }
                         }
                     }
                 }
@@ -646,723 +1433,180 @@ private fun GroupChatRoomContent(
     }
 }
 
-// ==================== CHAT CHUNG ====================
+// ==================== THÀNH PHẦN DÙNG CHUNG: COMPOSER, REACTION, POLL ====================
 
 @Composable
-private fun PublicChatContent(
-    storage: AppStorage,
-    notifHelper: ChatNotificationHelper,
-    currentUser: UserAccount,
-    isChatMuted: Boolean,
-    onReadStateChanged: () -> Unit,
-    onOpenProfile: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val messages by storage.observeGlobalChat().collectAsState(initial = emptyList())
-    var inputText by remember { mutableStateOf("") }
-    var isGlobalNotifMuted by remember { mutableStateOf(notifHelper.isGlobalMuted()) }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val isAdmin = currentUser.role == UserRole.ADMIN
-    val pinnedMessages = remember(messages) { messages.filter { it.isPinned } }
-
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
-            notifHelper.markGlobalRead(messages.last().timestamp)
-            onReadStateChanged()
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            color = Color.White,
-            shape = RoundedCornerShape(14.dp),
-            shadowElevation = 1.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (isGlobalNotifMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
-                        contentDescription = null,
-                        tint = if (isGlobalNotifMuted) Color(0xFF94A3B8) else IndigoPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isGlobalNotifMuted) "Thông báo Chat Chung: Đang tắt" else "Thông báo Chat Chung: Đang bật",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isGlobalNotifMuted) Color(0xFF64748B) else Color(0xFF0F172A)
-                    )
-                }
-
-                TextButton(
-                    onClick = {
-                        val next = !isGlobalNotifMuted
-                        isGlobalNotifMuted = next
-                        notifHelper.setGlobalMuted(next)
-                        Toast.makeText(
-                            context,
-                            if (next) "Đã tắt thông báo Chat Chung" else "Đã bật thông báo Chat Chung",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Text(
-                        text = if (isGlobalNotifMuted) "Bật lại" else "Tắt thông báo",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isGlobalNotifMuted) IndigoPrimary else DangerRed
-                    )
-                }
-            }
-        }
-
-        if (pinnedMessages.isNotEmpty()) {
-            val latestPinned = pinnedMessages.last()
-            Surface(
-                color = Color(0xFFFEF3C7),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.PushPin, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Ghim: ${latestPinned.senderName}: ${latestPinned.content}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF92400E),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(messages, key = { it.id }) { msg ->
-                ChatBubbleItem(
-                    message = msg,
-                    isMine = msg.senderId == currentUser.id,
-                    isAdmin = isAdmin,
-                    onClickSender = { onOpenProfile(msg.senderId) },
-                    onTogglePin = { scope.launch { storage.togglePinMessageOnline(msg.id, msg.isPinned) } },
-                    onDelete = { scope.launch { storage.deleteChatMessageOnline(msg.id) } }
-                )
-            }
-        }
-
-        ChatInputBar(
-            isChatMuted = isChatMuted,
-            placeholder = "Nhắn tin vào Chat Chung...",
-            inputText = inputText,
-            onInputChange = { inputText = it },
-            onSend = {
-                val text = inputText
-                if (text.isNotBlank()) {
-                    inputText = ""
-                    scope.launch {
-                        storage.sendChatMessageOnline(currentUser, text)
-                            .onFailure { Toast.makeText(context, it.message ?: "Lỗi gửi tin", Toast.LENGTH_SHORT).show() }
-                    }
-                }
-            }
-        )
-    }
-}
-
-// ==================== CHAT RIÊNG (KIỂM TRA KẾT BẠN & CHẶN) ====================
-
-@Composable
-private fun PrivateUserListContent(
-    storage: AppStorage,
-    currentUser: UserAccount,
-    users: List<UserAccount>,
-    notifHelper: ChatNotificationHelper,
-    unreadPrivateMap: Map<String, Int>,
-    onSelectChat: (UserAccount) -> Unit,
-    onViewProfile: (UserAccount) -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val friendRequests by storage.observeFriendRequests(currentUser.id).collectAsState(initial = emptyList())
-    var searchQuery by remember { mutableStateOf("") }
-    var muteStateTick by remember { mutableIntStateOf(0) }
-
-    val filtered = remember(users, searchQuery, unreadPrivateMap, currentUser.friendIds) {
-        val base = if (searchQuery.isBlank()) users
-        else users.filter {
-            it.displayName.contains(searchQuery, ignoreCase = true) ||
-                it.username.contains(searchQuery, ignoreCase = true)
-        }
-        base.sortedWith(
-            compareByDescending<UserAccount> { unreadPrivateMap[it.id] ?: 0 }
-                .thenByDescending { currentUser.friendIds.contains(it.id) }
-        )
-    }
-
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp)) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Tìm thành viên để kết bạn & nhắn riêng...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (filtered.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Không tìm thấy thành viên nào", color = Color.Gray)
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filtered, key = { it.id }) { user ->
-                    val unreadCount = unreadPrivateMap[user.id] ?: 0
-                    val isBlockedByMe = currentUser.blockedIds.contains(user.id)
-                    val isBlockedByThem = user.blockedIds.contains(currentUser.id)
-                    val isFriend = currentUser.friendIds.contains(user.id) ||
-                        currentUser.role == UserRole.ADMIN || user.role == UserRole.ADMIN
-                    val incomingReq = friendRequests.find {
-                        it.fromUserId == user.id && it.toUserId == currentUser.id && it.status == "PENDING"
-                    }
-                    val outgoingReq = friendRequests.find {
-                        it.fromUserId == currentUser.id && it.toUserId == user.id && it.status == "PENDING"
-                    }
-                    val isMuted = remember(user.id, muteStateTick) {
-                        notifHelper.isPrivateMuted(user.id)
-                    }
-
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        elevation = CardDefaults.cardElevation(2.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectChat(user) }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(contentAlignment = Alignment.TopEnd) {
-                                UserAvatarView(
-                                    avatarData = user.avatarUrl,
-                                    size = 46.dp,
-                                    emojiFontSize = 20.sp,
-                                    modifier = Modifier.clickable { onViewProfile(user) }
-                                )
-                                if (unreadCount > 0 && !isBlockedByMe) {
-                                    Surface(
-                                        color = DangerRed,
-                                        shape = CircleShape,
-                                        shadowElevation = 2.dp,
-                                        modifier = Modifier
-                                            .offset(x = 3.dp, y = (-2).dp)
-                                            .defaultMinSize(minWidth = 19.dp, minHeight = 19.dp)
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                text = if (unreadCount > 99) "99+" else unreadCount.toString(),
-                                                color = Color.White,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = user.displayName,
-                                        fontWeight = if (unreadCount > 0) FontWeight.ExtraBold else FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    if (isBlockedByMe) {
-                                        Text("Đã chặn", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = DangerRed)
-                                    } else if (isFriend) {
-                                        Text("Bạn bè", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = EmeraldPrimary)
-                                    }
-                                }
-                                Text(
-                                    text = when {
-                                        isBlockedByMe -> "Bạn đã chặn nhắn tin riêng"
-                                        isBlockedByThem -> "Không thể nhắn tin riêng"
-                                        unreadCount > 0 -> "$unreadCount tin nhắn mới chưa đọc"
-                                        !isFriend -> "Chưa kết bạn • Chạm để kết bạn"
-                                        user.bio.isNotBlank() -> user.bio
-                                        else -> "@${user.username}"
-                                    },
-                                    fontSize = 12.sp,
-                                    fontWeight = if (unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (unreadCount > 0 || isBlockedByMe) DangerRed else Color(0xFF64748B),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            if (isBlockedByMe) {
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            storage.unblockUserOnline(currentUser.id, user.id)
-                                            Toast.makeText(context, "Đã bỏ chặn ${user.displayName}", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                ) {
-                                    Text("Bỏ chặn", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DangerRed)
-                                }
-                            } else if (!isFriend && !isBlockedByThem) {
-                                when {
-                                    incomingReq != null -> {
-                                        TextButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    storage.acceptFriendRequestOnline(incomingReq, currentUser)
-                                                    Toast.makeText(context, "Đã chấp nhận kết bạn!", Toast.LENGTH_SHORT).show()
-                                                }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 8.dp)
-                                        ) {
-                                            Text("Chấp nhận", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1877F2))
-                                        }
-                                    }
-                                    outgoingReq != null -> {
-                                        Text("Đã gửi", fontSize = 11.sp, color = Color(0xFF94A3B8), modifier = Modifier.padding(horizontal = 6.dp))
-                                    }
-                                    else -> {
-                                        IconButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    storage.sendFriendRequestOnline(currentUser, user.id)
-                                                    Toast.makeText(context, "Đã gửi lời mời kết bạn!", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.PersonAdd, contentDescription = "Kết bạn", tint = Color(0xFF1877F2))
-                                        }
-                                    }
-                                }
-                            } else if (isFriend) {
-                                IconButton(
-                                    onClick = {
-                                        val next = !isMuted
-                                        notifHelper.setPrivateMuted(user.id, next)
-                                        muteStateTick++
-                                        Toast.makeText(
-                                            context,
-                                            if (next) "Đã tắt thông báo từ ${user.displayName}"
-                                            else "Đã bật thông báo từ ${user.displayName}",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = if (isMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
-                                        contentDescription = "Bật/tắt thông báo",
-                                        tint = if (isMuted) Color(0xFF94A3B8) else AmberAccent
-                                    )
-                                }
-                            }
-
-                            IconButton(onClick = { onViewProfile(user) }) {
-                                Icon(Icons.Default.AccountCircle, contentDescription = "Xem Profile", tint = Color(0xFF0284C7))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PrivateChatRoomContent(
-    storage: AppStorage,
-    notifHelper: ChatNotificationHelper,
-    currentUser: UserAccount,
-    partner: UserAccount,
-    isChatMuted: Boolean,
-    onReadStateChanged: () -> Unit,
-    onBack: () -> Unit,
-    onViewProfile: () -> Unit
-) {
-    val context = LocalContext.current
-    val roomId = remember(currentUser.id, partner.id) {
-        storage.buildPrivateRoomId(currentUser.id, partner.id)
-    }
-    val messages by storage.observePrivateChat(roomId).collectAsState(initial = emptyList())
-    val friendRequests by storage.observeFriendRequests(currentUser.id).collectAsState(initial = emptyList())
-
-    val isBlockedByMe = currentUser.blockedIds.contains(partner.id)
-    val isBlockedByThem = partner.blockedIds.contains(currentUser.id)
-    val isFriendWithPartner = currentUser.friendIds.contains(partner.id) ||
-        currentUser.role == UserRole.ADMIN || partner.role == UserRole.ADMIN
-    val incomingReq = friendRequests.find {
-        it.fromUserId == partner.id && it.toUserId == currentUser.id && it.status == "PENDING"
-    }
-    val hasSentRequest = friendRequests.any {
-        it.fromUserId == currentUser.id && it.toUserId == partner.id && it.status == "PENDING"
-    }
-
-    var inputText by remember { mutableStateOf("") }
-    var isPartnerMuted by remember(partner.id) { mutableStateOf(notifHelper.isPrivateMuted(partner.id)) }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
-            notifHelper.markPrivateRead(partner.id, messages.last().timestamp)
-            onReadStateChanged()
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            color = Color.White,
-            shape = RoundedCornerShape(16.dp),
-            shadowElevation = 2.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
-                }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onViewProfile() },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    UserAvatarView(avatarData = partner.avatarUrl, size = 36.dp, emojiFontSize = 18.sp)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(partner.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text(
-                            text = if (isPartnerMuted) "Đã tắt thông báo • Chạm xem trang cá nhân"
-                            else "Chạm để xem trang cá nhân",
-                            fontSize = 11.sp,
-                            color = if (isPartnerMuted) Color(0xFF94A3B8) else Color(0xFF0284C7)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        val next = !isPartnerMuted
-                        isPartnerMuted = next
-                        notifHelper.setPrivateMuted(partner.id, next)
-                        Toast.makeText(
-                            context,
-                            if (next) "Đã tắt thông báo từ ${partner.displayName}"
-                            else "Đã bật thông báo từ ${partner.displayName}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                ) {
-                    Icon(
-                        imageVector = if (isPartnerMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
-                        contentDescription = "Bật/tắt thông báo người này",
-                        tint = if (isPartnerMuted) Color(0xFF94A3B8) else IndigoPrimary
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            if (isBlockedByMe) {
-                                storage.unblockUserOnline(currentUser.id, partner.id)
-                                Toast.makeText(context, "Đã bỏ chặn ${partner.displayName}", Toast.LENGTH_SHORT).show()
-                            } else {
-                                storage.blockUserOnline(currentUser.id, partner.id)
-                                Toast.makeText(context, "Đã chặn ${partner.displayName}", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = if (isBlockedByMe) Icons.Default.LockOpen else Icons.Default.Block,
-                        contentDescription = "Chặn / Bỏ chặn",
-                        tint = DangerRed
-                    )
-                }
-            }
-        }
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(messages, key = { it.id }) { msg ->
-                val isMine = msg.senderId == currentUser.id
-                val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp))
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
-                ) {
-                    Text(timeStr, fontSize = 10.sp, color = Color.Gray)
-                    Surface(
-                        color = if (isMine) EmeraldPrimary else Color.White,
-                        shape = RoundedCornerShape(16.dp),
-                        shadowElevation = 1.dp
-                    ) {
-                        Text(
-                            text = msg.content,
-                            color = if (isMine) Color.White else Color(0xFF0F172A),
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        when {
-            isBlockedByMe -> {
-                Surface(
-                    color = Color(0xFFFEF2F2),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Bạn đã chặn ${partner.displayName}. Bỏ chặn để tiếp tục nhắn tin riêng.",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = DangerRed
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    storage.unblockUserOnline(currentUser.id, partner.id)
-                                    Toast.makeText(context, "Đã bỏ chặn ${partner.displayName}", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                        ) {
-                            Text("Bỏ chặn ngay", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-            isBlockedByThem -> {
-                Surface(
-                    color = Color(0xFFFEF2F2),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Bạn không thể nhắn tin riêng với người dùng này.",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = DangerRed
-                        )
-                    }
-                }
-            }
-            !isFriendWithPartner -> {
-                Surface(
-                    color = Color.White,
-                    shape = RoundedCornerShape(18.dp),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = if (incomingReq != null) "${partner.displayName} đã gửi lời mời kết bạn cho bạn!"
-                            else "Hai bạn chưa kết bạn. Hãy kết bạn để gửi tin nhắn riêng!",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF475569)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        if (incomingReq != null) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        storage.acceptFriendRequestOnline(incomingReq, currentUser)
-                                        Toast.makeText(context, "Hai bạn đã trở thành bạn bè!", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
-                            ) {
-                                Icon(Icons.Default.PersonAddAlt1, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Chấp nhận kết bạn ngay")
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    if (!hasSentRequest) {
-                                        scope.launch {
-                                            storage.sendFriendRequestOnline(currentUser, partner.id)
-                                            Toast.makeText(context, "Đã gửi lời mời kết bạn tới ${partner.displayName}", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                },
-                                enabled = !hasSentRequest,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
-                            ) {
-                                Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (hasSentRequest) "Đã gửi lời mời kết bạn" else "Kết bạn ngay")
-                            }
-                        }
-                    }
-                }
-            }
-            else -> {
-                ChatInputBar(
-                    isChatMuted = isChatMuted,
-                    placeholder = "Nhắn riêng cho ${partner.displayName}...",
-                    inputText = inputText,
-                    onInputChange = { inputText = it },
-                    onSend = {
-                        val text = inputText
-                        if (text.isNotBlank()) {
-                            inputText = ""
-                            scope.launch {
-                                storage.sendPrivateMessageOnline(currentUser, partner, text)
-                                    .onFailure { Toast.makeText(context, it.message ?: "Lỗi gửi tin", Toast.LENGTH_SHORT).show() }
-                            }
-                        }
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChatInputBar(
-    isChatMuted: Boolean,
-    placeholder: String,
+private fun ChatComposerBar(
     inputText: String,
-    onInputChange: (String) -> Unit,
+    onInputTextChange: (String) -> Unit,
+    selectedImageData: String,
+    onClearImage: () -> Unit,
+    onPickImageClick: () -> Unit,
+    canCreatePoll: Boolean,
+    onCreatePollClick: () -> Unit,
+    placeholder: String,
+    enabled: Boolean,
+    isSending: Boolean,
     onSend: () -> Unit
 ) {
-    Surface(
-        color = Color.White,
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = 4.dp,
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(vertical = 6.dp)
     ) {
-        if (isChatMuted) {
-            Row(
+        if (selectedImageData.isNotEmpty()) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFFFEF2F2))
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                    .padding(bottom = 6.dp)
+                    .size(86.dp)
             ) {
-                Icon(Icons.Default.VoiceOverOff, contentDescription = null, tint = DangerRed, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Bạn đã bị Quản trị viên cấm chat!", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = onInputChange,
-                    placeholder = { Text(placeholder) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(20.dp),
-                    maxLines = 3
+                PostImageView(
+                    imageData = selectedImageData,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(12.dp))
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                FilledIconButton(
-                    onClick = onSend,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = EmeraldPrimary,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.size(46.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(22.dp)
+                        .clickable { onClearImage() }
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gửi", tint = Color.White)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Gỡ ảnh",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onPickImageClick,
+                enabled = enabled && !isSending,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    Icons.Default.Image,
+                    contentDescription = "Gửi ảnh",
+                    tint = if (enabled) IndigoPrimary else Color(0xFF94A3B8)
+                )
+            }
+
+            if (canCreatePoll) {
+                IconButton(
+                    onClick = onCreatePollClick,
+                    enabled = enabled && !isSending,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Poll,
+                        contentDescription = "Tạo bình chọn",
+                        tint = if (enabled) EmeraldPrimary else Color(0xFF94A3B8)
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = onInputTextChange,
+                placeholder = { Text(placeholder, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                enabled = enabled,
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            FilledIconButton(
+                onClick = onSend,
+                enabled = enabled && !isSending,
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = IndigoPrimary),
+                modifier = Modifier.size(46.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gửi", tint = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReactionPickerRow(
+    onSelect: (String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color.White,
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QUICK_REACTIONS.forEach { emoji ->
+                Text(
+                    text = emoji,
+                    fontSize = 18.sp,
+                    modifier = Modifier
+                        .clickable { onSelect(emoji) }
+                        .padding(horizontal = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReactionsSummaryRow(
+    reactions: Map<String, List<String>>,
+    currentUserId: String,
+    onToggleReaction: (String) -> Unit
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        reactions.forEach { (emoji, userIds) ->
+            if (userIds.isNotEmpty()) {
+                val reactedByMe = userIds.contains(currentUserId)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (reactedByMe) IndigoPrimary.copy(alpha = 0.16f) else Color.White,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (reactedByMe) IndigoPrimary else Color(0xFFE2E8F0)
+                    ),
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.clickable { onToggleReaction(emoji) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = emoji, fontSize = 12.sp)
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = userIds.size.toString(),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (reactedByMe) IndigoPrimary else Color(0xFF475569)
+                        )
+                    }
                 }
             }
         }
@@ -1370,79 +1614,265 @@ private fun ChatInputBar(
 }
 
 @Composable
-private fun ChatBubbleItem(
-    message: ChatMessage,
-    isMine: Boolean,
-    isAdmin: Boolean,
-    onClickSender: () -> Unit,
-    onTogglePin: () -> Unit,
-    onDelete: () -> Unit
+private fun ChatPollCard(
+    question: String,
+    options: List<PollOption>,
+    currentUserId: String,
+    isMineBubble: Boolean,
+    onVote: (String) -> Unit
 ) {
-    val timeStr = remember(message.timestamp) {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestamp))
-    }
+    val totalVotes = remember(options) { options.sumOf { it.voterIds.size } }
+    val titleColor = if (isMineBubble) Color.White else Color(0xFF0F172A)
+    val subColor = if (isMineBubble) Color.White.copy(alpha = 0.8f) else Color(0xFF64748B)
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.clickable { onClickSender() }
-        ) {
-            UserAvatarView(avatarData = message.senderAvatar, size = 20.dp, emojiFontSize = 11.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.Poll,
+                contentDescription = null,
+                tint = if (isMineBubble) Color.White else IndigoPrimary,
+                modifier = Modifier.size(16.dp)
+            )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = message.senderName,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (message.senderRole == UserRole.ADMIN) DangerRed else Color(0xFF475569)
+                text = "BÌNH CHỌN",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = subColor
             )
-            if (message.senderRole == UserRole.ADMIN) {
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("ADMIN", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = DangerRed)
-            } else if (message.senderRole == UserRole.GUEST) {
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("GUEST", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = AmberAccent)
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(text = timeStr, fontSize = 10.sp, color = Color.Gray)
         }
 
-        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = question,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = titleColor
+        )
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        options.forEach { opt ->
+            val isVoted = opt.voterIds.contains(currentUserId)
+            val percent = if (totalVotes > 0) (opt.voterIds.size * 100) / totalVotes else 0
             Surface(
-                color = if (isMine) EmeraldPrimary else Color.White,
-                shape = RoundedCornerShape(16.dp),
-                shadowElevation = 1.dp
+                shape = RoundedCornerShape(10.dp),
+                color = when {
+                    isMineBubble && isVoted -> Color.White.copy(alpha = 0.28f)
+                    isMineBubble -> Color.White.copy(alpha = 0.14f)
+                    isVoted -> IndigoPrimary.copy(alpha = 0.14f)
+                    else -> Color(0xFFF1F5F9)
+                },
+                border = if (isVoted) BorderStroke(
+                    1.2.dp,
+                    if (isMineBubble) Color.White else IndigoPrimary
+                ) else null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onVote(opt.id) }
             ) {
-                Text(
-                    text = message.content,
-                    color = if (isMine) Color.White else Color(0xFF0F172A),
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-                )
-            }
-
-            if (isAdmin) {
-                IconButton(onClick = onTogglePin, modifier = Modifier.size(28.dp)) {
-                    Icon(
-                        Icons.Default.PushPin,
-                        contentDescription = "Ghim",
-                        tint = if (message.isPinned) AmberAccent else Color.LightGray,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Xóa",
-                        tint = Color.LightGray,
-                        modifier = Modifier.size(15.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (isVoted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                            contentDescription = null,
+                            tint = if (isMineBubble) Color.White else if (isVoted) IndigoPrimary else Color(0xFF64748B),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = opt.text,
+                            fontSize = 13.sp,
+                            fontWeight = if (isVoted) FontWeight.Bold else FontWeight.Normal,
+                            color = titleColor
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${opt.voterIds.size} ($percent%)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = subColor
                     )
                 }
             }
         }
+
+        Text(
+            text = "Tổng cộng $totalVotes lượt bình chọn • Bấm vào mục để chọn",
+            fontSize = 10.sp,
+            color = subColor
+        )
     }
+}
+
+@Composable
+private fun CreatePollDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    onSubmit: (String, List<String>) -> Unit
+) {
+    var question by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf(listOf("", "")) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = { question = it },
+                    label = { Text("Câu hỏi bình chọn") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                options.forEachIndexed { idx, optVal ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = optVal,
+                            onValueChange = { newText ->
+                                options = options.toMutableList().also { it[idx] = newText }
+                            },
+                            label = { Text("Lựa chọn ${idx + 1}") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (options.size > 2) {
+                            IconButton(
+                                onClick = {
+                                    options = options.toMutableList().also { it.removeAt(idx) }
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Xóa", tint = DangerRed)
+                            }
+                        }
+                    }
+                }
+
+                if (options.size < 6) {
+                    TextButton(
+                        onClick = { options = options + "" }
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Thêm lựa chọn", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(question, options) },
+                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+            ) {
+                Text("Đăng bình chọn", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Hủy") }
+        }
+    )
+}
+
+@Composable
+private fun CreateGroupDialog(
+    friends: List<UserAccount>,
+    onDismiss: () -> Unit,
+    onCreate: (String, String, List<String>) -> Unit
+) {
+    var groupName by remember { mutableStateOf("") }
+    var selectedEmoji by remember { mutableStateOf("👥") }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val emojis = listOf("👥", "🔥", "🎮", "📚", "💼", "🎉")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tạo nhóm chat mới", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { groupName = it },
+                    label = { Text("Tên nhóm chat") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    emojis.forEach { emo ->
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selectedEmoji == emo) IndigoPrimary.copy(alpha = 0.18f) else Color(0xFFF1F5F9),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable { selectedEmoji = emo }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) { Text(emo, fontSize = 16.sp) }
+                        }
+                    }
+                }
+                Text("Chọn thành viên tham gia:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (friends.isEmpty()) {
+                    Text("Bạn chưa có bạn bè nào để thêm vào nhóm.", fontSize = 12.sp, color = Color(0xFF64748B))
+                } else {
+                    friends.forEach { friend ->
+                        val checked = selectedIds.contains(friend.id)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedIds = if (checked) selectedIds - friend.id else selectedIds + friend.id
+                                }
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    selectedIds = if (isChecked) selectedIds + friend.id else selectedIds - friend.id
+                                }
+                            )
+                            Text(friend.displayName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(groupName, selectedEmoji, selectedIds.toList()) },
+                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+            ) {
+                Text("Tạo nhóm", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Hủy") }
+        }
+    )
 }
