@@ -19,7 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,9 +29,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -47,24 +45,21 @@ import java.net.URL
 fun DonateScreen() {
     val context = LocalContext.current
     val bankName = "Vietcombank"
+    val bankId = "VCB"
     val accountNumber = "1070305973"
     val accountHolder = "HO NGOC NAM"
-    val vietQrUrl = "https://img.vietqr.io/image/VCB-$accountNumber-qr_only.png?accountName=HO%20NGOC%20NAM"
+
+    // Đường dẫn tải trực tiếp ảnh VietQR gốc (mẫu qr_only chỉ lấy đúng phần mã QR có sẵn logo VietQR ở giữa)
+    val vietQrUrl = "https://img.vietqr.io/image/$bankId-$accountNumber-qr_only.png?accountName=HO%20NGOC%20NAM"
 
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isLoadingQr by remember { mutableStateOf(true) }
+    var reloadTrigger by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(vietQrUrl) {
+    LaunchedEffect(vietQrUrl, reloadTrigger) {
         isLoadingQr = true
         qrBitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                val conn = URL(vietQrUrl).openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                conn.doInput = true
-                conn.connect()
-                conn.inputStream.use { BitmapFactory.decodeStream(it) }
-            }.getOrNull()
+            fetchDirectVietQrBitmap(vietQrUrl)
         }
         isLoadingQr = false
     }
@@ -105,7 +100,6 @@ fun DonateScreen() {
                     .padding(horizontal = 20.dp, vertical = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Hàng thông tin Ngân hàng + Logo VCB + STK + CTK
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -152,7 +146,7 @@ fun DonateScreen() {
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Khung mã VietQR bo góc xám nhạt ở giữa + logo chữ V đỏ ở tâm
+                // Khung hiển thị ảnh VietQR tải trực tiếp từ img.vietqr.io (không vẽ đè)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = Color(0xFFF1F5F9),
@@ -176,7 +170,7 @@ fun DonateScreen() {
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(8.dp)
+                                                .padding(6.dp)
                                         )
                                     }
                                     isLoadingQr -> {
@@ -187,32 +181,24 @@ fun DonateScreen() {
                                         )
                                     }
                                     else -> {
-                                        Icon(
-                                            imageVector = Icons.Default.QrCode2,
-                                            contentDescription = null,
-                                            tint = Color(0xFF0F172A),
-                                            modifier = Modifier.size(140.dp)
-                                        )
-                                    }
-                                }
-
-                                // Huy hiệu chữ V đỏ ở chính giữa mã QR giống ảnh mẫu
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color.White,
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Canvas(modifier = Modifier.size(16.dp)) {
-                                            val path = Path().apply {
-                                                moveTo(size.width * 0.15f, size.height * 0.2f)
-                                                lineTo(size.width * 0.5f, size.height * 0.85f)
-                                                lineTo(size.width * 0.85f, size.height * 0.2f)
-                                            }
-                                            drawPath(
-                                                path = path,
-                                                color = Color(0xFFE11D48),
-                                                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .clickable { reloadTrigger++ }
+                                                .padding(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = "Tải lại QR",
+                                                tint = Color(0xFF0F763E),
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "Không tải được VietQR\nChạm để thử lại",
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF475569),
+                                                textAlign = TextAlign.Center
                                             )
                                         }
                                     }
@@ -233,7 +219,6 @@ fun DonateScreen() {
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Nút Chuyển khoản gradient tím -> xanh ngọc bo tròn 50%
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -243,7 +228,7 @@ fun DonateScreen() {
                         .clickable {
                             copyAccountNumber(showAppHint = true)
                             val bankIntent = context.packageManager.getLaunchIntentForPackage("com.VCB")
-                                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://dl.vietqr.io/pay?app=vcb"))
+                                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://dl.vietqr.io/pay?app=vcb&ba=1070305973@vcb"))
                             runCatching {
                                 bankIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 context.startActivity(bankIntent)
@@ -270,6 +255,38 @@ fun DonateScreen() {
             }
         }
     }
+}
+
+private fun fetchDirectVietQrBitmap(rawUrl: String): Bitmap? {
+    return runCatching {
+        var currentUrl = rawUrl
+        var redirects = 0
+        while (redirects < 5) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 10000
+                readTimeout = 10000
+                setRequestProperty("Accept", "image/png,image/*;q=0.8,*/*;q=0.5")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val next = conn.getHeaderField("Location") ?: break
+                currentUrl = URL(URL(currentUrl), next).toString()
+                redirects++
+                conn.disconnect()
+                continue
+            }
+            if (code == HttpURLConnection.HTTP_OK) {
+                val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                conn.disconnect()
+                return bmp
+            }
+            conn.disconnect()
+            break
+        }
+        null
+    }.getOrNull()
 }
 
 @Composable
