@@ -20,7 +20,7 @@
     <application
         android:allowBackup="true"
         android:icon="@android:drawable/ic_menu_my_calendar"
-        android:label="Lịch và Chat Online"
+        android:label="Chat Online"
         android:roundIcon="@android:drawable/ic_menu_my_calendar"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
