@@ -26,7 +26,7 @@ import com.calendar.io.data.UpgradedMessage
 import com.calendar.io.data.UserPresenceInfo
 
 // =============================================================================
-// UI 1: THANH REPLY, TRÍCH DẪN TRONG BONG BÓNG & MENU THU HỒI TIN NHẮN
+// 1. THANH REPLY, TRÍCH DẪN TRONG BONG BÓNG & MENU THU HỒI TIN NHẮN
 // =============================================================================
 
 @Composable
@@ -166,15 +166,28 @@ fun UpgradedMessageItem(
                         QuotedMessageBox(replyQuote = message.replyTo, isMine = isMine)
                     }
 
-                    Text(
-                        text = message.content,
-                        fontStyle = if (message.isRecalled) FontStyle.Italic else FontStyle.Normal,
-                        color = when {
-                            message.isRecalled -> MaterialTheme.colorScheme.onSurfaceVariant
-                            isMine -> MaterialTheme.colorScheme.onPrimary
-                            else -> MaterialTheme.colorScheme.onSecondaryContainer
-                        }
-                    )
+                    if (message.imageUrl.isNotBlank() && !message.isRecalled) {
+                        Base64ImageView(
+                            imageData = message.imageUrl,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp)
+                                .padding(bottom = if (message.content.isNotBlank()) 6.dp else 0.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    }
+
+                    if (message.content.isNotBlank() || message.isRecalled) {
+                        Text(
+                            text = message.content,
+                            fontStyle = if (message.isRecalled) FontStyle.Italic else FontStyle.Normal,
+                            color = when {
+                                message.isRecalled -> MaterialTheme.colorScheme.onSurfaceVariant
+                                isMine -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.onSecondaryContainer
+                            }
+                        )
+                    }
                 }
             }
 
@@ -233,7 +246,7 @@ fun UpgradedMessageItem(
 }
 
 // =============================================================================
-// UI 2: HIỂN THỊ CHẤM XANH TRẠNG THÁI ONLINE
+// 2. HIỂN THỊ CHẤM XANH TRẠNG THÁI ONLINE
 // =============================================================================
 
 @Composable
@@ -264,7 +277,7 @@ fun OnlineStatusPill(
 }
 
 // =============================================================================
-// UI 3: TÌM KIẾM & LỌC BÀI VIẾT ĐÃ LƯU (BOOKMARKS)
+// 3. TÌM KIẾM & LỌC BÀI VIẾT ĐÃ LƯU (BOOKMARKS)
 // =============================================================================
 
 @Composable
@@ -364,7 +377,7 @@ fun BookmarkActionButton(
 }
 
 // =============================================================================
-// UI 4: BANNER THÔNG BÁO ADMIN, BẢNG KHÓA USER & MÀN HÌNH CHẶN
+// 4. BANNER THÔNG BÁO ADMIN, BẢNG KHÓA USER & MÀN HÌNH CHẶN
 // =============================================================================
 
 @Composable
