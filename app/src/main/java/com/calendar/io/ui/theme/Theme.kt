@@ -5,25 +5,21 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-val EmeraldPrimary = Color(0xFF0F766E)
-val EmeraldSecondary = Color(0xFF14B8A6)
-val AmberAccent = Color(0xFFD97706)
-val SlateBg = Color(0xFFF8FAFC)
-val SurfaceCard = Color(0xFFFFFFFF)
-val TextPrimary = Color(0xFF0F172A)
-val TextMuted = Color(0xFF64748B)
-val DangerRed = Color(0xFFDC2626)
+val IndigoPrimary = Color(0xFF6366F1)
+val TealAccent = Color(0xFF14B8A6)
+val EmeraldPrimary = Color(0xFF6366F1) // Đồng bộ tông tím-xanh chủ đạo mới
+val AmberAccent = Color(0xFFF59E0B)
+val DangerRed = Color(0xFFEF4444)
+val SoftBg = Color(0xFFF6F8FC)
 
 private val AppColorScheme = lightColorScheme(
-    primary = EmeraldPrimary,
-    secondary = EmeraldSecondary,
-    tertiary = AmberAccent,
-    background = SlateBg,
-    surface = SurfaceCard,
+    primary = IndigoPrimary,
+    secondary = TealAccent,
+    background = SoftBg,
+    surface = Color.White,
     onPrimary = Color.White,
-    onSecondary = Color.White,
-    onBackground = TextPrimary,
-    onSurface = TextPrimary
+    onBackground = Color(0xFF0F172A),
+    onSurface = Color(0xFF0F172A)
 )
 
 @Composable
