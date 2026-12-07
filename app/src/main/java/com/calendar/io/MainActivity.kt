@@ -58,6 +58,8 @@ import com.calendar.io.ui.theme.SoftBg
 import com.calendar.io.util.ChatNotificationHelper
 import com.calendar.io.util.GithubReleaseInfo
 import com.calendar.io.util.GithubUpdateChecker
+import com.calendar.io.util.InAppUpdater
+import kotlinx.coroutines.launch
 
 data class NavTabItem(
     val route: String,
@@ -76,8 +78,8 @@ class MainActivity : ComponentActivity() {
                 val notifHelper = remember { ChatNotificationHelper(context) }
                 var currentUser by remember { mutableStateOf(storage.getCurrentSession()) }
                 val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
-                var systemPopupTitle by remember { mutableStateOf<String?>(null) }
-                var systemPopupMessage by remember { mutableStateOf<String?>(null) }
+                var systemPopupTitle by remember { mutableStateOf< String? >(null) }
+                var systemPopupMessage by remember { mutableStateOf< String? >(null) }
 
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
@@ -190,6 +192,7 @@ fun MainAppScaffold(
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
     val liveSelfDoc by storage.observeCurrentUserDoc(currentUser.id).collectAsState(initial = currentUser)
@@ -197,8 +200,11 @@ fun MainAppScaffold(
         allUsers.find { it.id == currentUser.id } ?: liveSelfDoc ?: currentUser
     }
 
-    var availableUpdate by remember { mutableStateOf<GithubReleaseInfo?>(null) }
-    var updateDialogInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
+    var availableUpdate by remember { mutableStateOf< GithubReleaseInfo? >(null) }
+    var updateDialogInfo by remember { mutableStateOf< GithubReleaseInfo? >(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableIntStateOf(0) }
+    var updateDownloadError by remember { mutableStateOf< String? >(null) }
 
     LaunchedEffect(Unit) {
         GithubUpdateChecker.checkForUpdate(context).onSuccess { info ->
@@ -245,12 +251,12 @@ fun MainAppScaffold(
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val currentTab = tabs.getOrElse(selectedTabIndex) { tabs.first() }
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
-    var dismissedBannerText by remember { mutableStateOf<String?>(null) }
+    var dismissedBannerText by remember { mutableStateOf< String? >(null) }
 
-    var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
+    var viewingProfileUserId by remember { mutableStateOf< String? >(null) }
     var chatSubTabIndex by remember { mutableIntStateOf(0) }
-    var directPrivatePartnerId by remember { mutableStateOf<String?>(null) }
-    var activePrivatePartnerId by remember { mutableStateOf<String?>(null) }
+    var directPrivatePartnerId by remember { mutableStateOf< String? >(null) }
+    var activePrivatePartnerId by remember { mutableStateOf< String? >(null) }
     var badgeTick by remember { mutableIntStateOf(0) }
 
     val globalMessages by storage.observeGlobalChat().collectAsState(initial = emptyList())
@@ -595,7 +601,12 @@ fun MainAppScaffold(
     val release = updateDialogInfo
     if (release != null) {
         AlertDialog(
-            onDismissRequest = { updateDialogInfo = null },
+            onDismissRequest = {
+                if (!isDownloadingUpdate) {
+                    updateDialogInfo = null
+                    updateDownloadError = null
+                }
+            },
             icon = {
                 Icon(
                     Icons.Default.SystemUpdate,
@@ -660,31 +671,83 @@ fun MainAppScaffold(
                             color = Color(0xFF334155)
                         )
                     }
+
+                    if (isDownloadingUpdate) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { updateDownloadProgress / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50)),
+                            color = IndigoPrimary
+                        )
+                        Text(
+                            text = "Đang tải gói cài đặt trực tiếp: $updateDownloadProgress%",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = IndigoPrimary
+                        )
+                    }
+
+                    if (!updateDownloadError.isNullOrBlank()) {
+                        Text(
+                            text = updateDownloadError!!,
+                            fontSize = 12.sp,
+                            color = DangerRed,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = !isDownloadingUpdate,
                     onClick = {
-                        val targetUrl = release.apkDownloadUrl
-                            ?: release.htmlUrl.ifBlank { GithubUpdateChecker.RELEASES_PAGE_URL }
-                        GithubUpdateChecker.openBrowserUrl(context, targetUrl)
-                        updateDialogInfo = null
+                        val apkUrl = release.apkDownloadUrl
+                        if (!apkUrl.isNullOrBlank()) {
+                            isDownloadingUpdate = true
+                            updateDownloadProgress = 0
+                            updateDownloadError = null
+                            scope.launch {
+                                InAppUpdater.downloadAndInstallApk(
+                                    context = context,
+                                    apkUrl = apkUrl,
+                                    onProgress = { percent ->
+                                        updateDownloadProgress = percent
+                                    },
+                                    onError = { errMsg ->
+                                        isDownloadingUpdate = false
+                                        updateDownloadError = errMsg
+                                    }
+                                )
+                                isDownloadingUpdate = false
+                            }
+                        } else {
+                            val fallbackUrl = release.htmlUrl.ifBlank { GithubUpdateChecker.RELEASES_PAGE_URL }
+                            GithubUpdateChecker.openBrowserUrl(context, fallbackUrl)
+                            updateDialogInfo = null
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                 ) {
                     Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Cập nhật ngay", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isDownloadingUpdate) "Đang tải ($updateDownloadProgress%)..." else "Cập nhật ngay",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
                 TextButton(
+                    enabled = !isDownloadingUpdate,
                     onClick = {
-                        GithubUpdateChecker.openBrowserUrl(context, GithubUpdateChecker.RELEASES_PAGE_URL)
                         updateDialogInfo = null
+                        updateDownloadError = null
                     }
                 ) {
-                    Text("Xem Releases")
+                    Text("Để sau")
                 }
             }
         )
@@ -693,9 +756,9 @@ fun MainAppScaffold(
 
 @Composable
 private fun FloatingPillBottomBar(
-    tabs: List<NavTabItem>,
+    tabs: List< NavTabItem >,
     selectedIndex: Int,
-    badgeCounts: Map<String, Int>,
+    badgeCounts: Map< String, Int >,
     onSelect: (Int) -> Unit
 ) {
     val activeGradient = Brush.linearGradient(
