@@ -71,7 +71,8 @@ class MainActivity : ComponentActivity() {
                 val notifHelper = remember { ChatNotificationHelper(context) }
                 var currentUser by remember { mutableStateOf(storage.getCurrentSession()) }
                 val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
-                var maintenancePopupMessage by remember { mutableStateOf<String?>(null) }
+                var systemPopupTitle by remember { mutableStateOf<String?>(null) }
+                var systemPopupMessage by remember { mutableStateOf<String?>(null) }
 
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
@@ -89,10 +90,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Kiểm tra bảo trì hệ thống
                 LaunchedEffect(maintenanceState.isEnabled, maintenanceState.message, currentUser) {
                     val user = currentUser
                     if (maintenanceState.isEnabled && user != null && user.role != UserRole.ADMIN) {
-                        maintenancePopupMessage = maintenanceState.message
+                        systemPopupTitle = "Thông báo bảo trì máy chủ"
+                        systemPopupMessage = maintenanceState.message
+                        storage.logout()
+                        currentUser = null
+                    }
+                }
+
+                // Kiểm tra trạng thái khóa tài khoản ngay khi mở app
+                LaunchedEffect(currentUser?.id) {
+                    val user = currentUser ?: return@LaunchedEffect
+                    if (user.isBanned) {
+                        systemPopupTitle = "Tài khoản đã bị khóa"
+                        systemPopupMessage = "Tài khoản của bạn đã bị Quản trị viên khóa. Vui lòng liên hệ Admin để được hỗ trợ!"
                         storage.logout()
                         currentUser = null
                     }
@@ -109,6 +123,12 @@ class MainActivity : ComponentActivity() {
                         notifHelper = notifHelper,
                         currentUser = currentUser!!,
                         onUserUpdated = { updated -> currentUser = updated },
+                        onForceKicked = { title, reason ->
+                            systemPopupTitle = title
+                            systemPopupMessage = reason
+                            storage.logout()
+                            currentUser = null
+                        },
                         onLogout = {
                             storage.logout()
                             currentUser = null
@@ -116,12 +136,15 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                if (maintenancePopupMessage != null) {
+                if (systemPopupMessage != null) {
                     AlertDialog(
-                        onDismissRequest = { maintenancePopupMessage = null },
+                        onDismissRequest = {
+                            systemPopupTitle = null
+                            systemPopupMessage = null
+                        },
                         icon = {
                             Icon(
-                                Icons.Default.Engineering,
+                                Icons.Default.Block,
                                 contentDescription = null,
                                 tint = DangerRed,
                                 modifier = Modifier.size(32.dp)
@@ -129,16 +152,19 @@ class MainActivity : ComponentActivity() {
                         },
                         title = {
                             Text(
-                                text = "Thông báo bảo trì máy chủ",
+                                text = systemPopupTitle ?: "Thông báo hệ thống",
                                 fontWeight = FontWeight.Bold
                             )
                         },
                         text = {
-                            Text(text = maintenancePopupMessage!!)
+                            Text(text = systemPopupMessage!!)
                         },
                         confirmButton = {
                             Button(
-                                onClick = { maintenancePopupMessage = null },
+                                onClick = {
+                                    systemPopupTitle = null
+                                    systemPopupMessage = null
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                             ) {
                                 Text("OK", fontWeight = FontWeight.Bold)
@@ -157,9 +183,33 @@ fun MainAppScaffold(
     notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
     onUserUpdated: (UserAccount) -> Unit,
+    onForceKicked: (String, String) -> Unit,
     onLogout: () -> Unit
 ) {
-    val isAdmin = currentUser.role == UserRole.ADMIN
+    val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
+    val liveSelfDoc by storage.observeCurrentUserDoc(currentUser.id).collectAsState(initial = currentUser)
+    val liveSelf = remember(allUsers, liveSelfDoc, currentUser) {
+        allUsers.find { it.id == currentUser.id } ?: liveSelfDoc ?: currentUser
+    }
+
+    // Đẩy ngay ra màn hình đăng nhập nếu Admin khóa tài khoản (isBanned = true) hoặc xóa tài khoản
+    LaunchedEffect(liveSelf.isBanned, allUsers.size) {
+        if (liveSelf.isBanned) {
+            onForceKicked(
+                "Tài khoản đã bị khóa",
+                "Tài khoản của bạn đã bị Quản trị viên khóa. Bạn đã được đăng xuất khỏi hệ thống!"
+            )
+            return@LaunchedEffect
+        }
+        if (allUsers.isNotEmpty() && allUsers.none { it.id == currentUser.id }) {
+            onForceKicked(
+                "Tài khoản không còn tồn tại",
+                "Tài khoản của bạn đã bị xóa bởi Quản trị viên."
+            )
+        }
+    }
+
+    val isAdmin = liveSelf.role == UserRole.ADMIN
     val tabs = remember(isAdmin) {
         buildList {
             add(NavTabItem("feed", "Bảng tin", "Mạng xã hội cộng đồng", Icons.Default.DynamicFeed))
@@ -180,24 +230,19 @@ fun MainAppScaffold(
     var dismissedBannerText by remember { mutableStateOf<String?>(null) }
 
     var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
-    var chatSubTabIndex by remember { mutableIntStateOf(0) } // 0: Chung, 1: Riêng, 2: Nhóm
+    var chatSubTabIndex by remember { mutableIntStateOf(0) }
     var directPrivatePartnerId by remember { mutableStateOf<String?>(null) }
     var activePrivatePartnerId by remember { mutableStateOf<String?>(null) }
     var badgeTick by remember { mutableIntStateOf(0) }
 
-    val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
-    val liveSelf = remember(allUsers, currentUser) {
-        allUsers.find { it.id == currentUser.id } ?: currentUser
-    }
-
     val globalMessages by storage.observeGlobalChat().collectAsState(initial = emptyList())
-    val incomingPrivateMessages by storage.observeIncomingPrivateMessages(currentUser.id)
+    val incomingPrivateMessages by storage.observeIncomingPrivateMessages(liveSelf.id)
         .collectAsState(initial = emptyList())
-    val friendRequests by storage.observeFriendRequests(currentUser.id).collectAsState(initial = emptyList())
-    val appNotifications by storage.observeAppNotifications(currentUser.id).collectAsState(initial = emptyList())
+    val friendRequests by storage.observeFriendRequests(liveSelf.id).collectAsState(initial = emptyList())
+    val appNotifications by storage.observeAppNotifications(liveSelf.id).collectAsState(initial = emptyList())
 
-    val pendingFriendCount = remember(friendRequests, currentUser.id) {
-        friendRequests.count { it.toUserId == currentUser.id && it.status == "PENDING" }
+    val pendingFriendCount = remember(friendRequests, liveSelf.id) {
+        friendRequests.count { it.toUserId == liveSelf.id && it.status == "PENDING" }
     }
     val unreadActivityNotifCount = remember(appNotifications) {
         appNotifications.count { !it.isRead }
@@ -213,7 +258,7 @@ fun MainAppScaffold(
 
     LaunchedEffect(globalMessages.size) {
         val newest = globalMessages.lastOrNull() ?: return@LaunchedEffect
-        if (newest.senderId != currentUser.id && newest.timestamp > notifHelper.getLastNotifiedGlobal()) {
+        if (newest.senderId != liveSelf.id && newest.timestamp > notifHelper.getLastNotifiedGlobal()) {
             notifHelper.setLastNotifiedGlobal(newest.timestamp)
             val isViewingPublicChat = currentTab.route == "chat" && chatSubTabIndex == 0 && viewingProfileUserId == null
             if (!isViewingPublicChat && !notifHelper.isGlobalMuted()) {
@@ -229,7 +274,7 @@ fun MainAppScaffold(
 
     LaunchedEffect(incomingPrivateMessages.size) {
         val newest = incomingPrivateMessages.lastOrNull() ?: return@LaunchedEffect
-        if (newest.senderId != currentUser.id &&
+        if (newest.senderId != liveSelf.id &&
             !liveSelf.blockedIds.contains(newest.senderId) &&
             newest.timestamp > notifHelper.getLastNotifiedPrivate()
         ) {
@@ -251,7 +296,7 @@ fun MainAppScaffold(
         if (currentTab.route == "chat" && chatSubTabIndex == 0 && viewingProfileUserId == null) 0
         else {
             val lastRead = notifHelper.getLastReadGlobal()
-            globalMessages.count { it.senderId != currentUser.id && it.timestamp > lastRead }
+            globalMessages.count { it.senderId != liveSelf.id && it.timestamp > lastRead }
         }
     }
 
