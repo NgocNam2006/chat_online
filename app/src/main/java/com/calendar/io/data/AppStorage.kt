@@ -127,16 +127,16 @@ class AppStorage(private val context: Context) {
     }
 
     private fun serializePollOptions(options: List<String>): List> {
-        return options.map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .mapIndexed { idx, optText ->
-                hashMapOf(
-                    "id" to "opt_${idx}_${UUID.randomUUID().toString().take(4)}",
-                    "text" to optText,
-                    "voterIds" to emptyList<String>()
-                )
-            }
+        val cleanList = options.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val result = ArrayList>()
+        for (i in cleanList.indices) {
+            val itemMap = HashMap<String, Any>()
+            itemMap["id"] = "opt_" + i + "_" + UUID.randomUUID().toString().take(4)
+            itemMap["text"] = cleanList[i]
+            itemMap["voterIds"] = emptyList<String>()
+            result.add(itemMap)
+        }
+        return result
     }
 
     private suspend fun toggleReactionOnDoc(docRef: DocumentReference, emoji: String, userId: String) {
@@ -173,8 +173,9 @@ class AppStorage(private val context: Context) {
             firestore.runTransaction { tx ->
                 val snap = tx.get(docRef)
                 val rawOptions = snap.get("pollOptions") as? List<*> ?: return@runTransaction
-                val updatedOptions = rawOptions.mapIndexedNotNull { idx, item ->
-                    val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
+                val updatedOptions = ArrayList>()
+                for (idx in rawOptions.indices) {
+                    val map = rawOptions[idx] as? Map<*, *> ?: continue
                     val id = map["id"]?.toString() ?: "opt_$idx"
                     val text = map["text"]?.toString() ?: ""
                     val voters = (map["voterIds"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
@@ -183,11 +184,11 @@ class AppStorage(private val context: Context) {
                     } else {
                         voters - userId
                     }
-                    hashMapOf(
-                        "id" to id,
-                        "text" to text,
-                        "voterIds" to nextVoters
-                    )
+                    val itemMap = HashMap<String, Any>()
+                    itemMap["id"] = id
+                    itemMap["text"] = text
+                    itemMap["voterIds"] = nextVoters
+                    updatedOptions.add(itemMap)
                 }
                 tx.update(docRef, "pollOptions", updatedOptions)
             }.await()
