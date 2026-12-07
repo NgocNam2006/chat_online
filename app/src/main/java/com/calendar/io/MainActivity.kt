@@ -200,7 +200,6 @@ fun MainAppScaffold(
     var availableUpdate by remember { mutableStateOf<GithubReleaseInfo?>(null) }
     var updateDialogInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
 
-    // Tự động kiểm tra bản mới trên GitHub ngay khi mở ứng dụng
     LaunchedEffect(Unit) {
         GithubUpdateChecker.checkForUpdate(context).onSuccess { info ->
             if (info.hasUpdate) {
@@ -226,8 +225,8 @@ fun MainAppScaffold(
         }
     }
 
-    val isAdmin = liveSelf.role == UserRole.ADMIN
-    val tabs = remember(isAdmin) {
+    val canAccessControlPanel = liveSelf.role == UserRole.ADMIN || liveSelf.role == UserRole.COLLABORATOR
+    val tabs = remember(liveSelf.role) {
         buildList {
             add(NavTabItem("feed", "Bảng tin", "Mạng xã hội cộng đồng", Icons.Default.DynamicFeed))
             add(NavTabItem("chat", "Chat", "Chat Chung • Chat Riêng • Nhóm", Icons.Default.Forum))
@@ -235,8 +234,10 @@ fun MainAppScaffold(
             add(NavTabItem("profile", "Cá nhân", "Trang cá nhân & bài viết", Icons.Default.AccountCircle))
             add(NavTabItem("donate", "Donate", "Ủng hộ phát triển ứng dụng", Icons.Default.Favorite))
             add(NavTabItem("settings", "Cài đặt", "Chỉnh sửa Profile & bảo mật", Icons.Default.Settings))
-            if (isAdmin) {
+            if (liveSelf.role == UserRole.ADMIN) {
                 add(NavTabItem("admin", "Admin", "Quản trị hệ thống Cloud", Icons.Default.AdminPanelSettings))
+            } else if (liveSelf.role == UserRole.COLLABORATOR) {
+                add(NavTabItem("admin", "CTV", "Bảng theo dõi thành viên", Icons.Default.AdminPanelSettings))
             }
         }
     }
@@ -279,10 +280,16 @@ fun MainAppScaffold(
             notifHelper.setLastNotifiedGlobal(newest.timestamp)
             val isViewingPublicChat = currentTab.route == "chat" && chatSubTabIndex == 0 && viewingProfileUserId == null
             if (!isViewingPublicChat && !notifHelper.isGlobalMuted()) {
+                val preview = when {
+                    newest.content.isNotEmpty() -> newest.content
+                    newest.pollQuestion.isNotEmpty() -> "📊 Bình chọn: ${newest.pollQuestion}"
+                    newest.imageUrl.isNotEmpty() -> "📷 Đã gửi một hình ảnh"
+                    else -> ""
+                }
                 notifHelper.showMessageNotification(
                     notificationId = 1001,
                     title = "Chat Chung • ${newest.senderName}",
-                    body = newest.content
+                    body = preview
                 )
             }
             badgeTick++
@@ -576,7 +583,7 @@ fun MainAppScaffold(
                             onUserUpdated = onUserUpdated,
                             onLogout = onLogout
                         )
-                        "admin" -> if (isAdmin) {
+                        "admin" -> if (canAccessControlPanel) {
                             AdminDashboardScreen(storage = storage, currentUser = liveSelf)
                         }
                     }
