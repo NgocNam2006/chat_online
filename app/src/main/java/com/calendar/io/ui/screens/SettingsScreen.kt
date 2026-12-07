@@ -1,5 +1,9 @@
 package com.calendar.io.ui.screens
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -26,10 +30,15 @@ import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.UserAvatarView
+import com.calendar.io.ui.components.encodeUriToAvatarDataUrl
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
+import com.calendar.io.ui.theme.IndigoPrimary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -47,6 +56,7 @@ fun SettingsScreen(
     val presetAvatars = listOf("😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀", "💎", "🌸", "🔥", "👑", "🍀")
     var selectedAvatar by remember(currentUser.avatarUrl) { mutableStateOf(currentUser.avatarUrl.ifEmpty { "😀" }) }
     var displayNameInput by remember(currentUser.displayName) { mutableStateOf(currentUser.displayName) }
+    var bioInput by remember(currentUser.bio) { mutableStateOf(currentUser.bio) }
     var genderInput by remember(currentUser.gender) { mutableStateOf(currentUser.gender.ifEmpty { "Nam" }) }
     var birthdayInput by remember(currentUser.birthday) { mutableStateOf(currentUser.birthday) }
     var linksInput by remember(currentUser.socialLinks) {
@@ -54,6 +64,26 @@ fun SettingsScreen(
     }
     var profileStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var isSavingProfile by remember { mutableStateOf(false) }
+
+    // Bộ chọn ảnh từ thư viện điện thoại (JPG, PNG, WebP...)
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) {
+                    encodeUriToAvatarDataUrl(context, uri)
+                }
+                if (encoded != null) {
+                    selectedAvatar = encoded
+                    profileStatus = null
+                    Toast.makeText(context, "Đã chọn ảnh! Bấm 'Lưu thông tin Profile' để áp dụng.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Không đọc được tệp ảnh này", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     // Đổi mật khẩu
     var currentPassword by remember { mutableStateOf("") }
@@ -66,14 +96,14 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFC))
+            .background(Color.Transparent)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Thẻ xem nhanh Profile hiện tại
+        // Thẻ xem trước Profile hiện tại
         Card(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
@@ -83,15 +113,11 @@ fun SettingsScreen(
                     .padding(18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = EmeraldPrimary.copy(alpha = 0.14f),
-                    modifier = Modifier.size(60.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(selectedAvatar.take(2), fontSize = 28.sp)
-                    }
-                }
+                UserAvatarView(
+                    avatarData = selectedAvatar,
+                    size = 64.dp,
+                    emojiFontSize = 30.sp
+                )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -105,11 +131,19 @@ fun SettingsScreen(
                         fontSize = 13.sp,
                         color = Color(0xFF64748B)
                     )
+                    if (currentUser.bio.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = currentUser.bio,
+                            fontSize = 12.sp,
+                            color = Color(0xFF334155)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     val roleColor = when (currentUser.role) {
                         UserRole.ADMIN -> DangerRed
                         UserRole.GUEST -> AmberAccent
-                        UserRole.USER -> EmeraldPrimary
+                        UserRole.USER -> IndigoPrimary
                     }
                     Surface(
                         color = roleColor.copy(alpha = 0.14f),
@@ -127,26 +161,37 @@ fun SettingsScreen(
             }
         }
 
-        // Khối 1: Chỉnh sửa Profile (Avatar, Tên, Giới tính, Sinh nhật, Liên kết)
+        // Khối 1: Chỉnh sửa Profile
         Card(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.ManageAccounts, contentDescription = null, tint = EmeraldPrimary)
+                    Icon(Icons.Default.ManageAccounts, contentDescription = null, tint = IndigoPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Chỉnh sửa Profile cá nhân", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
 
-                Text("Chọn Avatar biểu tượng:", fontSize = 12.sp, color = Color(0xFF64748B))
+                // Nút tải ảnh đại diện (JPG, PNG...) từ thư viện máy
+                OutlinedButton(
+                    onClick = { imagePickerLauncher.launch("image/*") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = IndigoPrimary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Tải ảnh đại diện lên (JPG, PNG...)", color = IndigoPrimary, fontWeight = FontWeight.SemiBold)
+                }
+
+                Text("Hoặc chọn nhanh biểu tượng:", fontSize = 12.sp, color = Color(0xFF64748B))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(presetAvatars) { emoji ->
                         val isSelected = selectedAvatar == emoji
                         Surface(
                             shape = CircleShape,
-                            color = if (isSelected) EmeraldPrimary else Color(0xFFF1F5F9),
+                            color = if (isSelected) IndigoPrimary else Color(0xFFF1F5F9),
                             modifier = Modifier
                                 .size(42.dp)
                                 .clickable { selectedAvatar = emoji; profileStatus = null }
@@ -164,6 +209,18 @@ fun SettingsScreen(
                     label = { Text("Tên hiển thị") },
                     leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                OutlinedTextField(
+                    value = bioInput,
+                    onValueChange = { if (it.length <= 150) { bioInput = it; profileStatus = null } },
+                    label = { Text("Tiểu sử (tối đa 150 ký tự)") },
+                    placeholder = { Text("Giới thiệu ngắn về bản thân bạn...") },
+                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                    minLines = 2,
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 )
@@ -205,7 +262,7 @@ fun SettingsScreen(
                     Text(
                         text = profileStatus!!.second,
                         fontSize = 12.sp,
-                        color = if (profileStatus!!.first) EmeraldPrimary else DangerRed
+                        color = if (profileStatus!!.first) Color(0xFF0D9488) else DangerRed
                     )
                 }
 
@@ -219,6 +276,7 @@ fun SettingsScreen(
                                 user = currentUser,
                                 displayName = displayNameInput,
                                 avatarUrl = selectedAvatar,
+                                bio = bioInput,
                                 gender = genderInput,
                                 birthday = birthdayInput,
                                 socialLinks = linksList
@@ -235,7 +293,7 @@ fun SettingsScreen(
                     enabled = !isSavingProfile,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                 ) {
                     if (isSavingProfile) {
                         CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -249,13 +307,13 @@ fun SettingsScreen(
         // Khối 2: Đổi mật khẩu
         if (!isGuest) {
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.LockReset, contentDescription = null, tint = EmeraldPrimary)
+                        Icon(Icons.Default.LockReset, contentDescription = null, tint = IndigoPrimary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Đổi mật khẩu đăng nhập", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
@@ -302,7 +360,7 @@ fun SettingsScreen(
                         Text(
                             text = passStatus!!.second,
                             fontSize = 12.sp,
-                            color = if (passStatus!!.first) EmeraldPrimary else DangerRed
+                            color = if (passStatus!!.first) Color(0xFF0D9488) else DangerRed
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
@@ -330,7 +388,7 @@ fun SettingsScreen(
                         enabled = !isSavingPass,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                     ) {
                         if (isSavingPass) {
                             CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
