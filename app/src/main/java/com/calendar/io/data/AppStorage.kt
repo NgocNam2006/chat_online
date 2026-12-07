@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.calendar.io.model.ChatMessage
+import com.calendar.io.model.FriendRequest
+import com.calendar.io.model.PostComment
 import com.calendar.io.model.PrivateMessage
+import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.google.firebase.firestore.DocumentSnapshot
@@ -63,6 +66,8 @@ class AppStorage(private val context: Context) {
         val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
         val rawLinks = doc.get("socialLinks") as? List<*>
         val links = rawLinks?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
+        val rawFriends = doc.get("friendIds") as? List<*>
+        val friends = rawFriends?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
 
         return UserAccount(
             id = doc.id,
@@ -70,10 +75,17 @@ class AppStorage(private val context: Context) {
             passwordHash = "",
             displayName = doc.getString("displayName") ?: "",
             avatarUrl = doc.getString("avatarUrl")?.takeIf { it.isNotBlank() } ?: "😀",
+            coverUrl = doc.getString("coverUrl") ?: "",
+            thoughtNote = doc.getString("thoughtNote") ?: "",
             bio = doc.getString("bio") ?: "",
+            currentCity = doc.getString("currentCity") ?: "",
+            hometown = doc.getString("hometown") ?: "",
+            relationshipStatus = doc.getString("relationshipStatus") ?: "",
+            education = doc.getString("education") ?: "",
             gender = doc.getString("gender")?.takeIf { it.isNotBlank() } ?: "Chưa cập nhật",
             birthday = doc.getString("birthday") ?: "",
             socialLinks = links,
+            friendIds = friends,
             role = role,
             isBanned = doc.getBoolean("isBanned") ?: false,
             isChatBanned = doc.getBoolean("isChatBanned") ?: false,
@@ -120,10 +132,17 @@ class AppStorage(private val context: Context) {
                 "passwordHash" to hashPassword(password),
                 "displayName" to cleanName,
                 "avatarUrl" to "😀",
+                "coverUrl" to "",
+                "thoughtNote" to "",
                 "bio" to "",
+                "currentCity" to "",
+                "hometown" to "",
+                "relationshipStatus" to "",
+                "education" to "",
                 "gender" to "Chưa cập nhật",
                 "birthday" to "",
                 "socialLinks" to emptyList<String>(),
+                "friendIds" to emptyList<String>(),
                 "role" to assignedRole.name,
                 "isBanned" to false,
                 "isChatBanned" to false,
@@ -197,10 +216,17 @@ class AppStorage(private val context: Context) {
                 "passwordHash" to "",
                 "displayName" to guestName,
                 "avatarUrl" to "🧭",
+                "coverUrl" to "",
+                "thoughtNote" to "",
                 "bio" to "",
+                "currentCity" to "",
+                "hometown" to "",
+                "relationshipStatus" to "",
+                "education" to "",
                 "gender" to "Chưa cập nhật",
                 "birthday" to "",
                 "socialLinks" to emptyList<String>(),
+                "friendIds" to emptyList<String>(),
                 "role" to UserRole.GUEST.name,
                 "isBanned" to false,
                 "isChatBanned" to false,
@@ -265,6 +291,68 @@ class AppStorage(private val context: Context) {
                 bio = cleanBio,
                 gender = cleanGender,
                 birthday = cleanBirthday,
+                socialLinks = cleanLinks
+            )
+            setCurrentSession(updated)
+            Result.success(updated)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể cập nhật Profile"))
+        }
+    }
+
+    suspend fun updateExtendedProfileOnline(
+        user: UserAccount,
+        displayName: String,
+        avatarUrl: String,
+        coverUrl: String,
+        thoughtNote: String,
+        bio: String,
+        currentCity: String,
+        hometown: String,
+        relationshipStatus: String,
+        education: String,
+        gender: String,
+        birthday: String,
+        socialLinks: List<String>
+    ): Result<UserAccount> {
+        val cleanName = displayName.trim()
+        if (cleanName.length < 2) {
+            return Result.failure(Exception("Tên hiển thị tối thiểu 2 ký tự"))
+        }
+        val cleanAvatar = avatarUrl.trim().ifEmpty { "😀" }
+        val cleanLinks = socialLinks.map { it.trim() }.filter { it.isNotEmpty() }
+
+        return try {
+            db?.collection("users")?.document(user.id)?.set(
+                hashMapOf(
+                    "displayName" to cleanName,
+                    "avatarUrl" to cleanAvatar,
+                    "coverUrl" to coverUrl,
+                    "thoughtNote" to thoughtNote.trim(),
+                    "bio" to bio.trim(),
+                    "currentCity" to currentCity.trim(),
+                    "hometown" to hometown.trim(),
+                    "relationshipStatus" to relationshipStatus.trim(),
+                    "education" to education.trim(),
+                    "gender" to gender.trim().ifEmpty { "Chưa cập nhật" },
+                    "birthday" to birthday.trim(),
+                    "socialLinks" to cleanLinks
+                ),
+                SetOptions.merge()
+            )?.await()
+
+            val updated = user.copy(
+                displayName = cleanName,
+                avatarUrl = cleanAvatar,
+                coverUrl = coverUrl,
+                thoughtNote = thoughtNote.trim(),
+                bio = bio.trim(),
+                currentCity = currentCity.trim(),
+                hometown = hometown.trim(),
+                relationshipStatus = relationshipStatus.trim(),
+                education = education.trim(),
+                gender = gender.trim().ifEmpty { "Chưa cập nhật" },
+                birthday = birthday.trim(),
                 socialLinks = cleanLinks
             )
             setCurrentSession(updated)
@@ -339,6 +427,236 @@ class AppStorage(private val context: Context) {
                 trySend(list)
             }
         awaitClose { reg.remove() }
+    }
+
+    // ==================== MẠNG XÃ HỘI (BÀI VIẾT, LIKE, BÌNH LUẬN, XÓA BÀI) ====================
+
+    fun observeSocialPosts(): Flow<List<SocialPost>> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("social_posts")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.map { doc ->
+                    val rawLikes = doc.get("likedBy") as? List<*>
+                    val likes = rawLikes?.mapNotNull { it?.toString() } ?: emptyList()
+                    SocialPost(
+                        id = doc.id,
+                        authorId = doc.getString("authorId") ?: "",
+                        authorName = doc.getString("authorName") ?: "Thành viên",
+                        authorAvatar = doc.getString("authorAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
+                        content = doc.getString("content") ?: "",
+                        imageUrl = doc.getString("imageUrl") ?: "",
+                        likedBy = likes,
+                        commentCount = (doc.getLong("commentCount") ?: 0L).toInt(),
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                } ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun createSocialPostOnline(
+        author: UserAccount,
+        content: String,
+        imageUrl: String = ""
+    ): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        val cleanText = content.trim()
+        if (cleanText.isEmpty() && imageUrl.isEmpty()) {
+            return Result.failure(Exception("Vui lòng nhập nội dung hoặc chọn ảnh để đăng"))
+        }
+
+        return try {
+            val postId = UUID.randomUUID().toString()
+            val data = hashMapOf(
+                "authorId" to author.id,
+                "authorName" to author.displayName,
+                "authorAvatar" to author.avatarUrl,
+                "content" to cleanText,
+                "imageUrl" to imageUrl,
+                "likedBy" to emptyList<String>(),
+                "commentCount" to 0,
+                "timestamp" to System.currentTimeMillis()
+            )
+            firestore.collection("social_posts").document(postId).set(data).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể đăng bài viết"))
+        }
+    }
+
+    suspend fun toggleLikePostOnline(post: SocialPost, userId: String) {
+        val firestore = db ?: return
+        runCatching {
+            val updatedLikes = if (post.likedBy.contains(userId)) {
+                post.likedBy - userId
+            } else {
+                post.likedBy + userId
+            }
+            firestore.collection("social_posts").document(post.id)
+                .update("likedBy", updatedLikes)
+                .await()
+        }
+    }
+
+    suspend fun deleteSocialPostOnline(postId: String) {
+        runCatching {
+            db?.collection("social_posts")?.document(postId)?.delete()?.await()
+        }
+    }
+
+    fun observePostComments(postId: String): Flow<List<PostComment>> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("social_posts")
+            .document(postId)
+            .collection("comments")
+            .orderBy("timestamp", Query.Direction.ASCENDING)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.map { doc ->
+                    PostComment(
+                        id = doc.id,
+                        postId = postId,
+                        authorId = doc.getString("authorId") ?: "",
+                        authorName = doc.getString("authorName") ?: "Thành viên",
+                        authorAvatar = doc.getString("authorAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
+                        content = doc.getString("content") ?: "",
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                } ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun addPostCommentOnline(post: SocialPost, author: UserAccount, content: String): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        val cleanText = content.trim()
+        if (cleanText.isEmpty()) return Result.success(Unit)
+
+        return try {
+            val postRef = firestore.collection("social_posts").document(post.id)
+            val commentId = UUID.randomUUID().toString()
+            val commentData = hashMapOf(
+                "authorId" to author.id,
+                "authorName" to author.displayName,
+                "authorAvatar" to author.avatarUrl,
+                "content" to cleanText,
+                "timestamp" to System.currentTimeMillis()
+            )
+            postRef.collection("comments").document(commentId).set(commentData).await()
+            val snap = postRef.collection("comments").get().await()
+            postRef.update("commentCount", snap.size()).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi gửi bình luận"))
+        }
+    }
+
+    // ==================== HỆ THỐNG KẾT BẠN (GỬI / CHẤP NHẬN / TỪ CHỐI / HỦY BẠN) ====================
+
+    fun observeFriendRequests(myUserId: String): Flow<List<FriendRequest>> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("friend_requests")
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.mapNotNull { doc ->
+                    val fromId = doc.getString("fromUserId") ?: return@mapNotNull null
+                    val toId = doc.getString("toUserId") ?: return@mapNotNull null
+                    if (fromId != myUserId && toId != myUserId) return@mapNotNull null
+                    FriendRequest(
+                        id = doc.id,
+                        fromUserId = fromId,
+                        fromUserName = doc.getString("fromUserName") ?: "",
+                        fromUserAvatar = doc.getString("fromUserAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
+                        toUserId = toId,
+                        status = doc.getString("status") ?: "PENDING",
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                } ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun sendFriendRequestOnline(fromUser: UserAccount, toUserId: String): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        if (fromUser.id == toUserId) return Result.failure(Exception("Không thể tự kết bạn với chính mình"))
+
+        return try {
+            val reqId = "${fromUser.id}_$toUserId"
+            val data = hashMapOf(
+                "fromUserId" to fromUser.id,
+                "fromUserName" to fromUser.displayName,
+                "fromUserAvatar" to fromUser.avatarUrl,
+                "toUserId" to toUserId,
+                "status" to "PENDING",
+                "timestamp" to System.currentTimeMillis()
+            )
+            firestore.collection("friend_requests").document(reqId).set(data).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể gửi lời mời kết bạn"))
+        }
+    }
+
+    suspend fun acceptFriendRequestOnline(request: FriendRequest, myUserId: String): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        return try {
+            val myRef = firestore.collection("users").document(myUserId)
+            val otherRef = firestore.collection("users").document(request.fromUserId)
+
+            val myDoc = myRef.get().await()
+            val otherDoc = otherRef.get().await()
+
+            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + request.fromUserId
+            val otherFriends = ((otherDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + myUserId
+
+            myRef.update("friendIds", myFriends.distinct()).await()
+            otherRef.update("friendIds", otherFriends.distinct()).await()
+            firestore.collection("friend_requests").document(request.id).delete().await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi chấp nhận kết bạn"))
+        }
+    }
+
+    suspend fun cancelOrDeclineFriendRequestOnline(requestId: String) {
+        runCatching {
+            db?.collection("friend_requests")?.document(requestId)?.delete()?.await()
+        }
+    }
+
+    suspend fun unfriendUserOnline(myUserId: String, targetUserId: String) {
+        val firestore = db ?: return
+        runCatching {
+            val myRef = firestore.collection("users").document(myUserId)
+            val targetRef = firestore.collection("users").document(targetUserId)
+
+            val myDoc = myRef.get().await()
+            val targetDoc = targetRef.get().await()
+
+            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - targetUserId
+            val targetFriends = ((targetDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - myUserId
+
+            myRef.update("friendIds", myFriends).await()
+            targetRef.update("friendIds", targetFriends).await()
+        }
     }
 
     // ==================== CHAT CHUNG & CHAT RIÊNG ====================
@@ -497,6 +815,14 @@ class AppStorage(private val context: Context) {
             val isMuted = latestDoc.getBoolean("isChatBanned") ?: false
             if (isMuted && sender.role != UserRole.ADMIN) {
                 return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
+            }
+
+            // Bắt buộc phải là bạn bè mới được nhắn tin riêng (trừ Admin)
+            if (sender.role != UserRole.ADMIN && receiver.role != UserRole.ADMIN) {
+                val friends = (latestDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                if (!friends.contains(receiver.id)) {
+                    return Result.failure(Exception("Hai bạn cần kết bạn trước khi gửi tin nhắn riêng!"))
+                }
             }
 
             val roomId = buildPrivateRoomId(sender.id, receiver.id)
