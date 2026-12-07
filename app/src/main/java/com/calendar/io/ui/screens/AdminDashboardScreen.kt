@@ -10,13 +10,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.calendar.io.data.AppStorage
 import com.calendar.io.data.GlobalAnnouncement
 import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.data.UserPresenceInfo
+import com.calendar.io.model.UserAccount
 import com.calendar.io.ui.components.AdminControlUpgradesSection
+import com.calendar.io.ui.theme.DangerRed
+import com.calendar.io.ui.theme.IndigoPrimary
 import kotlinx.coroutines.launch
 
 data class AdminBuffRequest(
@@ -26,27 +31,23 @@ data class AdminBuffRequest(
     val status: String = "pending"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminDashboardScreen(
-    adminName: String = "Admin",
-    totalUsersCount: Int = 0,
-    totalPostsCount: Int = 0,
-    totalMessagesCount: Int = 0,
-    buffRequests: List<AdminBuffRequest> = emptyList(),
-    onApproveBuffRequest: (AdminBuffRequest) -> Unit = {},
-    onRejectBuffRequest: (AdminBuffRequest) -> Unit = {},
+    storage: AppStorage,
+    currentUser: UserAccount,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
     val currentAnnouncement by UpgradeRepository.observeGlobalAnnouncement()
         .collectAsState(initial = GlobalAnnouncement())
-    var users by remember { mutableStateOf<List<UserPresenceInfo>>(emptyList()) }
+
+    var usersPresence by remember { mutableStateOf<List<UserPresenceInfo>>(emptyList()) }
     var feedbackText by remember { mutableStateOf<String?>(null) }
 
     fun reloadUsers() {
         scope.launch {
-            users = UpgradeRepository.getAllUsersForAdmin()
+            usersPresence = UpgradeRepository.getAllUsersForAdmin()
         }
     }
 
@@ -54,129 +55,98 @@ fun AdminDashboardScreen(
         reloadUsers()
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Bảng điều khiển Admin",
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            )
-        },
-        modifier = modifier
-    ) { innerPadding ->
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            item {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    AdminStatBox(
-                        label = "Thành viên",
-                        value = if (totalUsersCount > 0) totalUsersCount.toString() else users.size.toString(),
-                        modifier = Modifier.weight(1f)
-                    )
-                    AdminStatBox(
-                        label = "Bài viết",
-                        value = totalPostsCount.toString(),
-                        modifier = Modifier.weight(1f)
-                    )
-                    AdminStatBox(
-                        label = "Tin nhắn",
-                        value = totalMessagesCount.toString(),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+    val onlineCount = remember(usersPresence) {
+        usersPresence.count { it.isOnlineNow() }
+    }
+    val bannedCount = remember(usersPresence) {
+        usersPresence.count { it.isBanned }
+    }
 
-            if (feedbackText != null) {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            text = feedbackText.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-            }
-
-            if (buffRequests.isNotEmpty()) {
-                item {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            text = "Yêu cầu hỗ trợ / Buff (${buffRequests.size})",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        buffRequests.forEach { req ->
-                            BuffRequestItemCard(
-                                request = req,
-                                onApprove = { onApproveBuffRequest(req) },
-                                onReject = { onRejectBuffRequest(req) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            item {
-                AdminControlUpgradesSection(
-                    currentAnnouncement = currentAnnouncement,
-                    users = users,
-                    onSaveAnnouncement = { active, title, content ->
-                        scope.launch {
-                            val res = UpgradeRepository.saveGlobalAnnouncement(
-                                active = active,
-                                title = title,
-                                content = content,
-                                adminName = adminName
-                            )
-                            feedbackText = if (res.isSuccess) {
-                                "Đã cập nhật thông báo toàn ứng dụng"
-                            } else {
-                                res.exceptionOrNull()?.message ?: "Lỗi cập nhật thông báo"
-                            }
-                        }
-                    },
-                    onToggleBanUser = { userId, ban, reason ->
-                        scope.launch {
-                            val res = UpgradeRepository.setUserAccountBanned(
-                                targetUserId = userId,
-                                banned = ban,
-                                reason = reason
-                            )
-                            if (res.isSuccess) {
-                                feedbackText = if (ban) "Đã khóa tài khoản" else "Đã mở khóa tài khoản"
-                                reloadUsers()
-                            } else {
-                                feedbackText = res.exceptionOrNull()?.message ?: "Không thể cập nhật trạng thái tài khoản"
-                            }
-                        }
-                    }
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxSize()
+    ) {
+        item {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                AdminStatBox(
+                    label = "Thành viên",
+                    value = maxOf(allUsers.size, usersPresence.size).toString(),
+                    modifier = Modifier.weight(1f)
+                )
+                AdminStatBox(
+                    label = "Đang Online",
+                    value = onlineCount.toString(),
+                    modifier = Modifier.weight(1f)
+                )
+                AdminStatBox(
+                    label = "Đang bị khóa",
+                    value = bannedCount.toString(),
+                    modifier = Modifier.weight(1f)
                 )
             }
+        }
+
+        if (feedbackText != null) {
+            item {
+                Surface(
+                    color = Color(0xFFEEF2FF),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Text(
+                        text = feedbackText.orEmpty(),
+                        color = IndigoPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+
+        item {
+            AdminControlUpgradesSection(
+                currentAnnouncement = currentAnnouncement,
+                users = usersPresence,
+                onSaveAnnouncement = { active, title, content ->
+                    scope.launch {
+                        val res = UpgradeRepository.saveGlobalAnnouncement(
+                            active = active,
+                            title = title,
+                            content = content,
+                            adminName = currentUser.displayName.ifBlank { "Admin" }
+                        )
+                        feedbackText = if (res.isSuccess) {
+                            "Đã cập nhật thông báo ghim toàn ứng dụng"
+                        } else {
+                            res.exceptionOrNull()?.message ?: "Lỗi cập nhật thông báo"
+                        }
+                    }
+                },
+                onToggleBanUser = { userId, ban, reason ->
+                    scope.launch {
+                        val res = UpgradeRepository.setUserAccountBanned(
+                            targetUserId = userId,
+                            banned = ban,
+                            reason = reason
+                        )
+                        if (res.isSuccess) {
+                            feedbackText = if (ban) "Đã khóa tài khoản thành viên" else "Đã mở khóa tài khoản"
+                            reloadUsers()
+                        } else {
+                            feedbackText = res.exceptionOrNull()?.message ?: "Không thể cập nhật trạng thái tài khoản"
+                        }
+                    }
+                }
+            )
         }
     }
 }
@@ -188,7 +158,8 @@ fun AdminStatBox(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        color = Color.White,
+        shape = RoundedCornerShape(14.dp),
         tonalElevation = 2.dp,
         modifier = modifier
     ) {
@@ -199,8 +170,8 @@ fun AdminStatBox(
             Text(
                 text = value,
                 fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                fontWeight = FontWeight.ExtraBold,
+                color = IndigoPrimary
             )
             Spacer(Modifier.height(2.dp))
             Text(
@@ -245,21 +216,21 @@ fun BuffRequestItemCard(
                 Text(
                     text = "Trạng thái: ${request.status}",
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.primary
+                    color = IndigoPrimary
                 )
             }
             IconButton(onClick = onApprove) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "Duyệt",
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = IndigoPrimary
                 )
             }
             IconButton(onClick = onReject) {
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = "Từ chối",
-                    tint = MaterialTheme.colorScheme.error
+                    tint = DangerRed
                 )
             }
         }
