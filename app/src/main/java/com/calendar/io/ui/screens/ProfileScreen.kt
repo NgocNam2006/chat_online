@@ -75,23 +75,25 @@ fun ProfileScreen(
 
     val isSelf = profileUser.id == liveSelf.id
     val isFriend = liveSelf.friendIds.contains(profileUser.id)
+    val isBlockedByMe = liveSelf.blockedIds.contains(profileUser.id)
+    val isBlockedByThem = profileUser.blockedIds.contains(liveSelf.id)
     val incomingReq = friendRequests.find { it.fromUserId == profileUser.id && it.toUserId == liveSelf.id && it.status == "PENDING" }
     val outgoingReq = friendRequests.find { it.fromUserId == liveSelf.id && it.toUserId == profileUser.id && it.status == "PENDING" }
-    val myPendingIncoming = remember(friendRequests, liveSelf.id) {
-        friendRequests.filter { it.toUserId == liveSelf.id && it.status == "PENDING" }
+
+    val blockedUsersList = remember(allUsers, liveSelf.blockedIds) {
+        allUsers.filter { liveSelf.blockedIds.contains(it.id) }
     }
 
     val userPosts = remember(allPosts, profileUser.id) {
         allPosts.filter { it.authorId == profileUser.id }
     }
-    var postFilterTab by remember { mutableIntStateOf(0) } // 0: Tất cả, 1: Ảnh
+    var postFilterTab by remember { mutableIntStateOf(0) }
     val displayedPosts = remember(userPosts, postFilterTab) {
         if (postFilterTab == 1) userPosts.filter { it.imageUrl.isNotBlank() } else userPosts
     }
 
     var showQuickEditDialog by remember { mutableStateOf(false) }
 
-    // Bộ chọn đổi ảnh bìa & avatar trực tiếp trên Profile (nếu là chính mình)
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null && isSelf) {
             scope.launch {
@@ -151,7 +153,6 @@ fun ProfileScreen(
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Nút quay lại nếu đang xem trang cá nhân người khác
         if (onBack != null) {
             item {
                 Row(
@@ -172,7 +173,6 @@ fun ProfileScreen(
             }
         }
 
-        // Khối Cover + Avatar + Bong bóng "Chia sẻ suy nghĩ..." + Tên + Số bạn bè + Nút hành động giống ảnh 2
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -189,7 +189,6 @@ fun ProfileScreen(
                             .fillMaxWidth()
                             .height(235.dp)
                     ) {
-                        // Ảnh bìa
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -230,7 +229,6 @@ fun ProfileScreen(
                             }
                         }
 
-                        // Avatar tròn chính giữa đè lên ảnh bìa + Bong bóng "Chia sẻ suy nghĩ..."
                         Column(
                             modifier = Modifier.align(Alignment.BottomCenter),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -293,7 +291,6 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Tên hiển thị & Số người bạn
                     Text(
                         text = profileUser.displayName,
                         fontSize = 22.sp,
@@ -319,14 +316,13 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Hàng nút hành động giống ảnh 2
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (isSelf) {
+                    if (isSelf) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Button(
                                 onClick = { showQuickEditDialog = true },
                                 modifier = Modifier.weight(1f),
@@ -350,119 +346,167 @@ fun ProfileScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Chỉnh sửa trang cá nhân", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                             }
-                        } else {
-                            // Nút trạng thái Kết bạn / Bạn bè
-                            when {
-                                isFriend -> {
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                when {
+                                    isBlockedByMe -> {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    storage.unblockUserOnline(liveSelf.id, profileUser.id)
+                                                    Toast.makeText(context, "Đã bỏ chặn ${profileUser.displayName}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                                        ) {
+                                            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Bỏ chặn người này", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    isFriend -> {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    storage.unfriendUserOnline(liveSelf.id, profileUser.id)
+                                                    Toast.makeText(context, "Đã hủy kết bạn", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFE2E8F0),
+                                                contentColor = Color(0xFF0F172A)
+                                            )
+                                        ) {
+                                            Icon(Icons.Default.HowToReg, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Bạn bè", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    incomingReq != null -> {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    storage.acceptFriendRequestOnline(incomingReq, liveSelf)
+                                                    Toast.makeText(context, "Hai bạn đã trở thành bạn bè!", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
+                                        ) {
+                                            Icon(Icons.Default.PersonAddAlt1, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Chấp nhận", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
+                                    }
+                                    outgoingReq != null -> {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    storage.cancelOrDeclineFriendRequestOnline(outgoingReq.id)
+                                                    Toast.makeText(context, "Đã hủy lời mời kết bạn", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFE2E8F0),
+                                                contentColor = Color(0xFF475569)
+                                            )
+                                        ) {
+                                            Icon(Icons.Default.ScheduleSend, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Đã gửi lời mời", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
+                                    }
+                                    else -> {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    storage.sendFriendRequestOnline(liveSelf, profileUser.id)
+                                                        .onSuccess { Toast.makeText(context, "Đã gửi lời mời kết bạn!", Toast.LENGTH_SHORT).show() }
+                                                        .onFailure { Toast.makeText(context, it.message ?: "Không thể gửi lời mời", Toast.LENGTH_SHORT).show() }
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
+                                        ) {
+                                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Thêm bạn bè", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                if (!isBlockedByMe) {
+                                    val canMessage = isFriend && !isBlockedByThem
                                     Button(
                                         onClick = {
-                                            scope.launch {
-                                                storage.unfriendUserOnline(liveSelf.id, profileUser.id)
-                                                Toast.makeText(context, "Đã hủy kết bạn", Toast.LENGTH_SHORT).show()
+                                            when {
+                                                isBlockedByThem -> Toast.makeText(context, "Bạn không thể nhắn tin riêng cho người dùng này", Toast.LENGTH_SHORT).show()
+                                                isFriend -> onStartPrivateChat(profileUser)
+                                                else -> Toast.makeText(context, "Bạn cần kết bạn với ${profileUser.displayName} trước khi nhắn tin!", Toast.LENGTH_SHORT).show()
                                             }
                                         },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFE2E8F0),
-                                            contentColor = Color(0xFF0F172A)
+                                            containerColor = if (canMessage) EmeraldPrimary else Color(0xFFF1F5F9),
+                                            contentColor = if (canMessage) Color.White else Color(0xFF94A3B8)
                                         )
                                     ) {
-                                        Icon(Icons.Default.HowToReg, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Bạn bè", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                incomingReq != null -> {
-                                    Button(
-                                        onClick = {
-                                            scope.launch {
-                                                storage.acceptFriendRequestOnline(incomingReq, liveSelf.id)
-                                                Toast.makeText(context, "Hai bạn đã trở thành bạn bè!", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
-                                    ) {
-                                        Icon(Icons.Default.PersonAddAlt1, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Chấp nhận kết bạn", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    }
-                                }
-                                outgoingReq != null -> {
-                                    Button(
-                                        onClick = {
-                                            scope.launch {
-                                                storage.cancelOrDeclineFriendRequestOnline(outgoingReq.id)
-                                                Toast.makeText(context, "Đã hủy lời mời kết bạn", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFE2E8F0),
-                                            contentColor = Color(0xFF475569)
+                                        Icon(
+                                            imageVector = if (canMessage) Icons.Default.Chat else Icons.Default.Lock,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
                                         )
-                                    ) {
-                                        Icon(Icons.Default.ScheduleSend, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Đã gửi lời mời", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    }
-                                }
-                                else -> {
-                                    Button(
-                                        onClick = {
-                                            scope.launch {
-                                                storage.sendFriendRequestOnline(liveSelf, profileUser.id)
-                                                Toast.makeText(context, "Đã gửi lời mời kết bạn!", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
-                                    ) {
-                                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Thêm bạn bè", fontWeight = FontWeight.Bold)
+                                        Text("Nhắn tin", fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
 
-                            // Nút Nhắn tin (chỉ mở khi đã kết bạn)
-                            Button(
-                                onClick = {
-                                    if (isFriend) {
-                                        onStartPrivateChat(profileUser)
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            "Bạn cần kết bạn với ${profileUser.displayName} trước khi nhắn tin!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isFriend) EmeraldPrimary else Color(0xFFF1F5F9),
-                                    contentColor = if (isFriend) Color.White else Color(0xFF94A3B8)
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = if (isFriend) Icons.Default.Chat else Icons.Default.Lock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Nhắn tin", fontWeight = FontWeight.Bold)
+                            // Nút Chặn nhắn tin riêng (không ảnh hưởng chat chung & bảng tin)
+                            if (!isBlockedByMe) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            storage.blockUserOnline(liveSelf.id, profileUser.id)
+                                            Toast.makeText(
+                                                context,
+                                                "Đã chặn ${profileUser.displayName} nhắn tin riêng",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Default.Block, contentDescription = null, tint = DangerRed, modifier = Modifier.size(17.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Chặn nhắn tin riêng", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Tab Tất cả / Ảnh giống ảnh 2
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -485,8 +529,8 @@ fun ProfileScreen(
             }
         }
 
-        // Lời mời kết bạn đang chờ (chỉ hiện trên trang cá nhân của chính mình)
-        if (isSelf && myPendingIncoming.isNotEmpty()) {
+        // Danh sách người đã chặn (hiển thị trên trang cá nhân của chính mình để dễ bỏ chặn)
+        if (isSelf && blockedUsersList.isNotEmpty()) {
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -499,41 +543,34 @@ fun ProfileScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Lời mời kết bạn (${myPendingIncoming.size})",
+                            text = "Danh sách đã chặn nhắn riêng (${blockedUsersList.size})",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             color = DangerRed
                         )
-                        myPendingIncoming.forEach { req ->
+                        blockedUsersList.forEach { blockedUser ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                UserAvatarView(avatarData = req.fromUserAvatar, size = 40.dp, emojiFontSize = 18.sp)
+                                UserAvatarView(avatarData = blockedUser.avatarUrl, size = 36.dp, emojiFontSize = 16.sp)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = req.fromUserName,
-                                    fontWeight = FontWeight.Bold,
+                                    text = blockedUser.displayName,
+                                    fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Button(
-                                    onClick = {
-                                        scope.launch { storage.acceptFriendRequestOnline(req, liveSelf.id) }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
-                                ) {
-                                    Text("Chấp nhận", fontSize = 12.sp)
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
                                 OutlinedButton(
                                     onClick = {
-                                        scope.launch { storage.cancelOrDeclineFriendRequestOnline(req.id) }
+                                        scope.launch {
+                                            storage.unblockUserOnline(liveSelf.id, blockedUser.id)
+                                            Toast.makeText(context, "Đã bỏ chặn ${blockedUser.displayName}", Toast.LENGTH_SHORT).show()
+                                        }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                                 ) {
-                                    Text("Xóa", fontSize = 12.sp)
+                                    Text("Bỏ chặn", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -542,7 +579,6 @@ fun ProfileScreen(
             }
         }
 
-        // Mục "Xem nhanh" giới thiệu chi tiết giống ảnh 2
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -607,7 +643,6 @@ fun ProfileScreen(
             }
         }
 
-        // Quản lý danh sách bài viết đã đăng của trang cá nhân
         item {
             Text(
                 text = if (isSelf) "Quản lý bài viết của bạn (${displayedPosts.size})"
@@ -643,8 +678,14 @@ fun ProfileScreen(
                         post = post,
                         currentUser = liveSelf,
                         onClickAuthor = {},
-                        onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, liveSelf.id) } },
+                        onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, liveSelf) } },
                         onOpenComments = {},
+                        onSharePost = {
+                            scope.launch {
+                                storage.shareSocialPostOnline(post, liveSelf)
+                                    .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết!", Toast.LENGTH_SHORT).show() }
+                            }
+                        },
                         onDeletePost = {
                             scope.launch {
                                 storage.deleteSocialPostOnline(post.id)
