@@ -22,11 +22,11 @@ data class UserAccount(
     val education: String = "",
     val gender: String = "Chưa cập nhật",
     val birthday: String = "",
-    val socialLinks: List< String > = emptyList(),
-    val friendIds: List< String > = emptyList(),
-    val followerIds: List< String > = emptyList(),
+    val socialLinks: List<String> = emptyList(),
+    val friendIds: List<String> = emptyList(),
+    val followerIds: List<String> = emptyList(),
     val boostedFollowers: Int = 0,
-    val blockedIds: List< String > = emptyList(),
+    val blockedIds: List<String> = emptyList(),
     val role: UserRole = UserRole.USER,
     val isBanned: Boolean = false,
     val isChatBanned: Boolean = false,
@@ -36,7 +36,7 @@ data class UserAccount(
 data class PollOption(
     val id: String = "",
     val text: String = "",
-    val voterIds: List< String > = emptyList()
+    val voterIds: List<String> = emptyList()
 )
 
 data class ChatMessage(
@@ -47,9 +47,9 @@ data class ChatMessage(
     val senderRole: UserRole = UserRole.USER,
     val content: String = "",
     val imageUrl: String = "",
-    val reactions: Map< String, List< String > > = emptyMap(),
+    val reactions: Map<String, List<String>> = emptyMap(),
     val pollQuestion: String = "",
-    val pollOptions: List< PollOption > = emptyList(),
+    val pollOptions: List<PollOption> = emptyList(),
     val timestamp: Long = System.currentTimeMillis(),
     val isPinned: Boolean = false
 )
@@ -62,9 +62,9 @@ data class PrivateMessage(
     val receiverId: String = "",
     val content: String = "",
     val imageUrl: String = "",
-    val reactions: Map< String, List< String > > = emptyMap(),
+    val reactions: Map<String, List<String>> = emptyMap(),
     val pollQuestion: String = "",
-    val pollOptions: List< PollOption > = emptyList(),
+    val pollOptions: List<PollOption> = emptyList(),
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -73,7 +73,7 @@ data class ChatGroup(
     val name: String = "",
     val avatarEmoji: String = "👥",
     val creatorId: String = "",
-    val memberIds: List< String > = emptyList(),
+    val memberIds: List<String> = emptyList(),
     val lastMessage: String = "",
     val lastTimestamp: Long = System.currentTimeMillis()
 )
@@ -86,9 +86,9 @@ data class GroupMessage(
     val senderAvatar: String = "😀",
     val content: String = "",
     val imageUrl: String = "",
-    val reactions: Map< String, List< String > > = emptyMap(),
+    val reactions: Map<String, List<String>> = emptyMap(),
     val pollQuestion: String = "",
-    val pollOptions: List< PollOption > = emptyList(),
+    val pollOptions: List<PollOption> = emptyList(),
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -99,7 +99,7 @@ data class SocialPost(
     val authorAvatar: String = "😀",
     val content: String = "",
     val imageUrl: String = "",
-    val likedBy: List< String > = emptyList(),
+    val likedBy: List<String> = emptyList(),
     val boostedLikes: Int = 0,
     val commentCount: Int = 0,
     val shareCount: Int = 0,
@@ -135,5 +135,19 @@ data class AppNotification(
     val targetId: String = "",
     val previewText: String = "",
     val isRead: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class BuffRequest(
+    val id: String = "",
+    val requesterId: String = "",
+    val requesterName: String = "",
+    val requesterAvatar: String = "😀",
+    val buffType: Int = 0, // 0: Theo dõi, 1: Like bài, 2: Share bài
+    val isSetExact: Boolean = false,
+    val amount: Int = 0,
+    val targetId: String = "",
+    val targetLabel: String = "",
+    val status: String = "PENDING", // PENDING, APPROVED, REJECTED
     val timestamp: Long = System.currentTimeMillis()
 )
