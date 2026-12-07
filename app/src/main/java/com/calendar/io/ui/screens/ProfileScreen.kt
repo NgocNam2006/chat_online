@@ -75,6 +75,8 @@ fun ProfileScreen(
 
     val isSelf = profileUser.id == liveSelf.id
     val isFriend = liveSelf.friendIds.contains(profileUser.id)
+    val isFollowing = profileUser.followerIds.contains(liveSelf.id)
+    val totalFollowers = profileUser.followerIds.size + profileUser.boostedFollowers
     val isBlockedByMe = liveSelf.blockedIds.contains(profileUser.id)
     val isBlockedByThem = profileUser.blockedIds.contains(liveSelf.id)
     val incomingReq = friendRequests.find { it.fromUserId == profileUser.id && it.toUserId == liveSelf.id && it.status == "PENDING" }
@@ -298,11 +300,33 @@ fun ProfileScreen(
                         color = Color(0xFF0F172A)
                     )
                     Text(
-                        text = "${profileUser.friendIds.size} người bạn • @${profileUser.username}",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF475569)
+                        text = "@${profileUser.username}",
+                        fontSize = 12.sp,
+                        color = Color(0xFF64748B)
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${profileUser.friendIds.size} bạn bè",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF475569)
+                        )
+                        Text(
+                            text = "•",
+                            fontSize = 13.sp,
+                            color = Color(0xFF94A3B8)
+                        )
+                        Text(
+                            text = "$totalFollowers người theo dõi",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = IndigoPrimary
+                        )
+                    }
 
                     if (profileUser.bio.isNotBlank()) {
                         Spacer(modifier = Modifier.height(6.dp))
@@ -354,6 +378,45 @@ fun ProfileScreen(
                                 .padding(horizontal = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            // Nút Theo dõi / Đang theo dõi
+                            if (!isBlockedByMe && !isBlockedByThem) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            storage.toggleFollowUserOnline(liveSelf, profileUser.id)
+                                                .onSuccess { nowFollowing ->
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (nowFollowing) "Đã theo dõi ${profileUser.displayName}"
+                                                        else "Đã bỏ theo dõi ${profileUser.displayName}",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                .onFailure {
+                                                    Toast.makeText(context, it.message ?: "Lỗi thao tác", Toast.LENGTH_SHORT).show()
+                                                }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isFollowing) Color(0xFFE2E8F0) else IndigoPrimary,
+                                        contentColor = if (isFollowing) Color(0xFF0F172A) else Color.White
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFollowing) Icons.Default.Check else Icons.Default.RssFeed,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isFollowing) "Đang theo dõi" else "Theo dõi",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -481,7 +544,6 @@ fun ProfileScreen(
                                 }
                             }
 
-                            // Nút Chặn nhắn tin riêng (không ảnh hưởng chat chung & bảng tin)
                             if (!isBlockedByMe) {
                                 OutlinedButton(
                                     onClick = {
@@ -529,7 +591,6 @@ fun ProfileScreen(
             }
         }
 
-        // Danh sách người đã chặn (hiển thị trên trang cá nhân của chính mình để dễ bỏ chặn)
         if (isSelf && blockedUsersList.isNotEmpty()) {
             item {
                 Card(
