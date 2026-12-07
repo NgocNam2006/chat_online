@@ -44,7 +44,9 @@ import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
 import com.calendar.io.ui.screens.DonateScreen
 import com.calendar.io.ui.screens.GlobalChatScreen
+import com.calendar.io.ui.screens.ProfileScreen
 import com.calendar.io.ui.screens.SettingsScreen
+import com.calendar.io.ui.screens.SocialFeedScreen
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.IndigoPrimary
 import com.calendar.io.ui.theme.LichNganSachTheme
@@ -70,7 +72,6 @@ class MainActivity : ComponentActivity() {
                 val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
                 var maintenancePopupMessage by remember { mutableStateOf<String?>(null) }
 
-                // Xin quyền thông báo trên Android 13+
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
                 ) { }
@@ -160,8 +161,10 @@ fun MainAppScaffold(
     val isAdmin = currentUser.role == UserRole.ADMIN
     val tabs = remember(isAdmin) {
         buildList {
+            add(NavTabItem("feed", "Bảng tin", "Mạng xã hội cộng đồng", Icons.Default.DynamicFeed))
             add(NavTabItem("chat_public", "Chat Chung", "Phòng trò chuyện cộng đồng", Icons.Default.Forum))
-            add(NavTabItem("chat_private", "Chat Riêng", "Nhắn tin & xem Profile thành viên", Icons.Default.PersonSearch))
+            add(NavTabItem("chat_private", "Chat Riêng", "Kết bạn & nhắn tin riêng", Icons.Default.PersonSearch))
+            add(NavTabItem("profile", "Cá nhân", "Trang cá nhân & quản lý bài viết", Icons.Default.AccountCircle))
             add(NavTabItem("donate", "Donate", "Ủng hộ phát triển ứng dụng", Icons.Default.Favorite))
             add(NavTabItem("settings", "Cài đặt", "Chỉnh sửa Profile & bảo mật", Icons.Default.Settings))
             if (isAdmin) {
@@ -175,29 +178,34 @@ fun MainAppScaffold(
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     var dismissedBannerText by remember { mutableStateOf<String?>(null) }
 
-    // Theo dõi người đang mở Chat Riêng & kích hoạt cập nhật Badge realtime
+    var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
+    var directPrivatePartnerId by remember { mutableStateOf<String?>(null) }
     var activePrivatePartnerId by remember { mutableStateOf<String?>(null) }
     var badgeTick by remember { mutableIntStateOf(0) }
 
     val globalMessages by storage.observeGlobalChat().collectAsState(initial = emptyList())
     val incomingPrivateMessages by storage.observeIncomingPrivateMessages(currentUser.id)
         .collectAsState(initial = emptyList())
+    val friendRequests by storage.observeFriendRequests(currentUser.id).collectAsState(initial = emptyList())
 
-    // Khi đang ở tab Chat Chung -> đánh dấu đã đọc toàn bộ
-    LaunchedEffect(currentTab.route, globalMessages.size) {
-        if (currentTab.route == "chat_public") {
+    val pendingFriendCount = remember(friendRequests, currentUser.id) {
+        friendRequests.count { it.toUserId == currentUser.id && it.status == "PENDING" }
+    }
+
+    LaunchedEffect(currentTab.route, viewingProfileUserId, globalMessages.size) {
+        if (currentTab.route == "chat_public" && viewingProfileUserId == null) {
             val latestTs = globalMessages.maxOfOrNull { it.timestamp } ?: System.currentTimeMillis()
             notifHelper.markGlobalRead(latestTs)
             badgeTick++
         }
     }
 
-    // Bắn thông báo hệ thống khi có tin nhắn mới ở Chat Chung
     LaunchedEffect(globalMessages.size) {
         val newest = globalMessages.lastOrNull() ?: return@LaunchedEffect
         if (newest.senderId != currentUser.id && newest.timestamp > notifHelper.getLastNotifiedGlobal()) {
             notifHelper.setLastNotifiedGlobal(newest.timestamp)
-            if (currentTab.route != "chat_public" && !notifHelper.isGlobalMuted()) {
+            val isViewingPublicChat = currentTab.route == "chat_public" && viewingProfileUserId == null
+            if (!isViewingPublicChat && !notifHelper.isGlobalMuted()) {
                 notifHelper.showMessageNotification(
                     notificationId = 1001,
                     title = "Chat Chung • ${newest.senderName}",
@@ -208,13 +216,12 @@ fun MainAppScaffold(
         }
     }
 
-    // Bắn thông báo hệ thống khi có tin nhắn mới ở Chat Riêng
     LaunchedEffect(incomingPrivateMessages.size) {
         val newest = incomingPrivateMessages.lastOrNull() ?: return@LaunchedEffect
         if (newest.senderId != currentUser.id && newest.timestamp > notifHelper.getLastNotifiedPrivate()) {
             notifHelper.setLastNotifiedPrivate(newest.timestamp)
             val isViewingSamePartner =
-                currentTab.route == "chat_private" && activePrivatePartnerId == newest.senderId
+                currentTab.route == "chat_private" && viewingProfileUserId == null && activePrivatePartnerId == newest.senderId
             if (!isViewingSamePartner && !notifHelper.isPrivateMuted(newest.senderId)) {
                 notifHelper.showMessageNotification(
                     notificationId = newest.senderId.hashCode(),
@@ -226,19 +233,19 @@ fun MainAppScaffold(
         }
     }
 
-    // Tính số tin chưa đọc trên từng icon
-    val unreadGlobalCount = remember(globalMessages, currentTab.route, badgeTick) {
-        if (currentTab.route == "chat_public") 0
+    val unreadGlobalCount = remember(globalMessages, currentTab.route, viewingProfileUserId, badgeTick) {
+        if (currentTab.route == "chat_public" && viewingProfileUserId == null) 0
         else {
             val lastRead = notifHelper.getLastReadGlobal()
             globalMessages.count { it.senderId != currentUser.id && it.timestamp > lastRead }
         }
     }
 
-    val unreadPrivateBySender = remember(incomingPrivateMessages, activePrivatePartnerId, currentTab.route, badgeTick) {
+    val unreadPrivateBySender = remember(incomingPrivateMessages, activePrivatePartnerId, currentTab.route, viewingProfileUserId, badgeTick) {
         incomingPrivateMessages
             .filter { msg ->
-                val isCurrentlyOpen = currentTab.route == "chat_private" && activePrivatePartnerId == msg.senderId
+                val isCurrentlyOpen =
+                    currentTab.route == "chat_private" && viewingProfileUserId == null && activePrivatePartnerId == msg.senderId
                 !isCurrentlyOpen && msg.timestamp > notifHelper.getLastReadPrivate(msg.senderId)
             }
             .groupBy { it.senderId }
@@ -288,13 +295,13 @@ fun MainAppScaffold(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = currentTab.label,
-                                fontSize = 26.sp,
+                                fontSize = 24.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF0F172A)
                             )
                             Text(
                                 text = currentTab.subtitle,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 color = Color(0xFF64748B)
                             )
                         }
@@ -308,21 +315,30 @@ fun MainAppScaffold(
                                 modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                UserAvatarView(
-                                    avatarData = currentUser.avatarUrl,
-                                    size = 26.dp,
-                                    emojiFontSize = 14.sp
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = currentUser.displayName,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = IndigoPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 95.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable {
+                                        viewingProfileUserId = null
+                                        val idx = tabs.indexOfFirst { it.route == "profile" }
+                                        if (idx >= 0) selectedTabIndex = idx
+                                    }
+                                ) {
+                                    UserAvatarView(
+                                        avatarData = currentUser.avatarUrl,
+                                        size = 26.dp,
+                                        emojiFontSize = 14.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = currentUser.displayName,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IndigoPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 90.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = onLogout,
                                     modifier = Modifier.size(30.dp)
@@ -380,9 +396,14 @@ fun MainAppScaffold(
                     selectedIndex = selectedTabIndex,
                     badgeCounts = mapOf(
                         "chat_public" to unreadGlobalCount,
-                        "chat_private" to totalUnreadPrivate
+                        "chat_private" to totalUnreadPrivate,
+                        "profile" to pendingFriendCount
                     ),
-                    onSelect = { selectedTabIndex = it }
+                    onSelect = { idx ->
+                        viewingProfileUserId = null
+                        directPrivatePartnerId = null
+                        selectedTabIndex = idx
+                    }
                 )
             }
         ) { innerPadding ->
@@ -391,34 +412,74 @@ fun MainAppScaffold(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                when (currentTab.route) {
-                    "chat_public" -> GlobalChatScreen(
-                        storage = storage,
-                        notifHelper = notifHelper,
-                        currentUser = currentUser,
-                        initialSubTab = 0,
-                        unreadPrivateMap = unreadPrivateBySender,
-                        onActivePrivatePartnerChange = { activePrivatePartnerId = it },
-                        onReadStateChanged = { badgeTick++ }
-                    )
-                    "chat_private" -> GlobalChatScreen(
-                        storage = storage,
-                        notifHelper = notifHelper,
-                        currentUser = currentUser,
-                        initialSubTab = 1,
-                        unreadPrivateMap = unreadPrivateBySender,
-                        onActivePrivatePartnerChange = { activePrivatePartnerId = it },
-                        onReadStateChanged = { badgeTick++ }
-                    )
-                    "donate" -> DonateScreen()
-                    "settings" -> SettingsScreen(
+                val targetProfileId = viewingProfileUserId
+                if (targetProfileId != null) {
+                    ProfileScreen(
                         storage = storage,
                         currentUser = currentUser,
-                        onUserUpdated = onUserUpdated,
-                        onLogout = onLogout
+                        targetUserId = targetProfileId,
+                        onBack = { viewingProfileUserId = null },
+                        onOpenSettings = {
+                            viewingProfileUserId = null
+                            val idx = tabs.indexOfFirst { it.route == "settings" }
+                            if (idx >= 0) selectedTabIndex = idx
+                        },
+                        onStartPrivateChat = { partner ->
+                            viewingProfileUserId = null
+                            directPrivatePartnerId = partner.id
+                            notifHelper.markPrivateRead(partner.id)
+                            badgeTick++
+                            val idx = tabs.indexOfFirst { it.route == "chat_private" }
+                            if (idx >= 0) selectedTabIndex = idx
+                        }
                     )
-                    "admin" -> if (isAdmin) {
-                        AdminDashboardScreen(storage = storage, currentUser = currentUser)
+                } else {
+                    when (currentTab.route) {
+                        "feed" -> SocialFeedScreen(
+                            storage = storage,
+                            currentUser = currentUser,
+                            onOpenUserProfile = { uid -> viewingProfileUserId = uid }
+                        )
+                        "chat_public" -> GlobalChatScreen(
+                            storage = storage,
+                            notifHelper = notifHelper,
+                            currentUser = currentUser,
+                            initialSubTab = 0,
+                            unreadPrivateMap = unreadPrivateBySender,
+                            onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+                            onActivePrivatePartnerChange = { activePrivatePartnerId = it },
+                            onReadStateChanged = { badgeTick++ }
+                        )
+                        "chat_private" -> GlobalChatScreen(
+                            storage = storage,
+                            notifHelper = notifHelper,
+                            currentUser = currentUser,
+                            initialSubTab = 1,
+                            initialPartnerId = directPrivatePartnerId,
+                            unreadPrivateMap = unreadPrivateBySender,
+                            onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+                            onActivePrivatePartnerChange = { activePrivatePartnerId = it },
+                            onReadStateChanged = { badgeTick++ }
+                        )
+                        "profile" -> ProfileScreen(
+                            storage = storage,
+                            currentUser = currentUser,
+                            targetUserId = currentUser.id,
+                            onOpenSettings = {
+                                val idx = tabs.indexOfFirst { it.route == "settings" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            }
+                        )
+                        "donate" -> DonateScreen()
+                        "settings" -> SettingsScreen(
+                            storage = storage,
+                            currentUser = currentUser,
+                            onUserUpdated = onUserUpdated,
+                            onLogout = onLogout
+                        )
+                        "admin" -> if (isAdmin) {
+                            AdminDashboardScreen(storage = storage, currentUser = currentUser)
+                        }
                     }
                 }
             }
@@ -441,7 +502,7 @@ private fun FloatingPillBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Surface(
             modifier = Modifier
@@ -453,7 +514,7 @@ private fun FloatingPillBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -475,32 +536,31 @@ private fun FloatingPillBottomBar(
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
                                         .background(activeGradient)
                                 ) {
                                     Icon(
                                         imageVector = item.icon,
                                         contentDescription = item.label,
                                         tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             } else {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(38.dp)
                                 ) {
                                     Icon(
                                         imageVector = item.icon,
                                         contentDescription = item.label,
                                         tint = Color(0xFF64748B),
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
 
-                            // Chấm đỏ nhỏ kèm số tin nhắn chưa đọc trên icon
                             if (unreadCount > 0) {
                                 Surface(
                                     color = DangerRed,
@@ -508,28 +568,28 @@ private fun FloatingPillBottomBar(
                                     shadowElevation = 2.dp,
                                     modifier = Modifier
                                         .offset(x = 4.dp, y = (-3).dp)
-                                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                                        .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
                                     ) {
                                         Text(
                                             text = if (unreadCount > 99) "99+" else unreadCount.toString(),
                                             color = Color.White,
-                                            fontSize = 10.sp,
+                                            fontSize = 9.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            lineHeight = 11.sp
+                                            lineHeight = 10.sp
                                         )
                                     }
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = item.label,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) IndigoPrimary else Color(0xFF64748B),
                             textAlign = TextAlign.Center,
