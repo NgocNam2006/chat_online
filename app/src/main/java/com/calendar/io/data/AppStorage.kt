@@ -3,8 +3,11 @@ package com.calendar.io.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.calendar.io.model.AppNotification
+import com.calendar.io.model.ChatGroup
 import com.calendar.io.model.ChatMessage
 import com.calendar.io.model.FriendRequest
+import com.calendar.io.model.GroupMessage
 import com.calendar.io.model.PostComment
 import com.calendar.io.model.PrivateMessage
 import com.calendar.io.model.SocialPost
@@ -68,6 +71,8 @@ class AppStorage(private val context: Context) {
         val links = rawLinks?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
         val rawFriends = doc.get("friendIds") as? List<*>
         val friends = rawFriends?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
+        val rawBlocked = doc.get("blockedIds") as? List<*>
+        val blocked = rawBlocked?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
 
         return UserAccount(
             id = doc.id,
@@ -86,6 +91,7 @@ class AppStorage(private val context: Context) {
             birthday = doc.getString("birthday") ?: "",
             socialLinks = links,
             friendIds = friends,
+            blockedIds = blocked,
             role = role,
             isBanned = doc.getBoolean("isBanned") ?: false,
             isChatBanned = doc.getBoolean("isChatBanned") ?: false,
@@ -143,6 +149,7 @@ class AppStorage(private val context: Context) {
                 "birthday" to "",
                 "socialLinks" to emptyList<String>(),
                 "friendIds" to emptyList<String>(),
+                "blockedIds" to emptyList<String>(),
                 "role" to assignedRole.name,
                 "isBanned" to false,
                 "isChatBanned" to false,
@@ -227,6 +234,7 @@ class AppStorage(private val context: Context) {
                 "birthday" to "",
                 "socialLinks" to emptyList<String>(),
                 "friendIds" to emptyList<String>(),
+                "blockedIds" to emptyList<String>(),
                 "role" to UserRole.GUEST.name,
                 "isBanned" to false,
                 "isChatBanned" to false,
@@ -429,7 +437,142 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    // ==================== MẠNG XÃ HỘI (BÀI VIẾT, LIKE, BÌNH LUẬN, XÓA BÀI) ====================
+    // ==================== CHẶN / BỎ CHẶN NGƯỜI DÙNG (CHỈ ÁP DỤNG CHAT RIÊNG) ====================
+
+    suspend fun blockUserOnline(myUserId: String, targetUserId: String): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        if (myUserId == targetUserId) return Result.failure(Exception("Không thể tự chặn chính mình"))
+
+        return try {
+            val myRef = firestore.collection("users").document(myUserId)
+            val targetRef = firestore.collection("users").document(targetUserId)
+
+            val myDoc = myRef.get().await()
+            val targetDoc = targetRef.get().await()
+
+            val myBlocked = ((myDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + targetUserId
+            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - targetUserId
+            val targetFriends = ((targetDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - myUserId
+
+            myRef.update(
+                mapOf(
+                    "blockedIds" to myBlocked.distinct(),
+                    "friendIds" to myFriends
+                )
+            ).await()
+            targetRef.update("friendIds", targetFriends).await()
+
+            // Xóa lời mời kết bạn đang chờ giữa 2 người nếu có
+            runCatching { firestore.collection("friend_requests").document("${myUserId}_$targetUserId").delete().await() }
+            runCatching { firestore.collection("friend_requests").document("${targetUserId}_$myUserId").delete().await() }
+
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể chặn người dùng"))
+        }
+    }
+
+    suspend fun unblockUserOnline(myUserId: String, targetUserId: String): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        return try {
+            val myRef = firestore.collection("users").document(myUserId)
+            val myDoc = myRef.get().await()
+            val myBlocked = ((myDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) - targetUserId
+            myRef.update("blockedIds", myBlocked).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể bỏ chặn"))
+        }
+    }
+
+    // ==================== THÔNG BÁO TẬP TRUNG (LIKE / COMMENT / SHARE / TIN NHẮN) ====================
+
+    private suspend fun pushNotificationOnline(
+        targetUserId: String,
+        type: String,
+        actor: UserAccount,
+        targetId: String,
+        previewText: String
+    ) {
+        if (targetUserId.isBlank() || targetUserId == actor.id) return
+        val firestore = db ?: return
+        runCatching {
+            val notifId = UUID.randomUUID().toString()
+            val data = hashMapOf(
+                "type" to type,
+                "actorId" to actor.id,
+                "actorName" to actor.displayName,
+                "actorAvatar" to actor.avatarUrl,
+                "targetId" to targetId,
+                "previewText" to previewText.take(120),
+                "isRead" to false,
+                "timestamp" to System.currentTimeMillis()
+            )
+            firestore.collection("users")
+                .document(targetUserId)
+                .collection("notifications")
+                .document(notifId)
+                .set(data)
+                .await()
+        }
+    }
+
+    fun observeAppNotifications(myUserId: String): Flow<List<AppNotification>> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("users")
+            .document(myUserId)
+            .collection("notifications")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(80)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.map { doc ->
+                    AppNotification(
+                        id = doc.id,
+                        type = doc.getString("type") ?: "LIKE",
+                        actorId = doc.getString("actorId") ?: "",
+                        actorName = doc.getString("actorName") ?: "Thành viên",
+                        actorAvatar = doc.getString("actorAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
+                        targetId = doc.getString("targetId") ?: "",
+                        previewText = doc.getString("previewText") ?: "",
+                        isRead = doc.getBoolean("isRead") ?: false,
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                } ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun markNotificationReadOnline(myUserId: String, notifId: String) {
+        runCatching {
+            db?.collection("users")?.document(myUserId)
+                ?.collection("notifications")?.document(notifId)
+                ?.update("isRead", true)?.await()
+        }
+    }
+
+    suspend fun markAllNotificationsReadOnline(myUserId: String) {
+        val firestore = db ?: return
+        runCatching {
+            val snap = firestore.collection("users").document(myUserId)
+                .collection("notifications")
+                .whereEqualTo("isRead", false)
+                .get()
+                .await()
+            if (!snap.isEmpty) {
+                val batch = firestore.batch()
+                snap.documents.forEach { batch.update(it.reference, "isRead", true) }
+                batch.commit().await()
+            }
+        }
+    }
+
+    // ==================== MẠNG XÃ HỘI (BÀI VIẾT, LIKE, BÌNH LUẬN, CHIA SẺ, XÓA BÀI) ====================
 
     fun observeSocialPosts(): Flow<List<SocialPost>> = callbackFlow {
         val firestore = db
@@ -454,6 +597,7 @@ class AppStorage(private val context: Context) {
                         imageUrl = doc.getString("imageUrl") ?: "",
                         likedBy = likes,
                         commentCount = (doc.getLong("commentCount") ?: 0L).toInt(),
+                        shareCount = (doc.getLong("shareCount") ?: 0L).toInt(),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
                 } ?: emptyList()
@@ -483,6 +627,7 @@ class AppStorage(private val context: Context) {
                 "imageUrl" to imageUrl,
                 "likedBy" to emptyList<String>(),
                 "commentCount" to 0,
+                "shareCount" to 0,
                 "timestamp" to System.currentTimeMillis()
             )
             firestore.collection("social_posts").document(postId).set(data).await()
@@ -492,17 +637,68 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun toggleLikePostOnline(post: SocialPost, userId: String) {
+    suspend fun toggleLikePostOnline(post: SocialPost, actor: UserAccount) {
         val firestore = db ?: return
         runCatching {
-            val updatedLikes = if (post.likedBy.contains(userId)) {
-                post.likedBy - userId
+            val alreadyLiked = post.likedBy.contains(actor.id)
+            val updatedLikes = if (alreadyLiked) {
+                post.likedBy - actor.id
             } else {
-                post.likedBy + userId
+                post.likedBy + actor.id
             }
             firestore.collection("social_posts").document(post.id)
                 .update("likedBy", updatedLikes)
                 .await()
+
+            if (!alreadyLiked) {
+                pushNotificationOnline(
+                    targetUserId = post.authorId,
+                    type = "LIKE",
+                    actor = actor,
+                    targetId = post.id,
+                    previewText = post.content.ifBlank { "một hình ảnh" }
+                )
+            }
+        }
+    }
+
+    suspend fun shareSocialPostOnline(post: SocialPost, sharer: UserAccount): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        return try {
+            val newPostId = UUID.randomUUID().toString()
+            val sharedHeader = "🔁 Đã chia sẻ bài viết của ${post.authorName}"
+            val fullContent = if (post.content.isNotBlank()) {
+                "$sharedHeader:\n\"${post.content}\""
+            } else {
+                sharedHeader
+            }
+
+            val data = hashMapOf(
+                "authorId" to sharer.id,
+                "authorName" to sharer.displayName,
+                "authorAvatar" to sharer.avatarUrl,
+                "content" to fullContent,
+                "imageUrl" to post.imageUrl,
+                "likedBy" to emptyList<String>(),
+                "commentCount" to 0,
+                "shareCount" to 0,
+                "timestamp" to System.currentTimeMillis()
+            )
+            firestore.collection("social_posts").document(newPostId).set(data).await()
+            firestore.collection("social_posts").document(post.id)
+                .update("shareCount", post.shareCount + 1)
+                .await()
+
+            pushNotificationOnline(
+                targetUserId = post.authorId,
+                type = "SHARE",
+                actor = sharer,
+                targetId = post.id,
+                previewText = post.content.ifBlank { "bài viết có hình ảnh" }
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể chia sẻ bài viết"))
         }
     }
 
@@ -558,13 +754,21 @@ class AppStorage(private val context: Context) {
             postRef.collection("comments").document(commentId).set(commentData).await()
             val snap = postRef.collection("comments").get().await()
             postRef.update("commentCount", snap.size()).await()
+
+            pushNotificationOnline(
+                targetUserId = post.authorId,
+                type = "COMMENT",
+                actor = author,
+                targetId = post.id,
+                previewText = cleanText
+            )
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi gửi bình luận"))
         }
     }
 
-    // ==================== HỆ THỐNG KẾT BẠN (GỬI / CHẤP NHẬN / TỪ CHỐI / HỦY BẠN) ====================
+    // ==================== HỆ THỐNG KẾT BẠN ====================
 
     fun observeFriendRequests(myUserId: String): Flow<List<FriendRequest>> = callbackFlow {
         val firestore = db
@@ -599,6 +803,12 @@ class AppStorage(private val context: Context) {
         if (fromUser.id == toUserId) return Result.failure(Exception("Không thể tự kết bạn với chính mình"))
 
         return try {
+            val targetDoc = firestore.collection("users").document(toUserId).get().await()
+            val targetBlocked = (targetDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            if (targetBlocked.contains(fromUser.id)) {
+                return Result.failure(Exception("Không thể gửi lời mời kết bạn cho người dùng này"))
+            }
+
             val reqId = "${fromUser.id}_$toUserId"
             val data = hashMapOf(
                 "fromUserId" to fromUser.id,
@@ -615,21 +825,29 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun acceptFriendRequestOnline(request: FriendRequest, myUserId: String): Result<Unit> {
+    suspend fun acceptFriendRequestOnline(request: FriendRequest, myUser: UserAccount): Result<Unit> {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         return try {
-            val myRef = firestore.collection("users").document(myUserId)
+            val myRef = firestore.collection("users").document(myUser.id)
             val otherRef = firestore.collection("users").document(request.fromUserId)
 
             val myDoc = myRef.get().await()
             val otherDoc = otherRef.get().await()
 
             val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + request.fromUserId
-            val otherFriends = ((otherDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + myUserId
+            val otherFriends = ((otherDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()) + myUser.id
 
             myRef.update("friendIds", myFriends.distinct()).await()
             otherRef.update("friendIds", otherFriends.distinct()).await()
             firestore.collection("friend_requests").document(request.id).delete().await()
+
+            pushNotificationOnline(
+                targetUserId = request.fromUserId,
+                type = "FRIEND_ACCEPTED",
+                actor = myUser,
+                targetId = myUser.id,
+                previewText = "đã chấp nhận lời mời kết bạn của bạn"
+            )
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi chấp nhận kết bạn"))
@@ -656,6 +874,165 @@ class AppStorage(private val context: Context) {
 
             myRef.update("friendIds", myFriends).await()
             targetRef.update("friendIds", targetFriends).await()
+        }
+    }
+
+    // ==================== NHÓM CHAT (GROUP CHAT) ====================
+
+    fun observeMyGroups(myUserId: String): Flow<List<ChatGroup>> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("group_chats")
+            .whereArrayContains("memberIds", myUserId)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.map { doc ->
+                    val rawMembers = doc.get("memberIds") as? List<*>
+                    val members = rawMembers?.mapNotNull { it?.toString() } ?: emptyList()
+                    ChatGroup(
+                        id = doc.id,
+                        name = doc.getString("name") ?: "Nhóm chat",
+                        avatarEmoji = doc.getString("avatarEmoji")?.takeIf { it.isNotBlank() } ?: "👥",
+                        creatorId = doc.getString("creatorId") ?: "",
+                        memberIds = members,
+                        lastMessage = doc.getString("lastMessage") ?: "",
+                        lastTimestamp = doc.getLong("lastTimestamp") ?: 0L
+                    )
+                }?.sortedByDescending { it.lastTimestamp } ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun createGroupChatOnline(
+        creator: UserAccount,
+        groupName: String,
+        emoji: String,
+        selectedMemberIds: List<String>
+    ): Result<ChatGroup> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        val cleanName = groupName.trim()
+        if (cleanName.length < 2) {
+            return Result.failure(Exception("Tên nhóm tối thiểu 2 ký tự"))
+        }
+        val allMembers = (selectedMemberIds + creator.id).distinct()
+        if (allMembers.size < 2) {
+            return Result.failure(Exception("Vui lòng chọn ít nhất 1 thành viên vào nhóm"))
+        }
+
+        return try {
+            val groupId = UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            val cleanEmoji = emoji.trim().ifEmpty { "👥" }
+            val welcomeMsg = "${creator.displayName} đã tạo nhóm \"$cleanName\""
+
+            val data = hashMapOf(
+                "name" to cleanName,
+                "avatarEmoji" to cleanEmoji,
+                "creatorId" to creator.id,
+                "memberIds" to allMembers,
+                "lastMessage" to welcomeMsg,
+                "lastTimestamp" to now
+            )
+            firestore.collection("group_chats").document(groupId).set(data).await()
+
+            Result.success(
+                ChatGroup(
+                    id = groupId,
+                    name = cleanName,
+                    avatarEmoji = cleanEmoji,
+                    creatorId = creator.id,
+                    memberIds = allMembers,
+                    lastMessage = welcomeMsg,
+                    lastTimestamp = now
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể tạo nhóm chat"))
+        }
+    }
+
+    fun observeGroupMessages(groupId: String): Flow<List<GroupMessage>> = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("group_chats")
+            .document(groupId)
+            .collection("messages")
+            .orderBy("timestamp", Query.Direction.ASCENDING)
+            .limitToLast(150)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.map { doc ->
+                    GroupMessage(
+                        id = doc.id,
+                        groupId = groupId,
+                        senderId = doc.getString("senderId") ?: "",
+                        senderName = doc.getString("senderName") ?: "Thành viên",
+                        senderAvatar = doc.getString("senderAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
+                        content = doc.getString("content") ?: "",
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                } ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun sendGroupMessageOnline(
+        groupId: String,
+        sender: UserAccount,
+        content: String
+    ): Result<Unit> {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        val cleanText = content.trim()
+        if (cleanText.isEmpty()) return Result.success(Unit)
+
+        return try {
+            val latestDoc = firestore.collection("users").document(sender.id).get().await()
+            val isMuted = latestDoc.getBoolean("isChatBanned") ?: false
+            if (isMuted && sender.role != UserRole.ADMIN) {
+                return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
+            }
+
+            val now = System.currentTimeMillis()
+            val msgId = UUID.randomUUID().toString()
+            val data = hashMapOf(
+                "senderId" to sender.id,
+                "senderName" to sender.displayName,
+                "senderAvatar" to sender.avatarUrl,
+                "content" to cleanText,
+                "timestamp" to now
+            )
+            val groupRef = firestore.collection("group_chats").document(groupId)
+            groupRef.collection("messages").document(msgId).set(data).await()
+            groupRef.update(
+                mapOf(
+                    "lastMessage" to "${sender.displayName}: $cleanText",
+                    "lastTimestamp" to now
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi gửi tin nhắn nhóm"))
+        }
+    }
+
+    suspend fun leaveGroupChatOnline(group: ChatGroup, myUserId: String) {
+        val firestore = db ?: return
+        runCatching {
+            val remaining = group.memberIds - myUserId
+            val ref = firestore.collection("group_chats").document(group.id)
+            if (remaining.isEmpty()) {
+                ref.delete().await()
+            } else {
+                ref.update("memberIds", remaining).await()
+            }
         }
     }
 
@@ -811,15 +1188,27 @@ class AppStorage(private val context: Context) {
         if (cleanText.isEmpty()) return Result.success(Unit)
 
         return try {
-            val latestDoc = firestore.collection("users").document(sender.id).get().await()
-            val isMuted = latestDoc.getBoolean("isChatBanned") ?: false
+            val senderDoc = firestore.collection("users").document(sender.id).get().await()
+            val receiverDoc = firestore.collection("users").document(receiver.id).get().await()
+
+            val isMuted = senderDoc.getBoolean("isChatBanned") ?: false
             if (isMuted && sender.role != UserRole.ADMIN) {
                 return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
             }
 
+            // Kiểm tra chặn 2 chiều (chỉ áp dụng cho chat riêng)
+            val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            if (senderBlocked.contains(receiver.id)) {
+                return Result.failure(Exception("Bạn đã chặn người dùng này. Hãy bỏ chặn để nhắn tin riêng!"))
+            }
+            if (receiverBlocked.contains(sender.id)) {
+                return Result.failure(Exception("Bạn đã bị người dùng này chặn nhắn tin riêng!"))
+            }
+
             // Bắt buộc phải là bạn bè mới được nhắn tin riêng (trừ Admin)
             if (sender.role != UserRole.ADMIN && receiver.role != UserRole.ADMIN) {
-                val friends = (latestDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
                 if (!friends.contains(receiver.id)) {
                     return Result.failure(Exception("Hai bạn cần kết bạn trước khi gửi tin nhắn riêng!"))
                 }
@@ -840,6 +1229,14 @@ class AppStorage(private val context: Context) {
                 .document(msgId)
                 .set(data)
                 .await()
+
+            pushNotificationOnline(
+                targetUserId = receiver.id,
+                type = "MESSAGE",
+                actor = sender,
+                targetId = sender.id,
+                previewText = cleanText
+            )
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi gửi tin nhắn riêng"))
