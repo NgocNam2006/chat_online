@@ -1,5 +1,6 @@
 package com.calendar.io.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,27 +17,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.calendar.io.data.AppStorage
 import com.calendar.io.data.FeedPostItem
-import com.calendar.io.data.GlobalAnnouncement
 import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.data.UserPresenceInfo
+import com.calendar.io.model.UserAccount
 import com.calendar.io.ui.components.Base64ImageView
 import com.calendar.io.ui.components.BookmarkActionButton
 import com.calendar.io.ui.components.FeedSearchAndBookmarkBar
-import com.calendar.io.ui.components.GlobalAnnouncementBanner
 import com.calendar.io.ui.components.UserAvatarView
+import com.calendar.io.ui.theme.DangerRed
+import com.calendar.io.ui.theme.IndigoPrimary
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SocialFeedScreen(
-    currentUserId: String,
-    currentUserName: String,
-    currentUserAvatar: String = "🙂",
-    onOpenUserChat: (UserPresenceInfo) -> Unit = {},
+    storage: AppStorage,
+    currentUser: UserAccount,
+    onOpenUserProfile: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -45,13 +46,9 @@ fun SocialFeedScreen(
         UpgradeRepository.observeFeedPosts()
     }.collectAsState(initial = emptyList<FeedPostItem>())
 
-    val bookmarkedIds by remember(currentUserId) {
-        UpgradeRepository.observeBookmarkedPostIds(currentUserId)
+    val bookmarkedIds by remember(currentUser.id) {
+        UpgradeRepository.observeBookmarkedPostIds(currentUser.id)
     }.collectAsState(initial = emptySet())
-
-    val globalAnnouncement by remember {
-        UpgradeRepository.observeGlobalAnnouncement()
-    }.collectAsState(initial = GlobalAnnouncement())
 
     var searchQuery by remember { mutableStateOf("") }
     var onlyBookmarked by remember { mutableStateOf(false) }
@@ -67,8 +64,9 @@ fun SocialFeedScreen(
         }
     }
 
-    val filteredPosts = remember(allPosts, searchQuery, onlyBookmarked, bookmarkedIds) {
+    val filteredPosts = remember(allPosts, searchQuery, onlyBookmarked, bookmarkedIds, currentUser.blockedIds) {
         allPosts.filter { post ->
+            if (currentUser.blockedIds.contains(post.authorId)) return@filter false
             val matchBookmark = !onlyBookmarked || bookmarkedIds.contains(post.id)
             val q = searchQuery.trim().lowercase()
             val matchQuery = q.isBlank() ||
@@ -78,100 +76,92 @@ fun SocialFeedScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Bảng tin cộng đồng",
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.fillMaxSize()
+    ) {
+        item {
+            FeedSearchAndBookmarkBar(
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                onlyBookmarked = onlyBookmarked,
+                onToggleOnlyBookmarked = { onlyBookmarked = it },
+                searchedUsers = searchedUsers,
+                onUserSelect = { user -> onOpenUserProfile(user.userId) }
             )
-        },
-        modifier = modifier
-    ) { innerPadding ->
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            item {
-                GlobalAnnouncementBanner(announcement = globalAnnouncement)
-            }
+        }
 
-            item {
-                FeedSearchAndBookmarkBar(
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    onlyBookmarked = onlyBookmarked,
-                    onToggleOnlyBookmarked = { onlyBookmarked = it },
-                    searchedUsers = searchedUsers,
-                    onUserSelect = onOpenUserChat
-                )
-            }
-
-            item {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(12.dp)
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = newPostContent,
-                            onValueChange = { newPostContent = it },
-                            placeholder = { Text("Bạn đang nghĩ gì?") },
-                            maxLines = 4,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                val text = newPostContent.trim()
-                                if (text.isNotEmpty() && !isPosting) {
-                                    isPosting = true
-                                    scope.launch {
-                                        UpgradeRepository.createFeedPost(
-                                            authorId = currentUserId,
-                                            authorName = currentUserName.ifBlank { "Thành viên" },
-                                            authorAvatar = currentUserAvatar,
-                                            content = text
-                                        )
-                                        newPostContent = ""
-                                        isPosting = false
-                                    }
+                    OutlinedTextField(
+                        value = newPostContent,
+                        onValueChange = { newPostContent = it },
+                        placeholder = { Text("Chia sẻ cảm nghĩ với cộng đồng...") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            val text = newPostContent.trim()
+                            if (text.isNotEmpty() && !isPosting) {
+                                isPosting = true
+                                scope.launch {
+                                    UpgradeRepository.createFeedPost(
+                                        authorId = currentUser.id,
+                                        authorName = currentUser.displayName.ifBlank { "Thành viên" },
+                                        authorAvatar = currentUser.avatarUrl.ifBlank { "🙂" },
+                                        content = text
+                                    )
+                                    newPostContent = ""
+                                    isPosting = false
                                 }
-                            },
-                            enabled = newPostContent.isNotBlank() && !isPosting,
-                            modifier = Modifier.align(Alignment.End)
-                        ) {
-                            Text(if (isPosting) "Đang đăng..." else "Đăng bài")
-                        }
+                            }
+                        },
+                        enabled = newPostContent.isNotBlank() && !isPosting,
+                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text(if (isPosting) "Đang đăng..." else "Đăng bài", fontWeight = FontWeight.Bold)
                     }
                 }
             }
+        }
 
-            items(items = filteredPosts, key = { it.id }) { post ->
-                val isLiked = post.likedBy.contains(currentUserId)
-                val isBookmarked = bookmarkedIds.contains(post.id)
+        items(items = filteredPosts, key = { it.id }) { post ->
+            val isLiked = post.likedBy.contains(currentUser.id)
+            val isBookmarked = bookmarkedIds.contains(post.id)
 
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    if (post.authorId.isNotBlank()) onOpenUserProfile(post.authorId)
+                                }
+                        ) {
                             UserAvatarView(avatarData = post.authorAvatar, size = 38.dp)
                             Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column {
                                 Text(
                                     text = post.authorName,
                                     fontWeight = FontWeight.Bold,
@@ -189,58 +179,59 @@ fun SocialFeedScreen(
                                     )
                                 }
                             }
-                            BookmarkActionButton(
-                                isBookmarked = isBookmarked,
-                                onToggle = {
-                                    scope.launch {
-                                        UpgradeRepository.toggleBookmarkPost(
-                                            userId = currentUserId,
-                                            postId = post.id,
-                                            currentlyBookmarked = isBookmarked
-                                        )
-                                    }
+                        }
+
+                        BookmarkActionButton(
+                            isBookmarked = isBookmarked,
+                            onToggle = {
+                                scope.launch {
+                                    UpgradeRepository.toggleBookmarkPost(
+                                        userId = currentUser.id,
+                                        postId = post.id,
+                                        currentlyBookmarked = isBookmarked
+                                    )
                                 }
-                            )
-                        }
-
-                        if (post.content.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(text = post.content, fontSize = 14.sp)
-                        }
-
-                        if (post.imageUrl.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Base64ImageView(
-                                imageData = post.imageUrl,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 260.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                            )
-                        }
-
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        UpgradeRepository.toggleLikeFeedPost(
-                                            postId = post.id,
-                                            userId = currentUserId,
-                                            currentlyLiked = isLiked
-                                        )
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = "Thích",
-                                    tint = if (isLiked) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("${post.likedBy.size} Thích")
                             }
+                        )
+                    }
+
+                    if (post.content.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(text = post.content, fontSize = 14.sp)
+                    }
+
+                    if (post.imageUrl.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Base64ImageView(
+                            imageData = post.imageUrl,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    UpgradeRepository.toggleLikeFeedPost(
+                                        postId = post.id,
+                                        userId = currentUser.id,
+                                        currentlyLiked = isLiked
+                                    )
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Thích",
+                                tint = if (isLiked) DangerRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("${post.likedBy.size} Thích")
                         }
                     }
                 }
