@@ -39,7 +39,6 @@ import com.calendar.io.model.PollOption
 import com.calendar.io.model.PrivateMessage
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
-import com.calendar.io.ui.components.PostImageView
 import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.components.encodeUriToPostImageDataUrl
 import com.calendar.io.ui.theme.AmberAccent
