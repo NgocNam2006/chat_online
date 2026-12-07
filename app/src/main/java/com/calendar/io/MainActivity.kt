@@ -32,6 +32,7 @@ import com.calendar.io.data.AppStorage
 import com.calendar.io.data.MaintenanceState
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
 import com.calendar.io.ui.screens.DonateScreen
@@ -204,10 +205,14 @@ fun MainAppScaffold(
                             shadowElevation = 2.dp
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(text = currentUser.avatarUrl.take(2), fontSize = 16.sp)
+                                UserAvatarView(
+                                    avatarData = currentUser.avatarUrl,
+                                    size = 26.dp,
+                                    emojiFontSize = 14.sp
+                                )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = currentUser.displayName,
