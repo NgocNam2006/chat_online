@@ -16,7 +16,7 @@ buildFeatures {
         minSdk = 26
         targetSdk = 34
         versionCode = 3
-        versionName = "4.2"
+        versionName = "4.2.1"
 
 // Lấy key từ biến môi trường khi build trên GitHub Actions
         val firebaseApiKey = System.getenv("FIREBASE_API_KEY") ?: ""
