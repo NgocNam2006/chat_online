@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -59,7 +58,6 @@ import com.calendar.io.ui.theme.SoftBg
 import com.calendar.io.util.ChatNotificationHelper
 import com.calendar.io.util.GithubReleaseInfo
 import com.calendar.io.util.GithubUpdateChecker
-import kotlinx.coroutines.launch
 
 data class NavTabItem(
     val route: String,
@@ -192,7 +190,6 @@ fun MainAppScaffold(
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
     val liveSelfDoc by storage.observeCurrentUserDoc(currentUser.id).collectAsState(initial = currentUser)
@@ -200,8 +197,6 @@ fun MainAppScaffold(
         allUsers.find { it.id == currentUser.id } ?: liveSelfDoc ?: currentUser
     }
 
-    // Trạng thái kiểm tra cập nhật từ GitHub Releases
-    var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<GithubReleaseInfo?>(null) }
     var updateDialogInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
 
@@ -377,103 +372,26 @@ fun MainAppScaffold(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Góc trên bên trái: Nút Kiểm tra cập nhật + Tiêu đề
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(contentAlignment = Alignment.TopEnd) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (availableUpdate != null) Color(0xFFFEF2F2) else Color.White,
-                                    shadowElevation = 2.dp,
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clickable(enabled = !isCheckingUpdate) {
-                                            isCheckingUpdate = true
-                                            scope.launch {
-                                                val res = GithubUpdateChecker.checkForUpdate(context)
-                                                isCheckingUpdate = false
-                                                res.onSuccess { info ->
-                                                    if (info.hasUpdate) {
-                                                        availableUpdate = info
-                                                        updateDialogInfo = info
-                                                    } else {
-                                                        availableUpdate = null
-                                                        Toast.makeText(
-                                                            context,
-                                                            "Bạn đang dùng phiên bản mới nhất (${info.currentVersion})",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                }.onFailure { err ->
-                                                    Toast.makeText(
-                                                        context,
-                                                        err.message ?: "Không thể kiểm tra cập nhật",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                            }
-                                        }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (isCheckingUpdate) {
-                                            CircularProgressIndicator(
-                                                strokeWidth = 2.dp,
-                                                color = IndigoPrimary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Default.SystemUpdate,
-                                                contentDescription = "Kiểm tra cập nhật",
-                                                tint = if (availableUpdate != null) DangerRed else IndigoPrimary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (availableUpdate != null && !isCheckingUpdate) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .background(DangerRed, CircleShape)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = currentTab.label,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF0F172A),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (availableUpdate != null) "Có bản mới ${availableUpdate!!.latestVersion} • Bấm icon góc trái"
-                                    else currentTab.subtitle,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (availableUpdate != null) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (availableUpdate != null) DangerRed else Color(0xFF64748B),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentTab.label,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF0F172A)
+                            )
+                            Text(
+                                text = currentTab.subtitle,
+                                fontSize = 12.sp,
+                                color = Color(0xFF64748B)
+                            )
                         }
-
-                        Spacer(modifier = Modifier.width(8.dp))
 
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -505,7 +423,7 @@ fun MainAppScaffold(
                                         color = IndigoPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 82.dp)
+                                        modifier = Modifier.widthIn(max = 90.dp)
                                     )
                                 }
                                 IconButton(
@@ -565,7 +483,8 @@ fun MainAppScaffold(
                     selectedIndex = selectedTabIndex,
                     badgeCounts = mapOf(
                         "chat" to totalUnreadChat,
-                        "notifications" to totalNotifTabBadge
+                        "notifications" to totalNotifTabBadge,
+                        "settings" to if (availableUpdate != null) 1 else 0
                     ),
                     onSelect = { idx ->
                         viewingProfileUserId = null
@@ -652,6 +571,8 @@ fun MainAppScaffold(
                         "settings" -> SettingsScreen(
                             storage = storage,
                             currentUser = liveSelf,
+                            initialUpdateInfo = availableUpdate,
+                            onUpdateStatusChanged = { availableUpdate = it },
                             onUserUpdated = onUserUpdated,
                             onLogout = onLogout
                         )
@@ -664,7 +585,6 @@ fun MainAppScaffold(
         }
     }
 
-    // Hộp thoại yêu cầu cập nhật khi phát hiện phiên bản mới trên GitHub Release
     val release = updateDialogInfo
     if (release != null) {
         AlertDialog(
