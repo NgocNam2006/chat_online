@@ -45,16 +45,33 @@ fun GlobalChatScreen(
     notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
     initialSubTab: Int = 0,
+    initialPartnerId: String? = null,
     unreadPrivateMap: Map<String, Int> = emptyMap(),
+    onOpenUserProfile: (String) -> Unit = {},
     onActivePrivatePartnerChange: (String?) -> Unit = {},
     onReadStateChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
+    val liveUserDoc by storage.observeCurrentUserDoc(currentUser.id).collectAsState(initial = currentUser)
+    val liveSelf = remember(allUsers, liveUserDoc, currentUser) {
+        allUsers.find { it.id == currentUser.id } ?: liveUserDoc ?: currentUser
+    }
+
     var selectedSubTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
-    var activePrivatePartner by remember(initialSubTab) { mutableStateOf<UserAccount?>(null) }
-    var viewingProfileUser by remember { mutableStateOf<UserAccount?>(null) }
+    var activePrivatePartner by remember(initialSubTab, initialPartnerId) {
+        mutableStateOf(
+            if (initialPartnerId != null) allUsers.find { it.id == initialPartnerId } else null
+        )
+    }
+
+    LaunchedEffect(initialPartnerId, allUsers) {
+        if (initialPartnerId != null && activePrivatePartner == null) {
+            activePrivatePartner = allUsers.find { it.id == initialPartnerId }
+        }
+    }
 
     LaunchedEffect(selectedSubTab, activePrivatePartner) {
         if (selectedSubTab == 1) {
@@ -68,9 +85,7 @@ fun GlobalChatScreen(
         onDispose { onActivePrivatePartnerChange(null) }
     }
 
-    val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
-    val liveUserDoc by storage.observeCurrentUserDoc(currentUser.id).collectAsState(initial = currentUser)
-    val isChatMuted = (liveUserDoc?.isChatBanned == true || currentUser.isChatBanned) && currentUser.role != UserRole.ADMIN
+    val isChatMuted = liveSelf.isChatBanned && liveSelf.role != UserRole.ADMIN
 
     Column(
         modifier = Modifier
@@ -81,27 +96,18 @@ fun GlobalChatScreen(
             PublicChatContent(
                 storage = storage,
                 notifHelper = notifHelper,
-                currentUser = currentUser,
+                currentUser = liveSelf,
                 isChatMuted = isChatMuted,
                 onReadStateChanged = onReadStateChanged,
-                onOpenProfile = { senderId ->
-                    val found = allUsers.find { it.id == senderId }
-                    if (found != null) {
-                        viewingProfileUser = found
-                    } else {
-                        scope.launch {
-                            val fetched = storage.getUserProfileById(senderId)
-                            if (fetched != null) viewingProfileUser = fetched
-                            else Toast.makeText(context, "Không tìm thấy hồ sơ người dùng", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
+                onOpenProfile = { senderId -> onOpenUserProfile(senderId) }
             )
         } else {
             val partner = activePrivatePartner
             if (partner == null) {
                 PrivateUserListContent(
-                    users = allUsers.filter { it.id != currentUser.id },
+                    storage = storage,
+                    currentUser = liveSelf,
+                    users = allUsers.filter { it.id != liveSelf.id },
                     notifHelper = notifHelper,
                     unreadPrivateMap = unreadPrivateMap,
                     onSelectChat = { selected ->
@@ -109,37 +115,22 @@ fun GlobalChatScreen(
                         onReadStateChanged()
                         activePrivatePartner = selected
                     },
-                    onViewProfile = { viewingProfileUser = it }
+                    onViewProfile = { onOpenUserProfile(it.id) }
                 )
             } else {
+                val livePartner = allUsers.find { it.id == partner.id } ?: partner
                 PrivateChatRoomContent(
                     storage = storage,
                     notifHelper = notifHelper,
-                    currentUser = currentUser,
-                    partner = partner,
+                    currentUser = liveSelf,
+                    partner = livePartner,
                     isChatMuted = isChatMuted,
                     onReadStateChanged = onReadStateChanged,
                     onBack = { activePrivatePartner = null },
-                    onViewProfile = { viewingProfileUser = partner }
+                    onViewProfile = { onOpenUserProfile(livePartner.id) }
                 )
             }
         }
-    }
-
-    if (viewingProfileUser != null) {
-        val target = viewingProfileUser!!
-        UserProfileDialog(
-            user = target,
-            isSelf = target.id == currentUser.id,
-            onDismiss = { viewingProfileUser = null },
-            onStartPrivateChat = {
-                viewingProfileUser = null
-                notifHelper.markPrivateRead(target.id)
-                onReadStateChanged()
-                selectedSubTab = 1
-                activePrivatePartner = target
-            }
-        )
     }
 }
 
@@ -170,7 +161,6 @@ private fun PublicChatContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Thanh công cụ bật/tắt thông báo Chat Chung
         Surface(
             color = Color.White,
             shape = RoundedCornerShape(14.dp),
@@ -295,6 +285,8 @@ private fun PublicChatContent(
 
 @Composable
 private fun PrivateUserListContent(
+    storage: AppStorage,
+    currentUser: UserAccount,
     users: List<UserAccount>,
     notifHelper: ChatNotificationHelper,
     unreadPrivateMap: Map<String, Int>,
@@ -302,24 +294,28 @@ private fun PrivateUserListContent(
     onViewProfile: (UserAccount) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val friendRequests by storage.observeFriendRequests(currentUser.id).collectAsState(initial = emptyList())
     var searchQuery by remember { mutableStateOf("") }
     var muteStateTick by remember { mutableIntStateOf(0) }
 
-    val filtered = remember(users, searchQuery, unreadPrivateMap) {
+    val filtered = remember(users, searchQuery, unreadPrivateMap, currentUser.friendIds) {
         val base = if (searchQuery.isBlank()) users
         else users.filter {
             it.displayName.contains(searchQuery, ignoreCase = true) ||
                 it.username.contains(searchQuery, ignoreCase = true)
         }
-        // Đưa người có tin nhắn chưa đọc lên đầu danh sách
-        base.sortedByDescending { unreadPrivateMap[it.id] ?: 0 }
+        base.sortedWith(
+            compareByDescending<UserAccount> { unreadPrivateMap[it.id] ?: 0 }
+                .thenByDescending { currentUser.friendIds.contains(it.id) }
+        )
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Tìm thành viên để nhắn riêng...") },
+            placeholder = { Text("Tìm thành viên để kết bạn & nhắn riêng...") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
@@ -339,6 +335,14 @@ private fun PrivateUserListContent(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { user ->
                     val unreadCount = unreadPrivateMap[user.id] ?: 0
+                    val isFriend = currentUser.friendIds.contains(user.id) ||
+                        currentUser.role == UserRole.ADMIN || user.role == UserRole.ADMIN
+                    val incomingReq = friendRequests.find {
+                        it.fromUserId == user.id && it.toUserId == currentUser.id && it.status == "PENDING"
+                    }
+                    val outgoingReq = friendRequests.find {
+                        it.fromUserId == currentUser.id && it.toUserId == user.id && it.status == "PENDING"
+                    }
                     val isMuted = remember(user.id, muteStateTick) {
                         notifHelper.isPrivateMuted(user.id)
                     }
@@ -362,7 +366,6 @@ private fun PrivateUserListContent(
                                     emojiFontSize = 20.sp,
                                     modifier = Modifier.clickable { onViewProfile(user) }
                                 )
-                                // Chấm đỏ số tin nhắn chưa đọc trên Avatar từng người
                                 if (unreadCount > 0) {
                                     Surface(
                                         color = DangerRed,
@@ -393,18 +396,18 @@ private fun PrivateUserListContent(
                                     Text(
                                         text = user.displayName,
                                         fontWeight = if (unreadCount > 0) FontWeight.ExtraBold else FontWeight.Bold,
-                                        fontSize = 15.sp
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    val roleColor = when (user.role) {
-                                        UserRole.ADMIN -> DangerRed
-                                        UserRole.GUEST -> AmberAccent
-                                        UserRole.USER -> EmeraldPrimary
+                                    if (isFriend) {
+                                        Text("Bạn bè", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = EmeraldPrimary)
                                     }
-                                    Text(user.role.name, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = roleColor)
                                 }
                                 Text(
                                     text = if (unreadCount > 0) "$unreadCount tin nhắn mới chưa đọc"
+                                    else if (!isFriend) "Chưa kết bạn • Chạm để xem hoặc kết bạn"
                                     else if (user.bio.isNotBlank()) user.bio
                                     else "@${user.username}",
                                     fontSize = 12.sp,
@@ -415,25 +418,57 @@ private fun PrivateUserListContent(
                                 )
                             }
 
-                            // Nút bật/tắt thông báo riêng từng người
-                            IconButton(
-                                onClick = {
-                                    val next = !isMuted
-                                    notifHelper.setPrivateMuted(user.id, next)
-                                    muteStateTick++
-                                    Toast.makeText(
-                                        context,
-                                        if (next) "Đã tắt thông báo từ ${user.displayName}"
-                                        else "Đã bật thông báo từ ${user.displayName}",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                            if (!isFriend) {
+                                when {
+                                    incomingReq != null -> {
+                                        TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    storage.acceptFriendRequestOnline(incomingReq, currentUser.id)
+                                                    Toast.makeText(context, "Đã chấp nhận kết bạn!", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text("Chấp nhận", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1877F2))
+                                        }
+                                    }
+                                    outgoingReq != null -> {
+                                        Text("Đã gửi", fontSize = 11.sp, color = Color(0xFF94A3B8), modifier = Modifier.padding(horizontal = 6.dp))
+                                    }
+                                    else -> {
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    storage.sendFriendRequestOnline(currentUser, user.id)
+                                                    Toast.makeText(context, "Đã gửi lời mời kết bạn!", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.PersonAdd, contentDescription = "Kết bạn", tint = Color(0xFF1877F2))
+                                        }
+                                    }
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = if (isMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
-                                    contentDescription = "Bật/tắt thông báo",
-                                    tint = if (isMuted) Color(0xFF94A3B8) else AmberAccent
-                                )
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        val next = !isMuted
+                                        notifHelper.setPrivateMuted(user.id, next)
+                                        muteStateTick++
+                                        Toast.makeText(
+                                            context,
+                                            if (next) "Đã tắt thông báo từ ${user.displayName}"
+                                            else "Đã bật thông báo từ ${user.displayName}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (isMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                                        contentDescription = "Bật/tắt thông báo",
+                                        tint = if (isMuted) Color(0xFF94A3B8) else AmberAccent
+                                    )
+                                }
                             }
 
                             IconButton(onClick = { onViewProfile(user) }) {
@@ -463,6 +498,17 @@ private fun PrivateChatRoomContent(
         storage.buildPrivateRoomId(currentUser.id, partner.id)
     }
     val messages by storage.observePrivateChat(roomId).collectAsState(initial = emptyList())
+    val friendRequests by storage.observeFriendRequests(currentUser.id).collectAsState(initial = emptyList())
+
+    val isFriendWithPartner = currentUser.friendIds.contains(partner.id) ||
+        currentUser.role == UserRole.ADMIN || partner.role == UserRole.ADMIN
+    val incomingReq = friendRequests.find {
+        it.fromUserId == partner.id && it.toUserId == currentUser.id && it.status == "PENDING"
+    }
+    val hasSentRequest = friendRequests.any {
+        it.fromUserId == currentUser.id && it.toUserId == partner.id && it.status == "PENDING"
+    }
+
     var inputText by remember { mutableStateOf("") }
     var isPartnerMuted by remember(partner.id) { mutableStateOf(notifHelper.isPrivateMuted(partner.id)) }
     val listState = rememberLazyListState()
@@ -505,14 +551,14 @@ private fun PrivateChatRoomContent(
                     Column {
                         Text(partner.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(
-                            text = if (isPartnerMuted) "Đã tắt thông báo • Chạm xem Profile" else "Chạm để xem Profile",
+                            text = if (isPartnerMuted) "Đã tắt thông báo • Chạm xem trang cá nhân"
+                            else "Chạm để xem trang cá nhân",
                             fontSize = 11.sp,
                             color = if (isPartnerMuted) Color(0xFF94A3B8) else Color(0xFF0284C7)
                         )
                     }
                 }
 
-                // Nút bật/tắt thông báo ngay trong phòng Chat Riêng với người này
                 IconButton(
                     onClick = {
                         val next = !isPartnerMuted
@@ -567,22 +613,81 @@ private fun PrivateChatRoomContent(
             }
         }
 
-        ChatInputBar(
-            isChatMuted = isChatMuted,
-            placeholder = "Nhắn riêng cho ${partner.displayName}...",
-            inputText = inputText,
-            onInputChange = { inputText = it },
-            onSend = {
-                val text = inputText
-                if (text.isNotBlank()) {
-                    inputText = ""
-                    scope.launch {
-                        storage.sendPrivateMessageOnline(currentUser, partner, text)
-                            .onFailure { Toast.makeText(context, it.message ?: "Lỗi gửi tin", Toast.LENGTH_SHORT).show() }
+        if (!isFriendWithPartner) {
+            Surface(
+                color = Color.White,
+                shape = RoundedCornerShape(18.dp),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = if (incomingReq != null) "${partner.displayName} đã gửi lời mời kết bạn cho bạn!"
+                        else "Hai bạn chưa kết bạn. Hãy kết bạn để gửi tin nhắn riêng!",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF475569)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (incomingReq != null) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    storage.acceptFriendRequestOnline(incomingReq, currentUser.id)
+                                    Toast.makeText(context, "Hai bạn đã trở thành bạn bè!", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
+                        ) {
+                            Icon(Icons.Default.PersonAddAlt1, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Chấp nhận kết bạn ngay")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                if (!hasSentRequest) {
+                                    scope.launch {
+                                        storage.sendFriendRequestOnline(currentUser, partner.id)
+                                        Toast.makeText(context, "Đã gửi lời mời kết bạn tới ${partner.displayName}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            enabled = !hasSentRequest,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (hasSentRequest) "Đã gửi lời mời kết bạn" else "Kết bạn ngay")
+                        }
                     }
                 }
             }
-        )
+        } else {
+            ChatInputBar(
+                isChatMuted = isChatMuted,
+                placeholder = "Nhắn riêng cho ${partner.displayName}...",
+                inputText = inputText,
+                onInputChange = { inputText = it },
+                onSend = {
+                    val text = inputText
+                    if (text.isNotBlank()) {
+                        inputText = ""
+                        scope.launch {
+                            storage.sendPrivateMessageOnline(currentUser, partner, text)
+                                .onFailure { Toast.makeText(context, it.message ?: "Lỗi gửi tin", Toast.LENGTH_SHORT).show() }
+                        }
+                    }
+                }
+            )
+        }
     }
 }
 
