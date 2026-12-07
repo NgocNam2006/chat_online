@@ -44,6 +44,7 @@ import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
 import com.calendar.io.ui.screens.DonateScreen
 import com.calendar.io.ui.screens.GlobalChatScreen
+import com.calendar.io.ui.screens.NotificationsScreen
 import com.calendar.io.ui.screens.ProfileScreen
 import com.calendar.io.ui.screens.SettingsScreen
 import com.calendar.io.ui.screens.SocialFeedScreen
@@ -162,9 +163,9 @@ fun MainAppScaffold(
     val tabs = remember(isAdmin) {
         buildList {
             add(NavTabItem("feed", "Bảng tin", "Mạng xã hội cộng đồng", Icons.Default.DynamicFeed))
-            add(NavTabItem("chat_public", "Chat Chung", "Phòng trò chuyện cộng đồng", Icons.Default.Forum))
-            add(NavTabItem("chat_private", "Chat Riêng", "Kết bạn & nhắn tin riêng", Icons.Default.PersonSearch))
-            add(NavTabItem("profile", "Cá nhân", "Trang cá nhân & quản lý bài viết", Icons.Default.AccountCircle))
+            add(NavTabItem("chat", "Chat", "Chat Chung • Chat Riêng • Nhóm", Icons.Default.Forum))
+            add(NavTabItem("notifications", "Thông báo", "Kết bạn, tin nhắn & tương tác", Icons.Default.Notifications))
+            add(NavTabItem("profile", "Cá nhân", "Trang cá nhân & bài viết", Icons.Default.AccountCircle))
             add(NavTabItem("donate", "Donate", "Ủng hộ phát triển ứng dụng", Icons.Default.Favorite))
             add(NavTabItem("settings", "Cài đặt", "Chỉnh sửa Profile & bảo mật", Icons.Default.Settings))
             if (isAdmin) {
@@ -179,21 +180,31 @@ fun MainAppScaffold(
     var dismissedBannerText by remember { mutableStateOf<String?>(null) }
 
     var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
+    var chatSubTabIndex by remember { mutableIntStateOf(0) } // 0: Chung, 1: Riêng, 2: Nhóm
     var directPrivatePartnerId by remember { mutableStateOf<String?>(null) }
     var activePrivatePartnerId by remember { mutableStateOf<String?>(null) }
     var badgeTick by remember { mutableIntStateOf(0) }
+
+    val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
+    val liveSelf = remember(allUsers, currentUser) {
+        allUsers.find { it.id == currentUser.id } ?: currentUser
+    }
 
     val globalMessages by storage.observeGlobalChat().collectAsState(initial = emptyList())
     val incomingPrivateMessages by storage.observeIncomingPrivateMessages(currentUser.id)
         .collectAsState(initial = emptyList())
     val friendRequests by storage.observeFriendRequests(currentUser.id).collectAsState(initial = emptyList())
+    val appNotifications by storage.observeAppNotifications(currentUser.id).collectAsState(initial = emptyList())
 
     val pendingFriendCount = remember(friendRequests, currentUser.id) {
         friendRequests.count { it.toUserId == currentUser.id && it.status == "PENDING" }
     }
+    val unreadActivityNotifCount = remember(appNotifications) {
+        appNotifications.count { !it.isRead }
+    }
 
-    LaunchedEffect(currentTab.route, viewingProfileUserId, globalMessages.size) {
-        if (currentTab.route == "chat_public" && viewingProfileUserId == null) {
+    LaunchedEffect(currentTab.route, chatSubTabIndex, viewingProfileUserId, globalMessages.size) {
+        if (currentTab.route == "chat" && chatSubTabIndex == 0 && viewingProfileUserId == null) {
             val latestTs = globalMessages.maxOfOrNull { it.timestamp } ?: System.currentTimeMillis()
             notifHelper.markGlobalRead(latestTs)
             badgeTick++
@@ -204,7 +215,7 @@ fun MainAppScaffold(
         val newest = globalMessages.lastOrNull() ?: return@LaunchedEffect
         if (newest.senderId != currentUser.id && newest.timestamp > notifHelper.getLastNotifiedGlobal()) {
             notifHelper.setLastNotifiedGlobal(newest.timestamp)
-            val isViewingPublicChat = currentTab.route == "chat_public" && viewingProfileUserId == null
+            val isViewingPublicChat = currentTab.route == "chat" && chatSubTabIndex == 0 && viewingProfileUserId == null
             if (!isViewingPublicChat && !notifHelper.isGlobalMuted()) {
                 notifHelper.showMessageNotification(
                     notificationId = 1001,
@@ -218,10 +229,13 @@ fun MainAppScaffold(
 
     LaunchedEffect(incomingPrivateMessages.size) {
         val newest = incomingPrivateMessages.lastOrNull() ?: return@LaunchedEffect
-        if (newest.senderId != currentUser.id && newest.timestamp > notifHelper.getLastNotifiedPrivate()) {
+        if (newest.senderId != currentUser.id &&
+            !liveSelf.blockedIds.contains(newest.senderId) &&
+            newest.timestamp > notifHelper.getLastNotifiedPrivate()
+        ) {
             notifHelper.setLastNotifiedPrivate(newest.timestamp)
             val isViewingSamePartner =
-                currentTab.route == "chat_private" && viewingProfileUserId == null && activePrivatePartnerId == newest.senderId
+                currentTab.route == "chat" && chatSubTabIndex == 1 && viewingProfileUserId == null && activePrivatePartnerId == newest.senderId
             if (!isViewingSamePartner && !notifHelper.isPrivateMuted(newest.senderId)) {
                 notifHelper.showMessageNotification(
                     notificationId = newest.senderId.hashCode(),
@@ -233,26 +247,37 @@ fun MainAppScaffold(
         }
     }
 
-    val unreadGlobalCount = remember(globalMessages, currentTab.route, viewingProfileUserId, badgeTick) {
-        if (currentTab.route == "chat_public" && viewingProfileUserId == null) 0
+    val unreadGlobalCount = remember(globalMessages, currentTab.route, chatSubTabIndex, viewingProfileUserId, badgeTick) {
+        if (currentTab.route == "chat" && chatSubTabIndex == 0 && viewingProfileUserId == null) 0
         else {
             val lastRead = notifHelper.getLastReadGlobal()
             globalMessages.count { it.senderId != currentUser.id && it.timestamp > lastRead }
         }
     }
 
-    val unreadPrivateBySender = remember(incomingPrivateMessages, activePrivatePartnerId, currentTab.route, viewingProfileUserId, badgeTick) {
+    val unreadPrivateBySender = remember(
+        incomingPrivateMessages,
+        activePrivatePartnerId,
+        currentTab.route,
+        chatSubTabIndex,
+        viewingProfileUserId,
+        liveSelf.blockedIds,
+        badgeTick
+    ) {
         incomingPrivateMessages
             .filter { msg ->
                 val isCurrentlyOpen =
-                    currentTab.route == "chat_private" && viewingProfileUserId == null && activePrivatePartnerId == msg.senderId
-                !isCurrentlyOpen && msg.timestamp > notifHelper.getLastReadPrivate(msg.senderId)
+                    currentTab.route == "chat" && chatSubTabIndex == 1 && viewingProfileUserId == null && activePrivatePartnerId == msg.senderId
+                !isCurrentlyOpen &&
+                    !liveSelf.blockedIds.contains(msg.senderId) &&
+                    msg.timestamp > notifHelper.getLastReadPrivate(msg.senderId)
             }
             .groupBy { it.senderId }
             .mapValues { it.value.size }
     }
 
-    val totalUnreadPrivate = unreadPrivateBySender.values.sum()
+    val totalUnreadChat = unreadGlobalCount + unreadPrivateBySender.values.sum()
+    val totalNotifTabBadge = pendingFriendCount + unreadActivityNotifCount
 
     LaunchedEffect(announcement) {
         if (announcement != dismissedBannerText) {
@@ -324,13 +349,13 @@ fun MainAppScaffold(
                                     }
                                 ) {
                                     UserAvatarView(
-                                        avatarData = currentUser.avatarUrl,
+                                        avatarData = liveSelf.avatarUrl,
                                         size = 26.dp,
                                         emojiFontSize = 14.sp
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = currentUser.displayName,
+                                        text = liveSelf.displayName,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IndigoPrimary,
@@ -395,9 +420,8 @@ fun MainAppScaffold(
                     tabs = tabs,
                     selectedIndex = selectedTabIndex,
                     badgeCounts = mapOf(
-                        "chat_public" to unreadGlobalCount,
-                        "chat_private" to totalUnreadPrivate,
-                        "profile" to pendingFriendCount
+                        "chat" to totalUnreadChat,
+                        "notifications" to totalNotifTabBadge
                     ),
                     onSelect = { idx ->
                         viewingProfileUserId = null
@@ -416,7 +440,7 @@ fun MainAppScaffold(
                 if (targetProfileId != null) {
                     ProfileScreen(
                         storage = storage,
-                        currentUser = currentUser,
+                        currentUser = liveSelf,
                         targetUserId = targetProfileId,
                         onBack = { viewingProfileUserId = null },
                         onOpenSettings = {
@@ -426,10 +450,11 @@ fun MainAppScaffold(
                         },
                         onStartPrivateChat = { partner ->
                             viewingProfileUserId = null
+                            chatSubTabIndex = 1
                             directPrivatePartnerId = partner.id
                             notifHelper.markPrivateRead(partner.id)
                             badgeTick++
-                            val idx = tabs.indexOfFirst { it.route == "chat_private" }
+                            val idx = tabs.indexOfFirst { it.route == "chat" }
                             if (idx >= 0) selectedTabIndex = idx
                         }
                     )
@@ -437,34 +462,43 @@ fun MainAppScaffold(
                     when (currentTab.route) {
                         "feed" -> SocialFeedScreen(
                             storage = storage,
-                            currentUser = currentUser,
+                            currentUser = liveSelf,
                             onOpenUserProfile = { uid -> viewingProfileUserId = uid }
                         )
-                        "chat_public" -> GlobalChatScreen(
+                        "chat" -> GlobalChatScreen(
                             storage = storage,
                             notifHelper = notifHelper,
-                            currentUser = currentUser,
-                            initialSubTab = 0,
+                            currentUser = liveSelf,
+                            initialSubTab = chatSubTabIndex,
+                            initialPartnerId = directPrivatePartnerId,
+                            unreadGlobalCount = unreadGlobalCount,
                             unreadPrivateMap = unreadPrivateBySender,
                             onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+                            onSubTabChanged = { chatSubTabIndex = it },
                             onActivePrivatePartnerChange = { activePrivatePartnerId = it },
                             onReadStateChanged = { badgeTick++ }
                         )
-                        "chat_private" -> GlobalChatScreen(
+                        "notifications" -> NotificationsScreen(
                             storage = storage,
-                            notifHelper = notifHelper,
-                            currentUser = currentUser,
-                            initialSubTab = 1,
-                            initialPartnerId = directPrivatePartnerId,
-                            unreadPrivateMap = unreadPrivateBySender,
+                            currentUser = liveSelf,
                             onOpenUserProfile = { uid -> viewingProfileUserId = uid },
-                            onActivePrivatePartnerChange = { activePrivatePartnerId = it },
-                            onReadStateChanged = { badgeTick++ }
+                            onOpenPrivateChat = { partnerId ->
+                                chatSubTabIndex = 1
+                                directPrivatePartnerId = partnerId
+                                notifHelper.markPrivateRead(partnerId)
+                                badgeTick++
+                                val idx = tabs.indexOfFirst { it.route == "chat" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            },
+                            onOpenFeed = {
+                                val idx = tabs.indexOfFirst { it.route == "feed" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            }
                         )
                         "profile" -> ProfileScreen(
                             storage = storage,
-                            currentUser = currentUser,
-                            targetUserId = currentUser.id,
+                            currentUser = liveSelf,
+                            targetUserId = liveSelf.id,
                             onOpenSettings = {
                                 val idx = tabs.indexOfFirst { it.route == "settings" }
                                 if (idx >= 0) selectedTabIndex = idx
@@ -473,12 +507,12 @@ fun MainAppScaffold(
                         "donate" -> DonateScreen()
                         "settings" -> SettingsScreen(
                             storage = storage,
-                            currentUser = currentUser,
+                            currentUser = liveSelf,
                             onUserUpdated = onUserUpdated,
                             onLogout = onLogout
                         )
                         "admin" -> if (isAdmin) {
-                            AdminDashboardScreen(storage = storage, currentUser = currentUser)
+                            AdminDashboardScreen(storage = storage, currentUser = liveSelf)
                         }
                     }
                 }
