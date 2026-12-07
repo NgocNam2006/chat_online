@@ -4,7 +4,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +34,7 @@ import com.calendar.io.ui.theme.EmeraldPrimary
 import com.calendar.io.ui.theme.IndigoPrimary
 import com.calendar.io.util.GithubReleaseInfo
 import com.calendar.io.util.GithubUpdateChecker
+import com.calendar.io.util.InAppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,11 +62,14 @@ fun SettingsScreen(
     var newPass by remember { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
 
-    // Trạng thái kiểm tra cập nhật
+    // Trạng thái kiểm tra & tải cập nhật trực tiếp
     val currentVersion = remember { GithubUpdateChecker.getCurrentAppVersion(context) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember(initialUpdateInfo) { mutableStateOf(initialUpdateInfo) }
-    var updateDialogInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
+    var updateDialogInfo by remember { mutableStateOf< GithubReleaseInfo? >(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableIntStateOf(0) }
+    var updateDownloadError by remember { mutableStateOf< String? >(null) }
 
     val quickEmojis = listOf("😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀")
     val genderOptions = listOf("Nam", "Nữ", "Khác")
@@ -351,7 +355,7 @@ fun SettingsScreen(
             }
         }
 
-        // Thẻ Kiểm tra cập nhật ứng dụng (ngay phía trên nút Đăng xuất)
+        // Thẻ Kiểm tra cập nhật ứng dụng
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -419,6 +423,11 @@ fun SettingsScreen(
 
                 Button(
                     onClick = {
+                        val existing = availableUpdate
+                        if (existing != null) {
+                            updateDialogInfo = existing
+                            return@Button
+                        }
                         if (isCheckingUpdate) return@Button
                         isCheckingUpdate = true
                         scope.launch {
@@ -497,7 +506,12 @@ fun SettingsScreen(
     val release = updateDialogInfo
     if (release != null) {
         AlertDialog(
-            onDismissRequest = { updateDialogInfo = null },
+            onDismissRequest = {
+                if (!isDownloadingUpdate) {
+                    updateDialogInfo = null
+                    updateDownloadError = null
+                }
+            },
             icon = {
                 Icon(
                     Icons.Default.SystemUpdate,
@@ -562,31 +576,83 @@ fun SettingsScreen(
                             color = Color(0xFF334155)
                         )
                     }
+
+                    if (isDownloadingUpdate) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { updateDownloadProgress / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50)),
+                            color = IndigoPrimary
+                        )
+                        Text(
+                            text = "Đang tải gói cài đặt trực tiếp: $updateDownloadProgress%",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = IndigoPrimary
+                        )
+                    }
+
+                    if (!updateDownloadError.isNullOrBlank()) {
+                        Text(
+                            text = updateDownloadError!!,
+                            fontSize = 12.sp,
+                            color = DangerRed,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = !isDownloadingUpdate,
                     onClick = {
-                        val targetUrl = release.apkDownloadUrl
-                            ?: release.htmlUrl.ifBlank { GithubUpdateChecker.RELEASES_PAGE_URL }
-                        GithubUpdateChecker.openBrowserUrl(context, targetUrl)
-                        updateDialogInfo = null
+                        val apkUrl = release.apkDownloadUrl
+                        if (!apkUrl.isNullOrBlank()) {
+                            isDownloadingUpdate = true
+                            updateDownloadProgress = 0
+                            updateDownloadError = null
+                            scope.launch {
+                                InAppUpdater.downloadAndInstallApk(
+                                    context = context,
+                                    apkUrl = apkUrl,
+                                    onProgress = { percent ->
+                                        updateDownloadProgress = percent
+                                    },
+                                    onError = { errMsg ->
+                                        isDownloadingUpdate = false
+                                        updateDownloadError = errMsg
+                                    }
+                                )
+                                isDownloadingUpdate = false
+                            }
+                        } else {
+                            val fallbackUrl = release.htmlUrl.ifBlank { GithubUpdateChecker.RELEASES_PAGE_URL }
+                            GithubUpdateChecker.openBrowserUrl(context, fallbackUrl)
+                            updateDialogInfo = null
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                 ) {
                     Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Cập nhật ngay", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isDownloadingUpdate) "Đang tải ($updateDownloadProgress%)..." else "Cập nhật ngay",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
                 TextButton(
+                    enabled = !isDownloadingUpdate,
                     onClick = {
-                        GithubUpdateChecker.openBrowserUrl(context, GithubUpdateChecker.RELEASES_PAGE_URL)
                         updateDialogInfo = null
+                        updateDownloadError = null
                     }
                 ) {
-                    Text("Xem Releases")
+                    Text("Để sau")
                 }
             }
         )
