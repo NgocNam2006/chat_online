@@ -202,8 +202,68 @@ object UpgradeRepository {
     }
 
     // =========================================================================
-    // 3. TÌM KIẾM NGƯỜI DÙNG & LƯU BÀI VIẾT (BOOKMARKS)
+    // 3. BẢNG TIN, TÌM KIẾM NGƯỜI DÙNG & LƯU BÀI VIẾT (BOOKMARKS)
     // =========================================================================
+
+    fun observeFeedPosts(limitCount: Long = 100L): Flow<List<FeedPostItem>> = callbackFlow {
+        val reg = db.collection("social_posts")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val posts = snapshot.documents.map { doc ->
+                    @Suppress("UNCHECKED_CAST")
+                    val likes = (doc.get("likedBy") as? List<String>).orEmpty()
+                    FeedPostItem(
+                        id = doc.id,
+                        authorId = doc.getString("authorId").orEmpty(),
+                        authorName = doc.getString("authorName") ?: "Thành viên",
+                        authorAvatar = doc.getString("authorAvatar")?.takeIf { it.isNotBlank() } ?: "🙂",
+                        content = doc.getString("content").orEmpty(),
+                        imageUrl = doc.getString("imageUrl").orEmpty(),
+                        likedBy = likes,
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                }
+                trySend(posts)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun createFeedPost(
+        authorId: String,
+        authorName: String,
+        authorAvatar: String,
+        content: String,
+        imageUrl: String = ""
+    ): Result<Unit> = runCatching {
+        val docRef = db.collection("social_posts").document()
+        docRef.set(
+            mapOf(
+                "id" to docRef.id,
+                "authorId" to authorId,
+                "authorName" to authorName,
+                "authorAvatar" to authorAvatar,
+                "content" to content.trim(),
+                "imageUrl" to imageUrl,
+                "likedBy" to emptyList<String>(),
+                "timestamp" to System.currentTimeMillis()
+            )
+        ).await()
+    }
+
+    suspend fun toggleLikeFeedPost(
+        postId: String,
+        userId: String,
+        currentlyLiked: Boolean
+    ): Result<Unit> = runCatching {
+        val ref = db.collection("social_posts").document(postId)
+        val op = if (currentlyLiked) FieldValue.arrayRemove(userId) else FieldValue.arrayUnion(userId)
+        ref.update("likedBy", op).await()
+    }
 
     suspend fun toggleBookmarkPost(
         userId: String,
@@ -236,7 +296,7 @@ object UpgradeRepository {
     }
 
     suspend fun searchUsersByKeyword(keyword: String): List<UserPresenceInfo> = runCatching {
-        val q = keyword.trim().lowercase()
+        val q = keyword.trim().removePrefix("@").lowercase()
         if (q.isBlank()) return@runCatching emptyList()
         val snap = db.collection("users").limit(100).get().await()
         snap.documents.mapNotNull { doc ->
