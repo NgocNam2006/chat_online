@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -29,6 +28,7 @@ import com.calendar.io.data.AppStorage
 import com.calendar.io.model.ChatMessage
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
@@ -97,7 +97,6 @@ fun GlobalChatScreen(
         }
     }
 
-    // Hộp thoại xem Profile thành viên
     if (viewingProfileUser != null) {
         val target = viewingProfileUser!!
         UserProfileDialog(
@@ -252,17 +251,12 @@ private fun PrivateUserListContent(
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = EmeraldPrimary.copy(alpha = 0.14f),
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clickable { onViewProfile(user) }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(user.avatarUrl.take(2), fontSize = 20.sp)
-                                }
-                            }
+                            UserAvatarView(
+                                avatarData = user.avatarUrl,
+                                size = 44.dp,
+                                emojiFontSize = 20.sp,
+                                modifier = Modifier.clickable { onViewProfile(user) }
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -275,7 +269,13 @@ private fun PrivateUserListContent(
                                     }
                                     Text(user.role.name, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = roleColor)
                                 }
-                                Text("@${user.username}", fontSize = 12.sp, color = Color(0xFF64748B))
+                                Text(
+                                    text = if (user.bio.isNotBlank()) user.bio else "@${user.username}",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             IconButton(onClick = { onViewProfile(user) }) {
                                 Icon(Icons.Default.AccountCircle, contentDescription = "Xem Profile", tint = Color(0xFF0284C7))
@@ -316,7 +316,6 @@ private fun PrivateChatRoomContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header người đang chat riêng
         Surface(
             color = Color.White,
             shape = RoundedCornerShape(16.dp),
@@ -340,8 +339,8 @@ private fun PrivateChatRoomContent(
                         .clickable { onViewProfile() },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(partner.avatarUrl.take(2), fontSize = 22.sp)
-                    Spacer(modifier = Modifier.width(8.dp))
+                    UserAvatarView(avatarData = partner.avatarUrl, size = 36.dp, emojiFontSize = 18.sp)
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(partner.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text("Chạm để xem Profile", fontSize = 11.sp, color = Color(0xFF0284C7))
@@ -482,8 +481,8 @@ private fun ChatBubbleItem(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.clickable { onClickSender() }
         ) {
-            Text(text = message.senderAvatar.take(2), fontSize = 13.sp)
-            Spacer(modifier = Modifier.width(4.dp))
+            UserAvatarView(avatarData = message.senderAvatar, size = 20.dp, emojiFontSize = 11.sp)
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = message.senderName,
                 fontSize = 11.sp,
@@ -501,7 +500,7 @@ private fun ChatBubbleItem(
             Text(text = timeStr, fontSize = 10.sp, color = Color.Gray)
         }
 
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(
@@ -551,15 +550,11 @@ fun UserProfileDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = CircleShape,
-                    color = EmeraldPrimary.copy(alpha = 0.14f),
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(user.avatarUrl.take(2), fontSize = 24.sp)
-                    }
-                }
+                UserAvatarView(
+                    avatarData = user.avatarUrl,
+                    size = 52.dp,
+                    emojiFontSize = 24.sp
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(user.displayName, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -569,6 +564,20 @@ fun UserProfileDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (user.bio.isNotBlank()) {
+                    Surface(
+                        color = Color(0xFFF1F5F9),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = user.bio,
+                            fontSize = 13.sp,
+                            color = Color(0xFF334155),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 Text("Giới tính: ${user.gender}", fontSize = 14.sp)
                 Text("Sinh nhật: ${user.birthday.ifEmpty { "Chưa cập nhật" }}", fontSize = 14.sp)
                 if (user.socialLinks.isNotEmpty()) {
