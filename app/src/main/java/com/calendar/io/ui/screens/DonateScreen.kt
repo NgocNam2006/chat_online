@@ -1,15 +1,18 @@
 package com.calendar.io.ui.screens
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -29,18 +32,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import androidx.compose.ui.viewinterop.AndroidView
 
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun DonateScreen() {
     val context = LocalContext.current
@@ -49,20 +48,12 @@ fun DonateScreen() {
     val accountNumber = "1070305973"
     val accountHolder = "HO NGOC NAM"
 
-    // Đường dẫn tải trực tiếp ảnh VietQR gốc (mẫu qr_only chỉ lấy đúng phần mã QR có sẵn logo VietQR ở giữa)
-    val vietQrUrl = "https://img.vietqr.io/image/$bankId-$accountNumber-qr_only.png?accountName=HO%20NGOC%20NAM"
+    // URL trực tiếp từ máy chủ VietQR
+    val vietQrImageUrl = "https://img.vietqr.io/image/$bankId-$accountNumber-qr_only.png?accountName=HO%20NGOC%20NAM"
 
-    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isLoadingQr by remember { mutableStateOf(true) }
-    var reloadTrigger by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(vietQrUrl, reloadTrigger) {
-        isLoadingQr = true
-        qrBitmap = withContext(Dispatchers.IO) {
-            fetchDirectVietQrBitmap(vietQrUrl)
-        }
-        isLoadingQr = false
-    }
+    var hasError by remember { mutableStateOf(false) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
     fun copyAccountNumber(showAppHint: Boolean = false) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -146,7 +137,7 @@ fun DonateScreen() {
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Khung hiển thị ảnh VietQR tải trực tiếp từ img.vietqr.io (không vẽ đè)
+                // Khung hiển thị trực tiếp ảnh từ img.vietqr.io bằng engine Chromium
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = Color(0xFFF1F5F9),
@@ -162,30 +153,80 @@ fun DonateScreen() {
                             modifier = Modifier.fillMaxSize()
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                when {
-                                    qrBitmap != null -> {
-                                        Image(
-                                            bitmap = qrBitmap!!.asImageBitmap(),
-                                            contentDescription = "Mã VietQR $accountNumber",
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(6.dp)
-                                        )
-                                    }
-                                    isLoadingQr -> {
-                                        CircularProgressIndicator(
-                                            color = Color(0xFF0F763E),
-                                            strokeWidth = 2.5.dp,
-                                            modifier = Modifier.size(32.dp)
-                                        )
-                                    }
-                                    else -> {
+                                key(reloadKey) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            WebView(ctx).apply {
+                                                setBackgroundColor(android.graphics.Color.WHITE)
+                                                isVerticalScrollBarEnabled = false
+                                                isHorizontalScrollBarEnabled = false
+                                                settings.apply {
+                                                    javaScriptEnabled = false
+                                                    loadWithOverviewMode = true
+                                                    useWideViewPort = true
+                                                    cacheMode = WebSettings.LOAD_DEFAULT
+                                                }
+                                                webViewClient = object : WebViewClient() {
+                                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                                        isLoadingQr = false
+                                                    }
+
+                                                    override fun onReceivedError(
+                                                        view: WebView?,
+                                                        request: WebResourceRequest?,
+                                                        error: WebResourceError?
+                                                    ) {
+                                                        if (request?.isForMainFrame == true) {
+                                                            isLoadingQr = false
+                                                            hasError = true
+                                                        }
+                                                    }
+                                                }
+                                                val html = """
+                                                    <!DOCTYPE html>
+                                                    <html>
+                                                    <head>
+                                                      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                                                      <style>
+                                                        html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #FFFFFF; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+                                                        img { width: 94%; height: 94%; object-fit: contain; }
+                                                      </style>
+                                                    </head>
+                                                    <body>
+                                                      <img src="$vietQrImageUrl" alt="VietQR" />
+                                                    </body>
+                                                    </html>
+                                                """.trimIndent()
+                                                loadDataWithBaseURL("https://img.vietqr.io/", html, "text/html", "UTF-8", null)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+
+                                if (isLoadingQr) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFF0F763E),
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+
+                                if (hasError) {
+                                    Surface(
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable {
+                                                hasError = false
+                                                isLoadingQr = true
+                                                reloadKey++
+                                            }
+                                    ) {
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier
-                                                .clickable { reloadTrigger++ }
-                                                .padding(8.dp)
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(8.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Refresh,
@@ -255,38 +296,6 @@ fun DonateScreen() {
             }
         }
     }
-}
-
-private fun fetchDirectVietQrBitmap(rawUrl: String): Bitmap? {
-    return runCatching {
-        var currentUrl = rawUrl
-        var redirects = 0
-        while (redirects < 5) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 10000
-                readTimeout = 10000
-                setRequestProperty("Accept", "image/png,image/*;q=0.8,*/*;q=0.5")
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-            }
-            val code = conn.responseCode
-            if (code in 300..399) {
-                val next = conn.getHeaderField("Location") ?: break
-                currentUrl = URL(URL(currentUrl), next).toString()
-                redirects++
-                conn.disconnect()
-                continue
-            }
-            if (code == HttpURLConnection.HTTP_OK) {
-                val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                conn.disconnect()
-                return bmp
-            }
-            conn.disconnect()
-            break
-        }
-        null
-    }.getOrNull()
 }
 
 @Composable
