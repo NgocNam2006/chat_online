@@ -94,7 +94,10 @@ fun AdminDashboardScreen(
                 currentUser = currentUser,
                 users = users,
                 posts = posts,
-                buffRequests = buffRequests
+                buffRequests = buffRequests,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             )
         }
         return
@@ -454,7 +457,10 @@ fun AdminDashboardScreen(
             }
         }
 
-        items(filteredUsers, key = { it.id }) { user ->
+        items(
+            items = filteredUsers,
+            key = { user -> user.id.ifBlank { user.username } }
+        ) { user ->
             val isMe = user.id == currentUser.id
             val totalFol = user.followerIds.size + user.boostedFollowers
             Card(
@@ -785,7 +791,8 @@ private fun AdminBuffTabPane(
     currentUser: UserAccount,
     users: List<UserAccount>,
     posts: List<SocialPost>,
-    buffRequests: List<BuffRequest>
+    buffRequests: List<BuffRequest>,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -840,7 +847,7 @@ private fun AdminBuffTabPane(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
         // Thanh tab con bên trong Buff Tương Tác
         Row(
             modifier = Modifier
@@ -862,7 +869,9 @@ private fun AdminBuffTabPane(
                     Text(
                         text = if (isFullAdmin) "Buff trực tiếp" else "Gửi yêu cầu Buff",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 modifier = Modifier.weight(1f)
@@ -904,319 +913,329 @@ private fun AdminBuffTabPane(
             BuffApprovalListPane(
                 storage = storage,
                 isFullAdmin = isFullAdmin,
-                requests = visibleRequests
+                requests = visibleRequests,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             )
-            return@Column
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(2.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(2.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = IndigoPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isFullAdmin) "Buff Like • Theo dõi • Share"
-                                else "Yêu cầu Buff (Chờ Admin duyệt)",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp,
-                                color = Color(0xFF0F172A)
-                            )
-                        }
-
-                        if (!isFullAdmin) {
-                            Surface(
-                                color = Color(0xFFFEF3C7),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Bolt, contentDescription = null, tint = IndigoPrimary)
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Tài khoản Cộng tác viên không buff trực tiếp. Đơn yêu cầu sẽ được gửi tới mục Thông báo duyệt đơn của Admin.",
-                                    fontSize = 12.sp,
-                                    color = Color(0xFF92400E),
-                                    modifier = Modifier.padding(10.dp)
+                                    text = if (isFullAdmin) "Buff Like • Theo dõi • Share"
+                                    else "Yêu cầu Buff (Chờ Admin duyệt)",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.sp,
+                                    color = Color(0xFF0F172A)
                                 )
                             }
-                        }
 
-                        // 1. Chọn loại dịch vụ Buff
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = buffType == 0,
-                                onClick = { buffType = 0 },
-                                label = { Text("Theo dõi", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilterChip(
-                                selected = buffType == 1,
-                                onClick = { buffType = 1 },
-                                label = { Text("Like bài", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilterChip(
-                                selected = buffType == 2,
-                                onClick = { buffType = 2 },
-                                label = { Text("Share bài", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                            if (!isFullAdmin) {
+                                Surface(
+                                    color = Color(0xFFFEF3C7),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Tài khoản Cộng tác viên không buff trực tiếp. Đơn yêu cầu sẽ được gửi tới mục Thông báo duyệt đơn của Admin.",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF92400E),
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
 
-                        // 2. Chọn chế độ Cộng thêm hay Đặt số trực tiếp
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = !isSetExact,
-                                onClick = { isSetExact = false },
-                                label = { Text("➕ Cộng thêm", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilterChip(
-                                selected = isSetExact,
-                                onClick = { isSetExact = true },
-                                label = { Text("🎯 Đặt số trực tiếp", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        // 3. Nhập số lượng tùy chỉnh trực tiếp
-                        OutlinedTextField(
-                            value = amountInput,
-                            onValueChange = { raw ->
-                                amountInput = raw.filter { it.isDigit() }.take(9)
-                            },
-                            label = {
-                                Text(
-                                    if (isSetExact) "Nhập tổng số muốn đặt trực tiếp (VD: 5000)"
-                                    else "Nhập số lượng muốn buff thêm (VD: 500)"
+                            // 1. Chọn loại dịch vụ Buff
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = buffType == 0,
+                                    onClick = { buffType = 0 },
+                                    label = { Text("Theo dõi", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
                                 )
-                            },
-                            leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        // Các nút điền nhanh mốc số
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("50", "100", "500", "1000", "10000").forEach { preset ->
-                                AssistChip(
-                                    onClick = { amountInput = preset },
-                                    label = { Text(preset, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                FilterChip(
+                                    selected = buffType == 1,
+                                    onClick = { buffType = 1 },
+                                    label = { Text("Like bài", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilterChip(
+                                    selected = buffType == 2,
+                                    onClick = { buffType = 2 },
+                                    label = { Text("Share bài", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                        }
 
-                        Button(
-                            enabled = !isProcessing,
-                            onClick = {
-                                val num = amountInput.toIntOrNull()
-                                if (num == null || num < 0) {
-                                    Toast.makeText(context, "Vui lòng nhập số hợp lệ!", Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
-                                if (buffType == 0 && selectedUserId.isBlank()) {
-                                    Toast.makeText(context, "Chưa chọn tài khoản!", Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
-                                if (buffType != 0 && selectedPostId.isBlank()) {
-                                    Toast.makeText(context, "Chưa chọn bài viết!", Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
-
-                                isProcessing = true
-                                scope.launch {
-                                    if (isFullAdmin) {
-                                        val res = when (buffType) {
-                                            0 -> storage.adminBuffFollowersOnline(selectedUserId, num, isSetExact)
-                                            1 -> storage.adminBuffPostLikesOnline(selectedPostId, num, isSetExact)
-                                            else -> storage.adminBuffPostSharesOnline(selectedPostId, num, isSetExact)
-                                        }
-                                        isProcessing = false
-                                        res.onSuccess {
-                                            Toast.makeText(context, "Đã buff thành công!", Toast.LENGTH_SHORT).show()
-                                        }.onFailure { err ->
-                                            Toast.makeText(context, err.message ?: "Lỗi thực hiện buff", Toast.LENGTH_SHORT).show()
-                                        }
-                                    } else {
-                                        val targetId = if (buffType == 0) selectedUserId else selectedPostId
-                                        val targetLabel = if (buffType == 0) {
-                                            val u = users.find { it.id == selectedUserId }
-                                            if (u != null) "${u.displayName} (@${u.username})" else selectedUserId
-                                        } else {
-                                            val p = posts.find { it.id == selectedPostId }
-                                            if (p != null) {
-                                                val preview = p.content.ifBlank { "[Bài viết hình ảnh]" }.take(35)
-                                                "Bài của ${p.authorName}: $preview"
-                                            } else selectedPostId
-                                        }
-
-                                        val res = storage.submitBuffRequestByCtvOnline(
-                                            requester = currentUser,
-                                            buffType = buffType,
-                                            isSetExact = isSetExact,
-                                            amount = num,
-                                            targetId = targetId,
-                                            targetLabel = targetLabel
-                                        )
-                                        isProcessing = false
-                                        res.onSuccess {
-                                            Toast.makeText(context, "Đã gửi yêu cầu buff! Chờ Admin duyệt.", Toast.LENGTH_SHORT).show()
-                                            subTabIndex = 1
-                                        }.onFailure { err ->
-                                            Toast.makeText(context, err.message ?: "Lỗi gửi yêu cầu", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFullAdmin) IndigoPrimary else Color(0xFF0284C7)
-                            )
-                        ) {
-                            Icon(
-                                imageVector = if (isFullAdmin) Icons.Default.RocketLaunch else Icons.Default.Send,
-                                contentDescription = null
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = when {
-                                    isProcessing -> "Đang xử lý..."
-                                    isFullAdmin -> "Thực hiện Buff ngay"
-                                    else -> "Gửi yêu cầu chờ Admin duyệt"
-                                },
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 4. Tiêu đề và thanh tìm kiếm đối tượng nhận Buff
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(2.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (buffType == 0) "Chọn tài khoản nhận Theo dõi (${filteredUsers.size})"
-                            else "Chọn bài viết nhận Buff (${filteredPosts.size})",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = Color(0xFF0F172A)
-                        )
-
-                        OutlinedTextField(
-                            value = searchFilter,
-                            onValueChange = { searchFilter = it },
-                            placeholder = {
-                                Text(if (buffType == 0) "Tìm tên hoặc @username..." else "Tìm tác giả hoặc nội dung bài...")
-                            },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            }
-
-            if (buffType == 0) {
-                items(filteredUsers, key = { "buff_u_${it.id}" }) { u ->
-                    val totalFol = u.followerIds.size + u.boostedFollowers
-                    val isChosen = u.id == selectedUserId
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else Color.White,
-                        shadowElevation = 1.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedUserId = u.id }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            UserAvatarView(avatarData = u.avatarUrl, size = 38.dp, emojiFontSize = 16.sp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text("@${u.username}", fontSize = 12.sp, color = Color(0xFF64748B))
-                            }
-                            Text(
-                                text = "$totalFol theo dõi",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = IndigoPrimary
-                            )
-                        }
-                    }
-                }
-            } else {
-                items(filteredPosts, key = { "buff_p_${it.id}" }) { p ->
-                    val totalLikes = p.likedBy.size + p.boostedLikes
-                    val isChosen = p.id == selectedPostId
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else Color.White,
-                        shadowElevation = 1.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedPostId = p.id }
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                            // 2. Chọn chế độ Cộng thêm hay Đặt số trực tiếp
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(p.authorName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text(
-                                    text = "👍 $totalLikes • 🔁 ${p.shareCount}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EmeraldPrimary
+                                FilterChip(
+                                    selected = !isSetExact,
+                                    onClick = { isSetExact = false },
+                                    label = { Text("➕ Cộng thêm", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilterChip(
+                                    selected = isSetExact,
+                                    onClick = { isSetExact = true },
+                                    label = { Text("🎯 Đặt số trực tiếp", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = p.content.ifBlank { "[Bài viết hình ảnh]" },
-                                fontSize = 12.sp,
-                                color = Color(0xFF475569),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+
+                            // 3. Nhập số lượng tùy chỉnh trực tiếp
+                            OutlinedTextField(
+                                value = amountInput,
+                                onValueChange = { raw ->
+                                    amountInput = raw.filter { it.isDigit() }.take(9)
+                                },
+                                label = {
+                                    Text(
+                                        if (isSetExact) "Nhập tổng số muốn đặt trực tiếp (VD: 5000)"
+                                        else "Nhập số lượng muốn buff thêm (VD: 500)"
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
                             )
+
+                            // Các nút điền nhanh mốc số
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("50", "100", "500", "1000", "10000").forEach { preset ->
+                                    AssistChip(
+                                        onClick = { amountInput = preset },
+                                        label = { Text(preset, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
+                            Button(
+                                enabled = !isProcessing,
+                                onClick = {
+                                    val num = amountInput.toIntOrNull()
+                                    if (num == null || num < 0) {
+                                        Toast.makeText(context, "Vui lòng nhập số hợp lệ!", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+                                    if (buffType == 0 && selectedUserId.isBlank()) {
+                                        Toast.makeText(context, "Chưa chọn tài khoản!", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+                                    if (buffType != 0 && selectedPostId.isBlank()) {
+                                        Toast.makeText(context, "Chưa chọn bài viết!", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+
+                                    isProcessing = true
+                                    scope.launch {
+                                        if (isFullAdmin) {
+                                            val res = when (buffType) {
+                                                0 -> storage.adminBuffFollowersOnline(selectedUserId, num, isSetExact)
+                                                1 -> storage.adminBuffPostLikesOnline(selectedPostId, num, isSetExact)
+                                                else -> storage.adminBuffPostSharesOnline(selectedPostId, num, isSetExact)
+                                            }
+                                            isProcessing = false
+                                            res.onSuccess {
+                                                Toast.makeText(context, "Đã buff thành công!", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Lỗi thực hiện buff", Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
+                                            val targetId = if (buffType == 0) selectedUserId else selectedPostId
+                                            val targetLabel = if (buffType == 0) {
+                                                val u = users.find { it.id == selectedUserId }
+                                                if (u != null) "${u.displayName} (@${u.username})" else selectedUserId
+                                            } else {
+                                                val p = posts.find { it.id == selectedPostId }
+                                                if (p != null) {
+                                                    val preview = p.content.ifBlank { "[Bài viết hình ảnh]" }.take(35)
+                                                    "Bài của ${p.authorName}: $preview"
+                                                } else selectedPostId
+                                            }
+
+                                            val res = storage.submitBuffRequestByCtvOnline(
+                                                requester = currentUser,
+                                                buffType = buffType,
+                                                isSetExact = isSetExact,
+                                                amount = num,
+                                                targetId = targetId,
+                                                targetLabel = targetLabel
+                                            )
+                                            isProcessing = false
+                                            res.onSuccess {
+                                                Toast.makeText(context, "Đã gửi yêu cầu buff! Chờ Admin duyệt.", Toast.LENGTH_SHORT).show()
+                                                subTabIndex = 1
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Lỗi gửi yêu cầu", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isFullAdmin) IndigoPrimary else Color(0xFF0284C7)
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = if (isFullAdmin) Icons.Default.RocketLaunch else Icons.Default.Send,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = when {
+                                        isProcessing -> "Đang xử lý..."
+                                        isFullAdmin -> "Thực hiện Buff ngay"
+                                        else -> "Gửi yêu cầu chờ Admin duyệt"
+                                    },
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4. Tiêu đề và thanh tìm kiếm đối tượng nhận Buff
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(2.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (buffType == 0) "Chọn tài khoản nhận Theo dõi (${filteredUsers.size})"
+                                else "Chọn bài viết nhận Buff (${filteredPosts.size})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = Color(0xFF0F172A)
+                            )
+
+                            OutlinedTextField(
+                                value = searchFilter,
+                                onValueChange = { searchFilter = it },
+                                placeholder = {
+                                    Text(if (buffType == 0) "Tìm tên hoặc @username..." else "Tìm tác giả hoặc nội dung bài...")
+                                },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                if (buffType == 0) {
+                    items(
+                        items = filteredUsers,
+                        key = { u -> "buff_u_${u.id.ifBlank { u.username }}" }
+                    ) { u ->
+                        val totalFol = u.followerIds.size + u.boostedFollowers
+                        val isChosen = u.id == selectedUserId
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else Color.White,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedUserId = u.id }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                UserAvatarView(avatarData = u.avatarUrl, size = 38.dp, emojiFontSize = 16.sp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text("@${u.username}", fontSize = 12.sp, color = Color(0xFF64748B))
+                                }
+                                Text(
+                                    text = "$totalFol theo dõi",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IndigoPrimary
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(
+                        items = filteredPosts,
+                        key = { p -> "buff_p_${p.id.ifBlank { "${p.authorId}_${p.timestamp}" }}" }
+                    ) { p ->
+                        val totalLikes = p.likedBy.size + p.boostedLikes
+                        val isChosen = p.id == selectedPostId
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else Color.White,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedPostId = p.id }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(p.authorName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(
+                                        text = "👍 $totalLikes • 🔁 ${p.shareCount}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldPrimary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = p.content.ifBlank { "[Bài viết hình ảnh]" },
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF475569),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -1229,14 +1248,15 @@ private fun AdminBuffTabPane(
 private fun BuffApprovalListPane(
     storage: AppStorage,
     isFullAdmin: Boolean,
-    requests: List<BuffRequest>
+    requests: List<BuffRequest>,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var processingId by remember { mutableStateOf("") }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1271,7 +1291,10 @@ private fun BuffApprovalListPane(
                 }
             }
         } else {
-            items(requests, key = { it.id }) { req ->
+            items(
+                items = requests,
+                key = { req -> req.id.ifBlank { "${req.requesterId}_${req.timestamp}" } }
+            ) { req ->
                 val typeName = when (req.buffType) {
                     0 -> "Theo dõi"
                     1 -> "Like bài viết"
@@ -1279,7 +1302,11 @@ private fun BuffApprovalListPane(
                 }
                 val modePrefix = if (req.isSetExact) "Đặt trực tiếp =" else "Cộng thêm +"
                 val timeStr = remember(req.timestamp) {
-                    SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(req.timestamp))
+                    runCatching {
+                        if (req.timestamp > 0L) {
+                            SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(req.timestamp))
+                        } else ""
+                    }.getOrDefault("")
                 }
 
                 Card(
@@ -1303,11 +1330,13 @@ private fun BuffApprovalListPane(
                                     fontSize = 14.sp,
                                     color = Color(0xFF0F172A)
                                 )
-                                Text(
-                                    text = timeStr,
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF64748B)
-                                )
+                                if (timeStr.isNotEmpty()) {
+                                    Text(
+                                        text = timeStr,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF64748B)
+                                    )
+                                }
                             }
 
                             Surface(
