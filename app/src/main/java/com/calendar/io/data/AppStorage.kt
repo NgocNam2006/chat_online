@@ -67,9 +67,11 @@ class AppStorage(private val context: Context) {
     private fun parseUserDoc(doc: DocumentSnapshot): UserAccount {
         val roleStr = doc.getString("role") ?: "USER"
         val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.USER)
-        val links = (doc.get("socialLinks") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
-        val friends = (doc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
-        val blocked = (doc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
+        val links = (doc.get("socialLinks") as? List< * >)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
+        val friends = (doc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
+        val followers = (doc.get("followerIds") as? List< * >)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
+        val blocked = (doc.get("blockedIds") as? List< * >)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: ArrayList()
+        val boostedFollowers = (doc.getLong("boostedFollowers") ?: 0L).toInt()
 
         return UserAccount(
             id = doc.id,
@@ -88,6 +90,8 @@ class AppStorage(private val context: Context) {
             birthday = doc.getString("birthday") ?: "",
             socialLinks = links,
             friendIds = friends,
+            followerIds = followers,
+            boostedFollowers = boostedFollowers,
             blockedIds = blocked,
             role = role,
             isBanned = doc.getBoolean("isBanned") ?: false,
@@ -98,7 +102,7 @@ class AppStorage(private val context: Context) {
 
     // ==================== ĐĂNG KÝ / ĐĂNG NHẬP / GUEST ====================
 
-    suspend fun registerOnline(username: String, password: String, displayName: String): Result<UserAccount> {
+    suspend fun registerOnline(username: String, password: String, displayName: String): Result< UserAccount > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối được Firebase Cloud"))
         val cleanUser = username.trim().lowercase()
         val cleanName = displayName.trim().ifEmpty { cleanUser }
@@ -113,7 +117,7 @@ class AppStorage(private val context: Context) {
             val assignedRole = if (allCheck.isEmpty) UserRole.ADMIN else UserRole.USER
             val newId = UUID.randomUUID().toString()
             val now = System.currentTimeMillis()
-            val userMap = HashMap<String, Any>()
+            val userMap = HashMap< String, Any >()
             userMap["username"] = cleanUser
             userMap["passwordHash"] = hashPassword(password)
             userMap["displayName"] = cleanName
@@ -127,9 +131,11 @@ class AppStorage(private val context: Context) {
             userMap["education"] = ""
             userMap["gender"] = "Chưa cập nhật"
             userMap["birthday"] = ""
-            userMap["socialLinks"] = ArrayList<String>()
-            userMap["friendIds"] = ArrayList<String>()
-            userMap["blockedIds"] = ArrayList<String>()
+            userMap["socialLinks"] = ArrayList< String >()
+            userMap["friendIds"] = ArrayList< String >()
+            userMap["followerIds"] = ArrayList< String >()
+            userMap["boostedFollowers"] = 0
+            userMap["blockedIds"] = ArrayList< String >()
             userMap["role"] = assignedRole.name
             userMap["isBanned"] = false
             userMap["isChatBanned"] = false
@@ -144,7 +150,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun loginOnline(username: String, password: String): Result<UserAccount> {
+    suspend fun loginOnline(username: String, password: String): Result< UserAccount > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối được Firebase Cloud"))
         val cleanUser = username.trim().lowercase()
         if (cleanUser.isEmpty() || password.isEmpty()) return Result.failure(Exception("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu"))
@@ -164,7 +170,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun loginAsGuestOnline(): Result<UserAccount> {
+    suspend fun loginAsGuestOnline(): Result< UserAccount > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối được Firebase Cloud"))
         return try {
             val configDoc = firestore.collection("system").document("config").get().await()
@@ -176,7 +182,7 @@ class AppStorage(private val context: Context) {
             val guestUsername = "guest_$suffix"
             val guestName = "Khách #$suffix"
             val now = System.currentTimeMillis()
-            val guestMap = HashMap<String, Any>()
+            val guestMap = HashMap< String, Any >()
             guestMap["username"] = guestUsername
             guestMap["passwordHash"] = ""
             guestMap["displayName"] = guestName
@@ -190,9 +196,11 @@ class AppStorage(private val context: Context) {
             guestMap["education"] = ""
             guestMap["gender"] = "Chưa cập nhật"
             guestMap["birthday"] = ""
-            guestMap["socialLinks"] = ArrayList<String>()
-            guestMap["friendIds"] = ArrayList<String>()
-            guestMap["blockedIds"] = ArrayList<String>()
+            guestMap["socialLinks"] = ArrayList< String >()
+            guestMap["friendIds"] = ArrayList< String >()
+            guestMap["followerIds"] = ArrayList< String >()
+            guestMap["boostedFollowers"] = 0
+            guestMap["blockedIds"] = ArrayList< String >()
             guestMap["role"] = UserRole.GUEST.name
             guestMap["isBanned"] = false
             guestMap["isChatBanned"] = false
@@ -216,8 +224,8 @@ class AppStorage(private val context: Context) {
         bio: String,
         gender: String,
         birthday: String,
-        socialLinks: List<String>
-    ): Result<UserAccount> {
+        socialLinks: List< String >
+    ): Result< UserAccount > {
         val cleanName = displayName.trim()
         if (cleanName.length < 2) return Result.failure(Exception("Tên hiển thị tối thiểu 2 ký tự"))
         val cleanAvatar = avatarUrl.trim().ifEmpty { "😀" }
@@ -225,7 +233,7 @@ class AppStorage(private val context: Context) {
         val cleanLinks = socialLinks.map { it.trim() }.filter { it.isNotEmpty() }
 
         return try {
-            val payload = HashMap<String, Any>()
+            val payload = HashMap< String, Any >()
             payload["displayName"] = cleanName
             payload["avatarUrl"] = cleanAvatar
             payload["bio"] = bio.trim()
@@ -256,15 +264,15 @@ class AppStorage(private val context: Context) {
         education: String,
         gender: String,
         birthday: String,
-        socialLinks: List<String>
-    ): Result<UserAccount> {
+        socialLinks: List< String >
+    ): Result< UserAccount > {
         val cleanName = displayName.trim()
         if (cleanName.length < 2) return Result.failure(Exception("Tên hiển thị tối thiểu 2 ký tự"))
         val cleanAvatar = avatarUrl.trim().ifEmpty { "😀" }
         val cleanLinks = socialLinks.map { it.trim() }.filter { it.isNotEmpty() }
 
         return try {
-            val payload = HashMap<String, Any>()
+            val payload = HashMap< String, Any >()
             payload["displayName"] = cleanName
             payload["avatarUrl"] = cleanAvatar
             payload["coverUrl"] = coverUrl
@@ -301,7 +309,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun changePasswordOnline(currentPassword: String, newPassword: String): Result<Unit> {
+    suspend fun changePasswordOnline(currentPassword: String, newPassword: String): Result< Unit > {
         val user = getCurrentSession() ?: return Result.failure(Exception("Chưa đăng nhập"))
         val firestore = db ?: return Result.failure(Exception("Lỗi kết nối Cloud"))
         if (newPassword.length < 6) return Result.failure(Exception("Mật khẩu mới tối thiểu 6 ký tự"))
@@ -325,7 +333,7 @@ class AppStorage(private val context: Context) {
         }.getOrNull()
     }
 
-    fun observeCurrentUserDoc(userId: String): Flow<UserAccount?> = callbackFlow {
+    fun observeCurrentUserDoc(userId: String): Flow< UserAccount? > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(getCurrentSession())
@@ -343,7 +351,7 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    fun observeAllUsers(): Flow<List<UserAccount>> = callbackFlow {
+    fun observeAllUsers(): Flow< List< UserAccount > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -358,9 +366,35 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
+    // ==================== THEO DÕI (FOLLOW) ====================
+
+    suspend fun toggleFollowUserOnline(actor: UserAccount, targetUserId: String): Result< Boolean > {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        if (actor.id == targetUserId) return Result.failure(Exception("Không thể tự theo dõi chính mình"))
+
+        return try {
+            val targetRef = firestore.collection("users").document(targetUserId)
+            val targetDoc = targetRef.get().await()
+            val currentFollowers = (targetDoc.get("followerIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
+            val alreadyFollowing = currentFollowers.contains(actor.id)
+            val updatedFollowers = if (alreadyFollowing) {
+                currentFollowers - actor.id
+            } else {
+                (currentFollowers + actor.id).distinct()
+            }
+            targetRef.update("followerIds", updatedFollowers).await()
+            if (!alreadyFollowing) {
+                pushNotificationOnline(targetUserId, "FOLLOW", actor, actor.id, "đã bắt đầu theo dõi bạn")
+            }
+            Result.success(!alreadyFollowing)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi thao tác theo dõi"))
+        }
+    }
+
     // ==================== CHẶN / BỎ CHẶN NGƯỜI DÙNG ====================
 
-    suspend fun blockUserOnline(myUserId: String, targetUserId: String): Result<Unit> {
+    suspend fun blockUserOnline(myUserId: String, targetUserId: String): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         if (myUserId == targetUserId) return Result.failure(Exception("Không thể tự chặn chính mình"))
 
@@ -370,11 +404,11 @@ class AppStorage(private val context: Context) {
             val myDoc = myRef.get().await()
             val targetDoc = targetRef.get().await()
 
-            val myBlocked = ((myDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) + targetUserId
-            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
-            val targetFriends = ((targetDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - myUserId
+            val myBlocked = ((myDoc.get("blockedIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()) + targetUserId
+            val myFriends = ((myDoc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
+            val targetFriends = ((targetDoc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()) - myUserId
 
-            val myUpdates = HashMap<String, Any>()
+            val myUpdates = HashMap< String, Any >()
             myUpdates["blockedIds"] = myBlocked.distinct()
             myUpdates["friendIds"] = myFriends
 
@@ -388,12 +422,12 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun unblockUserOnline(myUserId: String, targetUserId: String): Result<Unit> {
+    suspend fun unblockUserOnline(myUserId: String, targetUserId: String): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         return try {
             val myRef = firestore.collection("users").document(myUserId)
             val myDoc = myRef.get().await()
-            val myBlocked = ((myDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
+            val myBlocked = ((myDoc.get("blockedIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
             myRef.update("blockedIds", myBlocked).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -408,7 +442,7 @@ class AppStorage(private val context: Context) {
         val firestore = db ?: return
         runCatching {
             val notifId = UUID.randomUUID().toString()
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["type"] = type
             data["actorId"] = actor.id
             data["actorName"] = actor.displayName
@@ -421,7 +455,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    fun observeAppNotifications(myUserId: String): Flow<List<AppNotification>> = callbackFlow {
+    fun observeAppNotifications(myUserId: String): Flow< List< AppNotification > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -470,7 +504,7 @@ class AppStorage(private val context: Context) {
 
     // ==================== MẠNG XÃ HỘI ====================
 
-    fun observeSocialPosts(): Flow<List<SocialPost>> = callbackFlow {
+    fun observeSocialPosts(): Flow< List< SocialPost > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -482,7 +516,7 @@ class AppStorage(private val context: Context) {
             .limit(100)
             .addSnapshotListener { snap, _ ->
                 val list = snap?.documents?.map { doc ->
-                    val likes = (doc.get("likedBy") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+                    val likes = (doc.get("likedBy") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
                     SocialPost(
                         id = doc.id,
                         authorId = doc.getString("authorId") ?: "",
@@ -491,6 +525,7 @@ class AppStorage(private val context: Context) {
                         content = doc.getString("content") ?: "",
                         imageUrl = doc.getString("imageUrl") ?: "",
                         likedBy = likes,
+                        boostedLikes = (doc.getLong("boostedLikes") ?: 0L).toInt(),
                         commentCount = (doc.getLong("commentCount") ?: 0L).toInt(),
                         shareCount = (doc.getLong("shareCount") ?: 0L).toInt(),
                         timestamp = doc.getLong("timestamp") ?: 0L
@@ -501,20 +536,21 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun createSocialPostOnline(author: UserAccount, content: String, imageUrl: String = ""): Result<Unit> {
+    suspend fun createSocialPostOnline(author: UserAccount, content: String, imageUrl: String = ""): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
         if (cleanText.isEmpty() && imageUrl.isEmpty()) return Result.failure(Exception("Vui lòng nhập nội dung hoặc chọn ảnh để đăng"))
 
         return try {
             val postId = UUID.randomUUID().toString()
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["authorId"] = author.id
             data["authorName"] = author.displayName
             data["authorAvatar"] = author.avatarUrl
             data["content"] = cleanText
             data["imageUrl"] = imageUrl
-            data["likedBy"] = ArrayList<String>()
+            data["likedBy"] = ArrayList< String >()
+            data["boostedLikes"] = 0
             data["commentCount"] = 0
             data["shareCount"] = 0
             data["timestamp"] = System.currentTimeMillis()
@@ -537,19 +573,20 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun shareSocialPostOnline(post: SocialPost, sharer: UserAccount): Result<Unit> {
+    suspend fun shareSocialPostOnline(post: SocialPost, sharer: UserAccount): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         return try {
             val newPostId = UUID.randomUUID().toString()
             val sharedHeader = "🔁 Đã chia sẻ bài viết của ${post.authorName}"
             val fullContent = if (post.content.isNotBlank()) "$sharedHeader:\n\"${post.content}\"" else sharedHeader
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["authorId"] = sharer.id
             data["authorName"] = sharer.displayName
             data["authorAvatar"] = sharer.avatarUrl
             data["content"] = fullContent
             data["imageUrl"] = post.imageUrl
-            data["likedBy"] = ArrayList<String>()
+            data["likedBy"] = ArrayList< String >()
+            data["boostedLikes"] = 0
             data["commentCount"] = 0
             data["shareCount"] = 0
             data["timestamp"] = System.currentTimeMillis()
@@ -566,7 +603,7 @@ class AppStorage(private val context: Context) {
         runCatching { db?.collection("social_posts")?.document(postId)?.delete()?.await() }
     }
 
-    fun observePostComments(postId: String): Flow<List<PostComment>> = callbackFlow {
+    fun observePostComments(postId: String): Flow< List< PostComment > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -592,7 +629,7 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun addPostCommentOnline(post: SocialPost, author: UserAccount, content: String): Result<Unit> {
+    suspend fun addPostCommentOnline(post: SocialPost, author: UserAccount, content: String): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
         if (cleanText.isEmpty()) return Result.success(Unit)
@@ -600,7 +637,7 @@ class AppStorage(private val context: Context) {
         return try {
             val postRef = firestore.collection("social_posts").document(post.id)
             val commentId = UUID.randomUUID().toString()
-            val commentData = HashMap<String, Any>()
+            val commentData = HashMap< String, Any >()
             commentData["authorId"] = author.id
             commentData["authorName"] = author.displayName
             commentData["authorAvatar"] = author.avatarUrl
@@ -618,7 +655,7 @@ class AppStorage(private val context: Context) {
 
     // ==================== HỆ THỐNG KẾT BẠN ====================
 
-    fun observeFriendRequests(myUserId: String): Flow<List<FriendRequest>> = callbackFlow {
+    fun observeFriendRequests(myUserId: String): Flow< List< FriendRequest > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -646,17 +683,17 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun sendFriendRequestOnline(fromUser: UserAccount, toUserId: String): Result<Unit> {
+    suspend fun sendFriendRequestOnline(fromUser: UserAccount, toUserId: String): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         if (fromUser.id == toUserId) return Result.failure(Exception("Không thể tự kết bạn với chính mình"))
 
         return try {
             val targetDoc = firestore.collection("users").document(toUserId).get().await()
-            val targetBlocked = (targetDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+            val targetBlocked = (targetDoc.get("blockedIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
             if (targetBlocked.contains(fromUser.id)) return Result.failure(Exception("Không thể gửi lời mời kết bạn cho người dùng này"))
 
             val reqId = "${fromUser.id}_$toUserId"
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["fromUserId"] = fromUser.id
             data["fromUserName"] = fromUser.displayName
             data["fromUserAvatar"] = fromUser.avatarUrl
@@ -670,7 +707,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun acceptFriendRequestOnline(request: FriendRequest, myUser: UserAccount): Result<Unit> {
+    suspend fun acceptFriendRequestOnline(request: FriendRequest, myUser: UserAccount): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         return try {
             val myRef = firestore.collection("users").document(myUser.id)
@@ -678,8 +715,8 @@ class AppStorage(private val context: Context) {
             val myDoc = myRef.get().await()
             val otherDoc = otherRef.get().await()
 
-            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) + request.fromUserId
-            val otherFriends = ((otherDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) + myUser.id
+            val myFriends = ((myDoc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()) + request.fromUserId
+            val otherFriends = ((otherDoc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()) + myUser.id
 
             myRef.update("friendIds", myFriends.distinct()).await()
             otherRef.update("friendIds", otherFriends.distinct()).await()
@@ -702,8 +739,8 @@ class AppStorage(private val context: Context) {
             val targetRef = firestore.collection("users").document(targetUserId)
             val myDoc = myRef.get().await()
             val targetDoc = targetRef.get().await()
-            val myFriends = ((myDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
-            val targetFriends = ((targetDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()) - myUserId
+            val myFriends = ((myDoc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()) - targetUserId
+            val targetFriends = ((targetDoc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()) - myUserId
             myRef.update("friendIds", myFriends).await()
             targetRef.update("friendIds", targetFriends).await()
         }
@@ -711,7 +748,7 @@ class AppStorage(private val context: Context) {
 
     // ==================== NHÓM CHAT (GROUP CHAT) ====================
 
-    fun observeMyGroups(myUserId: String): Flow<List<ChatGroup>> = callbackFlow {
+    fun observeMyGroups(myUserId: String): Flow< List< ChatGroup > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -722,7 +759,7 @@ class AppStorage(private val context: Context) {
             .whereArrayContains("memberIds", myUserId)
             .addSnapshotListener { snap, _ ->
                 val list = snap?.documents?.map { doc ->
-                    val members = (doc.get("memberIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+                    val members = (doc.get("memberIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
                     ChatGroup(
                         id = doc.id,
                         name = doc.getString("name") ?: "Nhóm chat",
@@ -738,7 +775,7 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun createGroupChatOnline(creator: UserAccount, groupName: String, emoji: String, selectedMemberIds: List<String>): Result<ChatGroup> {
+    suspend fun createGroupChatOnline(creator: UserAccount, groupName: String, emoji: String, selectedMemberIds: List< String >): Result< ChatGroup > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanName = groupName.trim()
         if (cleanName.length < 2) return Result.failure(Exception("Tên nhóm tối thiểu 2 ký tự"))
@@ -750,7 +787,7 @@ class AppStorage(private val context: Context) {
             val now = System.currentTimeMillis()
             val cleanEmoji = emoji.trim().ifEmpty { "👥" }
             val welcomeMsg = "${creator.displayName} đã tạo nhóm \"$cleanName\""
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["name"] = cleanName
             data["avatarEmoji"] = cleanEmoji
             data["creatorId"] = creator.id
@@ -764,7 +801,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    fun observeGroupMessages(groupId: String): Flow<List<GroupMessage>> = callbackFlow {
+    fun observeGroupMessages(groupId: String): Flow< List< GroupMessage > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -795,7 +832,7 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun sendGroupMessageOnline(groupId: String, sender: UserAccount, content: String, imageUrl: String = ""): Result<Unit> {
+    suspend fun sendGroupMessageOnline(groupId: String, sender: UserAccount, content: String, imageUrl: String = ""): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
         if (cleanText.isEmpty() && imageUrl.isEmpty()) return Result.success(Unit)
@@ -807,20 +844,20 @@ class AppStorage(private val context: Context) {
 
             val now = System.currentTimeMillis()
             val msgId = UUID.randomUUID().toString()
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["senderId"] = sender.id
             data["senderName"] = sender.displayName
             data["senderAvatar"] = sender.avatarUrl
             data["content"] = cleanText
             data["imageUrl"] = imageUrl
-            data["reactions"] = HashMap<String, Any>()
+            data["reactions"] = HashMap< String, Any >()
             data["pollQuestion"] = ""
-            data["pollOptions"] = ArrayList<Any>()
+            data["pollOptions"] = ArrayList< Any >()
             data["timestamp"] = now
             val preview = cleanText.ifEmpty { "[Hình ảnh]" }
             val groupRef = firestore.collection("group_chats").document(groupId)
             groupRef.collection("messages").document(msgId).set(data).await()
-            val groupUpdates = HashMap<String, Any>()
+            val groupUpdates = HashMap< String, Any >()
             groupUpdates["lastMessage"] = "${sender.displayName}: $preview"
             groupUpdates["lastTimestamp"] = now
             groupRef.update(groupUpdates).await()
@@ -830,7 +867,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun createGroupPollOnline(groupId: String, sender: UserAccount, question: String, options: List<String>): Result<Unit> {
+    suspend fun createGroupPollOnline(groupId: String, sender: UserAccount, question: String, options: List< String >): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanQuestion = question.trim()
         val serializedOpts = ChatExtrasHelper.buildPollOptionsPayload(options)
@@ -843,19 +880,19 @@ class AppStorage(private val context: Context) {
 
             val now = System.currentTimeMillis()
             val msgId = UUID.randomUUID().toString()
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["senderId"] = sender.id
             data["senderName"] = sender.displayName
             data["senderAvatar"] = sender.avatarUrl
             data["content"] = ""
             data["imageUrl"] = ""
-            data["reactions"] = HashMap<String, Any>()
+            data["reactions"] = HashMap< String, Any >()
             data["pollQuestion"] = cleanQuestion
             data["pollOptions"] = serializedOpts
             data["timestamp"] = now
             val groupRef = firestore.collection("group_chats").document(groupId)
             groupRef.collection("messages").document(msgId).set(data).await()
-            val groupUpdates = HashMap<String, Any>()
+            val groupUpdates = HashMap< String, Any >()
             groupUpdates["lastMessage"] = "${sender.displayName} đã tạo bình chọn: $cleanQuestion"
             groupUpdates["lastTimestamp"] = now
             groupRef.update(groupUpdates).await()
@@ -886,7 +923,7 @@ class AppStorage(private val context: Context) {
 
     // ==================== CHAT CHUNG & CHAT RIÊNG ====================
 
-    fun observeGlobalChat(): Flow<List<ChatMessage>> = callbackFlow {
+    fun observeGlobalChat(): Flow< List< ChatMessage > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -919,7 +956,7 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun sendChatMessageOnline(sender: UserAccount, content: String, imageUrl: String = ""): Result<Unit> {
+    suspend fun sendChatMessageOnline(sender: UserAccount, content: String, imageUrl: String = ""): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
         if (cleanText.isEmpty() && imageUrl.isEmpty()) return Result.success(Unit)
@@ -930,16 +967,16 @@ class AppStorage(private val context: Context) {
             if (isMuted && sender.role != UserRole.ADMIN) return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
 
             val msgId = UUID.randomUUID().toString()
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["senderId"] = sender.id
             data["senderName"] = sender.displayName
             data["senderAvatar"] = sender.avatarUrl
             data["senderRole"] = sender.role.name
             data["content"] = cleanText
             data["imageUrl"] = imageUrl
-            data["reactions"] = HashMap<String, Any>()
+            data["reactions"] = HashMap< String, Any >()
             data["pollQuestion"] = ""
-            data["pollOptions"] = ArrayList<Any>()
+            data["pollOptions"] = ArrayList< Any >()
             data["timestamp"] = System.currentTimeMillis()
             data["isPinned"] = false
             firestore.collection("global_chat").document(msgId).set(data).await()
@@ -949,7 +986,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun createGlobalPollOnline(sender: UserAccount, question: String, options: List<String>): Result<Unit> {
+    suspend fun createGlobalPollOnline(sender: UserAccount, question: String, options: List< String >): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         if (sender.role != UserRole.ADMIN) return Result.failure(Exception("Ở Chat Chung chỉ Quản trị viên (Admin) mới được tạo bình chọn!"))
         val cleanQuestion = question.trim()
@@ -958,14 +995,14 @@ class AppStorage(private val context: Context) {
 
         return try {
             val msgId = UUID.randomUUID().toString()
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["senderId"] = sender.id
             data["senderName"] = sender.displayName
             data["senderAvatar"] = sender.avatarUrl
             data["senderRole"] = sender.role.name
             data["content"] = ""
             data["imageUrl"] = ""
-            data["reactions"] = HashMap<String, Any>()
+            data["reactions"] = HashMap< String, Any >()
             data["pollQuestion"] = cleanQuestion
             data["pollOptions"] = serializedOpts
             data["timestamp"] = System.currentTimeMillis()
@@ -1007,7 +1044,7 @@ class AppStorage(private val context: Context) {
 
     fun buildPrivateRoomId(userIdA: String, userIdB: String): String = listOf(userIdA, userIdB).sorted().joinToString("_")
 
-    fun observePrivateChat(roomId: String): Flow<List<PrivateMessage>> = callbackFlow {
+    fun observePrivateChat(roomId: String): Flow< List< PrivateMessage > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -1038,7 +1075,7 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    fun observeIncomingPrivateMessages(myUserId: String): Flow<List<PrivateMessage>> = callbackFlow {
+    fun observeIncomingPrivateMessages(myUserId: String): Flow< List< PrivateMessage > > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(ArrayList())
@@ -1077,7 +1114,7 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun sendPrivateMessageOnline(sender: UserAccount, receiver: UserAccount, content: String, imageUrl: String = ""): Result<Unit> {
+    suspend fun sendPrivateMessageOnline(sender: UserAccount, receiver: UserAccount, content: String, imageUrl: String = ""): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
         if (cleanText.isEmpty() && imageUrl.isEmpty()) return Result.success(Unit)
@@ -1088,27 +1125,27 @@ class AppStorage(private val context: Context) {
             val isMuted = senderDoc.getBoolean("isChatBanned") ?: false
             if (isMuted && sender.role != UserRole.ADMIN) return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
 
-            val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
-            val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+            val senderBlocked = (senderDoc.get("blockedIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
+            val receiverBlocked = (receiverDoc.get("blockedIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
             if (senderBlocked.contains(receiver.id)) return Result.failure(Exception("Bạn đã chặn người dùng này. Hãy bỏ chặn để nhắn tin riêng!"))
             if (receiverBlocked.contains(sender.id)) return Result.failure(Exception("Bạn đã bị người dùng này chặn nhắn tin riêng!"))
 
             if (sender.role != UserRole.ADMIN && receiver.role != UserRole.ADMIN) {
-                val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+                val friends = (senderDoc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
                 if (!friends.contains(receiver.id)) return Result.failure(Exception("Hai bạn cần kết bạn trước khi gửi tin nhắn riêng!"))
             }
 
             val roomId = buildPrivateRoomId(sender.id, receiver.id)
             val msgId = UUID.randomUUID().toString()
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["senderId"] = sender.id
             data["senderName"] = sender.displayName
             data["receiverId"] = receiver.id
             data["content"] = cleanText
             data["imageUrl"] = imageUrl
-            data["reactions"] = HashMap<String, Any>()
+            data["reactions"] = HashMap< String, Any >()
             data["pollQuestion"] = ""
-            data["pollOptions"] = ArrayList<Any>()
+            data["pollOptions"] = ArrayList< Any >()
             data["timestamp"] = System.currentTimeMillis()
             firestore.collection("private_chats").document(roomId).collection("messages").document(msgId).set(data).await()
             pushNotificationOnline(receiver.id, "MESSAGE", sender, sender.id, cleanText.ifEmpty { "📷 Đã gửi một hình ảnh" })
@@ -1118,7 +1155,7 @@ class AppStorage(private val context: Context) {
         }
     }
 
-    suspend fun createPrivatePollOnline(sender: UserAccount, receiver: UserAccount, question: String, options: List<String>): Result<Unit> {
+    suspend fun createPrivatePollOnline(sender: UserAccount, receiver: UserAccount, question: String, options: List< String >): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanQuestion = question.trim()
         val serializedOpts = ChatExtrasHelper.buildPollOptionsPayload(options)
@@ -1130,24 +1167,24 @@ class AppStorage(private val context: Context) {
             val isMuted = senderDoc.getBoolean("isChatBanned") ?: false
             if (isMuted && sender.role != UserRole.ADMIN) return Result.failure(Exception("Bạn đã bị Quản trị viên cấm chat!"))
 
-            val senderBlocked = (senderDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
-            val receiverBlocked = (receiverDoc.get("blockedIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+            val senderBlocked = (senderDoc.get("blockedIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
+            val receiverBlocked = (receiverDoc.get("blockedIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
             if (senderBlocked.contains(receiver.id) || receiverBlocked.contains(sender.id)) return Result.failure(Exception("Không thể gửi bình chọn do đang có trạng thái chặn!"))
 
             if (sender.role != UserRole.ADMIN && receiver.role != UserRole.ADMIN) {
-                val friends = (senderDoc.get("friendIds") as? List<*>)?.mapNotNull { it?.toString() } ?: ArrayList()
+                val friends = (senderDoc.get("friendIds") as? List< * >)?.mapNotNull { it?.toString() } ?: ArrayList()
                 if (!friends.contains(receiver.id)) return Result.failure(Exception("Hai bạn cần kết bạn trước khi gửi tin nhắn riêng!"))
             }
 
             val roomId = buildPrivateRoomId(sender.id, receiver.id)
             val msgId = UUID.randomUUID().toString()
-            val data = HashMap<String, Any>()
+            val data = HashMap< String, Any >()
             data["senderId"] = sender.id
             data["senderName"] = sender.displayName
             data["receiverId"] = receiver.id
             data["content"] = ""
             data["imageUrl"] = ""
-            data["reactions"] = HashMap<String, Any>()
+            data["reactions"] = HashMap< String, Any >()
             data["pollQuestion"] = cleanQuestion
             data["pollOptions"] = serializedOpts
             data["timestamp"] = System.currentTimeMillis()
@@ -1171,6 +1208,64 @@ class AppStorage(private val context: Context) {
 
     // ==================== QUẢN TRỊ ADMIN & HỆ THỐNG ====================
 
+    suspend fun adminBuffFollowersOnline(targetUserId: String, amount: Int, isSetExact: Boolean): Result< Unit > {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        if (amount < 0) return Result.failure(Exception("Số lượng không hợp lệ"))
+
+        return try {
+            val userRef = firestore.collection("users").document(targetUserId)
+            val snap = userRef.get().await()
+            val realCount = ((snap.get("followerIds") as? List< * >)?.size ?: 0)
+            val currentBoost = (snap.getLong("boostedFollowers") ?: 0L).toInt()
+            val newBoost = if (isSetExact) {
+                (amount - realCount).coerceAtLeast(0)
+            } else {
+                (currentBoost + amount).coerceAtLeast(0)
+            }
+            userRef.update("boostedFollowers", newBoost).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi buff người theo dõi"))
+        }
+    }
+
+    suspend fun adminBuffPostLikesOnline(postId: String, amount: Int, isSetExact: Boolean): Result< Unit > {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        if (amount < 0) return Result.failure(Exception("Số lượng không hợp lệ"))
+
+        return try {
+            val postRef = firestore.collection("social_posts").document(postId)
+            val snap = postRef.get().await()
+            val realLikes = ((snap.get("likedBy") as? List< * >)?.size ?: 0)
+            val currentBoost = (snap.getLong("boostedLikes") ?: 0L).toInt()
+            val newBoost = if (isSetExact) {
+                (amount - realLikes).coerceAtLeast(0)
+            } else {
+                (currentBoost + amount).coerceAtLeast(0)
+            }
+            postRef.update("boostedLikes", newBoost).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi buff lượt thích"))
+        }
+    }
+
+    suspend fun adminBuffPostSharesOnline(postId: String, amount: Int, isSetExact: Boolean): Result< Unit > {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        if (amount < 0) return Result.failure(Exception("Số lượng không hợp lệ"))
+
+        return try {
+            val postRef = firestore.collection("social_posts").document(postId)
+            val snap = postRef.get().await()
+            val currentShares = (snap.getLong("shareCount") ?: 0L).toInt()
+            val newShares = if (isSetExact) amount else (currentShares + amount).coerceAtLeast(0)
+            postRef.update("shareCount", newShares).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi buff lượt chia sẻ"))
+        }
+    }
+
     suspend fun toggleBanUserOnline(userId: String, currentBanned: Boolean) {
         runCatching { db?.collection("users")?.document(userId)?.update("isBanned", !currentBanned)?.await() }
     }
@@ -1183,7 +1278,7 @@ class AppStorage(private val context: Context) {
         runCatching { db?.collection("users")?.document(userId)?.update("role", newRole.name)?.await() }
     }
 
-    suspend fun resetUserPasswordByAdminOnline(userId: String, newPassword: String): Result<Unit> {
+    suspend fun resetUserPasswordByAdminOnline(userId: String, newPassword: String): Result< Unit > {
         if (newPassword.length < 6) return Result.failure(Exception("Mật khẩu mới tối thiểu 6 ký tự"))
         return try {
             db?.collection("users")?.document(userId)?.update("passwordHash", hashPassword(newPassword))?.await()
@@ -1197,7 +1292,7 @@ class AppStorage(private val context: Context) {
         runCatching { db?.collection("users")?.document(userId)?.delete()?.await() }
     }
 
-    fun observeSystemAnnouncement(): Flow<String> = callbackFlow {
+    fun observeSystemAnnouncement(): Flow< String > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend("")
@@ -1211,12 +1306,12 @@ class AppStorage(private val context: Context) {
     }
 
     suspend fun updateSystemAnnouncementOnline(text: String) {
-        val payload = HashMap<String, Any>()
+        val payload = HashMap< String, Any >()
         payload["announcement"] = text.trim()
         runCatching { db?.collection("system")?.document("config")?.set(payload, SetOptions.merge())?.await() }
     }
 
-    fun observeMaintenanceState(): Flow<MaintenanceState> = callbackFlow {
+    fun observeMaintenanceState(): Flow< MaintenanceState > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(MaintenanceState())
@@ -1232,13 +1327,13 @@ class AppStorage(private val context: Context) {
     }
 
     suspend fun updateMaintenanceStateOnline(enabled: Boolean, message: String) {
-        val payload = HashMap<String, Any>()
+        val payload = HashMap< String, Any >()
         payload["maintenanceEnabled"] = enabled
         payload["maintenanceMessage"] = message.trim().ifEmpty { "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!" }
         runCatching { db?.collection("system")?.document("config")?.set(payload, SetOptions.merge())?.await() }
     }
 
-    fun observeGuestLoginEnabled(): Flow<Boolean> = callbackFlow {
+    fun observeGuestLoginEnabled(): Flow< Boolean > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend(true)
@@ -1252,14 +1347,14 @@ class AppStorage(private val context: Context) {
     }
 
     suspend fun updateGuestLoginEnabledOnline(enabled: Boolean) {
-        val payload = HashMap<String, Any>()
+        val payload = HashMap< String, Any >()
         payload["guestLoginEnabled"] = enabled
         runCatching { db?.collection("system")?.document("config")?.set(payload, SetOptions.merge())?.await() }
     }
 
     suspend fun setGuestLoginEnabledOnline(enabled: Boolean) = updateGuestLoginEnabledOnline(enabled)
 
-    fun observeAdminZaloPhone(): Flow<String> = callbackFlow {
+    fun observeAdminZaloPhone(): Flow< String > = callbackFlow {
         val firestore = db
         if (firestore == null) {
             trySend("")
@@ -1278,7 +1373,7 @@ class AppStorage(private val context: Context) {
 
     suspend fun updateAdminZaloPhoneOnline(phone: String) {
         val cleanPhone = phone.replace(" ", "").trim()
-        val payload = HashMap<String, Any>()
+        val payload = HashMap< String, Any >()
         payload["adminZaloPhone"] = cleanPhone
         runCatching { db?.collection("system")?.document("config")?.set(payload, SetOptions.merge())?.await() }
     }
@@ -1301,5 +1396,5 @@ class AppStorage(private val context: Context) {
     suspend fun toggleUserRoleOnline(user: UserAccount) = setUserRoleOnline(user.id, if (user.role == UserRole.ADMIN) UserRole.USER else UserRole.ADMIN)
     suspend fun toggleUserBanOnline(userId: String, currentBanned: Boolean) = toggleBanUserOnline(userId, currentBanned)
     suspend fun deleteUserRecordOnline(userId: String) = deleteUserOnline(userId)
-    suspend fun adminSetUserPasswordOnline(userId: String, newPassword: String): Result<Unit> = resetUserPasswordByAdminOnline(userId, newPassword)
+    suspend fun adminSetUserPasswordOnline(userId: String, newPassword: String): Result< Unit > = resetUserPasswordByAdminOnline(userId, newPassword)
 }
