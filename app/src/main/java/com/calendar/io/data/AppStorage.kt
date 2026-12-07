@@ -29,7 +29,12 @@ class AppStorage(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("chat_online_session_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
-    private val db: FirebaseFirestore? = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+
+    val isFirebaseReady: Boolean
+        get() = FirebaseConfig.ensureInitialized(context)
+
+    private val db: FirebaseFirestore?
+        get() = if (isFirebaseReady) runCatching { FirebaseFirestore.getInstance() }.getOrNull() else null
 
     private fun hashPassword(raw: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
