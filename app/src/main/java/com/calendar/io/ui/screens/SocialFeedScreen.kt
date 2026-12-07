@@ -54,7 +54,7 @@ fun SocialFeedScreen(
     val posts by storage.observeSocialPosts().collectAsState(initial = emptyList())
 
     var showCreatePostDialog by remember { mutableStateOf(false) }
-    var activeCommentPost by remember { mutableStateOf<SocialPost?>(null) }
+    var activeCommentPost by remember { mutableStateOf< SocialPost? >(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -216,6 +216,7 @@ fun SocialPostCard(
     onDeletePost: () -> Unit
 ) {
     val isLiked = post.likedBy.contains(currentUser.id)
+    val totalLikes = post.likedBy.size + post.boostedLikes
     val canDelete = post.authorId == currentUser.id || currentUser.role == UserRole.ADMIN
     var showMenu by remember { mutableStateOf(false) }
 
@@ -308,7 +309,7 @@ fun SocialPostCard(
                 )
             }
 
-            if (post.likedBy.isNotEmpty() || post.commentCount > 0 || post.shareCount > 0) {
+            if (totalLikes > 0 || post.commentCount > 0 || post.shareCount > 0) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -316,7 +317,7 @@ fun SocialPostCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (post.likedBy.isNotEmpty()) {
+                    if (totalLikes > 0) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
                                 shape = CircleShape,
@@ -334,7 +335,7 @@ fun SocialPostCard(
                             }
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "${post.likedBy.size}",
+                                text = "$totalLikes",
                                 fontSize = 12.sp,
                                 color = Color(0xFF64748B)
                             )
