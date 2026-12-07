@@ -7,8 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
@@ -32,10 +29,11 @@ import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.components.encodeUriToAvatarDataUrl
-import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
 import com.calendar.io.ui.theme.IndigoPrimary
+import com.calendar.io.util.GithubReleaseInfo
+import com.calendar.io.util.GithubUpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,29 +42,35 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     storage: AppStorage,
     currentUser: UserAccount,
+    initialUpdateInfo: GithubReleaseInfo? = null,
+    onUpdateStatusChanged: (GithubReleaseInfo?) -> Unit = {},
     onUserUpdated: (UserAccount) -> Unit,
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isGuest = currentUser.role == UserRole.GUEST
-    val adminZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
-    // State chỉnh sửa Profile
-    val presetAvatars = listOf("😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀", "💎", "🌸", "🔥", "👑", "🍀")
-    var selectedAvatar by remember(currentUser.avatarUrl) { mutableStateOf(currentUser.avatarUrl.ifEmpty { "😀" }) }
-    var displayNameInput by remember(currentUser.displayName) { mutableStateOf(currentUser.displayName) }
-    var bioInput by remember(currentUser.bio) { mutableStateOf(currentUser.bio) }
-    var genderInput by remember(currentUser.gender) { mutableStateOf(currentUser.gender.ifEmpty { "Nam" }) }
-    var birthdayInput by remember(currentUser.birthday) { mutableStateOf(currentUser.birthday) }
-    var linksInput by remember(currentUser.socialLinks) {
-        mutableStateOf(currentUser.socialLinks.joinToString("\n"))
-    }
-    var profileStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var isSavingProfile by remember { mutableStateOf(false) }
+    var displayName by remember(currentUser.id) { mutableStateOf(currentUser.displayName) }
+    var avatarData by remember(currentUser.id) { mutableStateOf(currentUser.avatarUrl) }
+    var bio by remember(currentUser.id) { mutableStateOf(currentUser.bio) }
+    var gender by remember(currentUser.id) { mutableStateOf(currentUser.gender) }
+    var birthday by remember(currentUser.id) { mutableStateOf(currentUser.birthday) }
+    var linksText by remember(currentUser.id) { mutableStateOf(currentUser.socialLinks.joinToString("\n")) }
 
-    // Bộ chọn ảnh từ thư viện điện thoại (JPG, PNG, WebP...)
-    val imagePickerLauncher = rememberLauncherForActivityResult(
+    var oldPass by remember { mutableStateOf("") }
+    var newPass by remember { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
+
+    // Trạng thái kiểm tra cập nhật
+    val currentVersion = remember { GithubUpdateChecker.getCurrentAppVersion(context) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember(initialUpdateInfo) { mutableStateOf(initialUpdateInfo) }
+    var updateDialogInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
+
+    val quickEmojis = listOf("😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀")
+    val genderOptions = listOf("Nam", "Nữ", "Khác")
+
+    val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
@@ -75,55 +79,41 @@ fun SettingsScreen(
                     encodeUriToAvatarDataUrl(context, uri)
                 }
                 if (encoded != null) {
-                    selectedAvatar = encoded
-                    profileStatus = null
-                    Toast.makeText(context, "Đã chọn ảnh! Bấm 'Lưu thông tin Profile' để áp dụng.", Toast.LENGTH_SHORT).show()
+                    avatarData = encoded
+                    Toast.makeText(context, "Đã tải ảnh đại diện lên!", Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(context, "Không đọc được tệp ảnh này", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Không thể đọc ảnh đã chọn", Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
-    // Đổi mật khẩu
-    var currentPassword by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var passVisible by remember { mutableStateOf(false) }
-    var passStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var isSavingPass by remember { mutableStateOf(false) }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Transparent)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Thẻ xem trước Profile hiện tại
+        // Thẻ thông tin tài khoản hiện tại
         Card(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                UserAvatarView(
-                    avatarData = selectedAvatar,
-                    size = 64.dp,
-                    emojiFontSize = 30.sp
-                )
+                UserAvatarView(avatarData = avatarData, size = 64.dp, emojiFontSize = 28.sp)
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = currentUser.displayName,
-                        fontWeight = FontWeight.Bold,
+                        text = displayName.ifBlank { currentUser.displayName },
                         fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFF0F172A)
                     )
                     Text(
@@ -131,27 +121,24 @@ fun SettingsScreen(
                         fontSize = 13.sp,
                         color = Color(0xFF64748B)
                     )
-                    if (currentUser.bio.isNotBlank()) {
+                    if (bio.isNotBlank()) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = currentUser.bio,
+                            text = bio,
                             fontSize = 12.sp,
-                            color = Color(0xFF334155)
+                            color = Color(0xFF334155),
+                            maxLines = 2
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    val roleColor = when (currentUser.role) {
-                        UserRole.ADMIN -> DangerRed
-                        UserRole.GUEST -> AmberAccent
-                        UserRole.USER -> IndigoPrimary
-                    }
                     Surface(
-                        color = roleColor.copy(alpha = 0.14f),
+                        color = if (currentUser.role == UserRole.ADMIN) DangerRed.copy(alpha = 0.12f)
+                        else IndigoPrimary.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
                             text = currentUser.role.label,
-                            color = roleColor,
+                            color = if (currentUser.role == UserRole.ADMIN) DangerRed else IndigoPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -161,282 +148,447 @@ fun SettingsScreen(
             }
         }
 
-        // Khối 1: Chỉnh sửa Profile
+        // Thẻ chỉnh sửa Profile cá nhân
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.ManageAccounts, contentDescription = null, tint = IndigoPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Chỉnh sửa Profile cá nhân", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
 
-                // Nút tải ảnh đại diện (JPG, PNG...) từ thư viện máy
                 OutlinedButton(
-                    onClick = { imagePickerLauncher.launch("image/*") },
+                    onClick = { avatarPicker.launch("image/*") },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = IndigoPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Tải ảnh đại diện lên (JPG, PNG...)", color = IndigoPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("Tải ảnh đại diện lên (JPG, PNG...)", fontWeight = FontWeight.Bold, color = IndigoPrimary)
                 }
 
                 Text("Hoặc chọn nhanh biểu tượng:", fontSize = 12.sp, color = Color(0xFF64748B))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(presetAvatars) { emoji ->
-                        val isSelected = selectedAvatar == emoji
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    quickEmojis.forEach { emo ->
                         Surface(
                             shape = CircleShape,
-                            color = if (isSelected) IndigoPrimary else Color(0xFFF1F5F9),
+                            color = if (avatarData == emo) IndigoPrimary.copy(alpha = 0.18f) else Color(0xFFF1F5F9),
                             modifier = Modifier
-                                .size(42.dp)
-                                .clickable { selectedAvatar = emoji; profileStatus = null }
+                                .size(38.dp)
+                                .clickable { avatarData = emo }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(emoji, fontSize = 20.sp)
+                                Text(emo, fontSize = 18.sp)
                             }
                         }
                     }
                 }
 
                 OutlinedTextField(
-                    value = displayNameInput,
-                    onValueChange = { displayNameInput = it; profileStatus = null },
+                    value = displayName,
+                    onValueChange = { displayName = it },
                     label = { Text("Tên hiển thị") },
                     leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
-                    value = bioInput,
-                    onValueChange = { if (it.length <= 150) { bioInput = it; profileStatus = null } },
+                    value = bio,
+                    onValueChange = { if (it.length <= 150) bio = it },
                     label = { Text("Tiểu sử (tối đa 150 ký tự)") },
-                    placeholder = { Text("Giới thiệu ngắn về bản thân bạn...") },
                     leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
                     minLines = 2,
                     maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("Giới tính:", fontSize = 12.sp, color = Color(0xFF64748B))
+                Text("Giới tính:", fontSize = 12.sp, color = Color(0xFF64748B), fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Nam", "Nữ", "Khác").forEach { g ->
+                    genderOptions.forEach { opt ->
                         FilterChip(
-                            selected = genderInput == g,
-                            onClick = { genderInput = g; profileStatus = null },
-                            label = { Text(g) }
+                            selected = gender == opt,
+                            onClick = { gender = opt },
+                            label = { Text(opt, fontWeight = FontWeight.SemiBold) }
                         )
                     }
                 }
 
                 OutlinedTextField(
-                    value = birthdayInput,
-                    onValueChange = { birthdayInput = it; profileStatus = null },
+                    value = birthday,
+                    onValueChange = { birthday = it },
                     label = { Text("Ngày sinh nhật (vd: 15/08/2004)") },
                     leadingIcon = { Icon(Icons.Default.Cake, contentDescription = null) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
-                    value = linksInput,
-                    onValueChange = { linksInput = it; profileStatus = null },
-                    label = { Text("Đường dẫn các liên kết (mỗi link 1 dòng)") },
+                    value = linksText,
+                    onValueChange = { linksText = it },
+                    label = { Text("Liên kết mạng xã hội (mỗi dòng 1 link)") },
                     placeholder = { Text("https://facebook.com/...\nhttps://zalo.me/...") },
                     leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
                     minLines = 2,
                     maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
-
-                if (profileStatus != null) {
-                    Text(
-                        text = profileStatus!!.second,
-                        fontSize = 12.sp,
-                        color = if (profileStatus!!.first) Color(0xFF0D9488) else DangerRed
-                    )
-                }
 
                 Button(
                     onClick = {
-                        isSavingProfile = true
-                        profileStatus = null
-                        val linksList = linksInput.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                        if (isSaving) return@Button
+                        isSaving = true
+                        val parsedLinks = linksText.lines().map { it.trim() }.filter { it.isNotEmpty() }
                         scope.launch {
                             val res = storage.updateUserProfileOnline(
                                 user = currentUser,
-                                displayName = displayNameInput,
-                                avatarUrl = selectedAvatar,
-                                bio = bioInput,
-                                gender = genderInput,
-                                birthday = birthdayInput,
-                                socialLinks = linksList
+                                displayName = displayName,
+                                avatarUrl = avatarData,
+                                bio = bio,
+                                gender = gender,
+                                birthday = birthday,
+                                socialLinks = parsedLinks
                             )
-                            isSavingProfile = false
+                            isSaving = false
                             res.onSuccess { updated ->
                                 onUserUpdated(updated)
-                                profileStatus = Pair(true, "Đã lưu hồ sơ Profile lên Cloud!")
+                                Toast.makeText(context, "Đã lưu Profile lên Cloud!", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
-                                profileStatus = Pair(false, err.message ?: "Lỗi lưu Profile")
+                                Toast.makeText(context, err.message ?: "Lỗi lưu Profile", Toast.LENGTH_SHORT).show()
                             }
                         }
                     },
-                    enabled = !isSavingProfile,
+                    enabled = !isSaving,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                 ) {
-                    if (isSavingProfile) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("Lưu thông tin Profile", fontWeight = FontWeight.Bold)
-                    }
+                    Icon(Icons.Default.Save, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (isSaving) "Đang lưu..." else "Lưu thay đổi Profile", fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        // Khối 2: Đổi mật khẩu
-        if (!isGuest) {
+        // Thẻ đổi mật khẩu (nếu không phải tài khoản Khách)
+        if (currentUser.role != UserRole.GUEST) {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.LockReset, contentDescription = null, tint = IndigoPrimary)
+                        Icon(Icons.Default.Security, contentDescription = null, tint = EmeraldPrimary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Đổi mật khẩu đăng nhập", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Bảo mật & Đổi mật khẩu", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+
                     OutlinedTextField(
-                        value = currentPassword,
-                        onValueChange = { currentPassword = it; passStatus = null },
+                        value = oldPass,
+                        onValueChange = { oldPass = it },
                         label = { Text("Mật khẩu hiện tại") },
-                        visualTransformation = if (passVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+
                     OutlinedTextField(
-                        value = newPassword,
-                        onValueChange = { newPassword = it; passStatus = null },
+                        value = newPass,
+                        onValueChange = { newPass = it },
                         label = { Text("Mật khẩu mới (tối thiểu 6 ký tự)") },
-                        visualTransformation = if (passVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { passVisible = !passVisible }) {
-                                Icon(
-                                    if (passVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = null
-                                )
-                            }
-                        },
+                        visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = { confirmPassword = it; passStatus = null },
-                        label = { Text("Nhập lại mật khẩu mới") },
-                        visualTransformation = if (passVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    if (passStatus != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = passStatus!!.second,
-                            fontSize = 12.sp,
-                            color = if (passStatus!!.first) Color(0xFF0D9488) else DangerRed
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
+
                     Button(
                         onClick = {
-                            if (newPassword != confirmPassword) {
-                                passStatus = Pair(false, "Mật khẩu xác nhận không khớp!")
-                                return@Button
-                            }
-                            isSavingPass = true
-                            passStatus = null
                             scope.launch {
-                                val res = storage.changePasswordOnline(currentPassword, newPassword)
-                                isSavingPass = false
-                                res.onSuccess {
-                                    currentPassword = ""
-                                    newPassword = ""
-                                    confirmPassword = ""
-                                    passStatus = Pair(true, "Đã đổi mật khẩu thành công!")
-                                }.onFailure { err ->
-                                    passStatus = Pair(false, err.message ?: "Đổi mật khẩu thất bại")
-                                }
+                                storage.changePasswordOnline(oldPass, newPass)
+                                    .onSuccess {
+                                        oldPass = ""
+                                        newPass = ""
+                                        Toast.makeText(context, "Đổi mật khẩu thành công!", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Lỗi đổi mật khẩu", Toast.LENGTH_SHORT).show()
+                                    }
                             }
                         },
-                        enabled = !isSavingPass,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
                     ) {
-                        if (isSavingPass) {
-                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Cập nhật mật khẩu", fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Key, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Cập nhật mật khẩu", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Thẻ Kiểm tra cập nhật ứng dụng (ngay phía trên nút Đăng xuất)
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(2.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (availableUpdate != null) DangerRed.copy(alpha = 0.14f) else IndigoPrimary.copy(alpha = 0.12f),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = if (availableUpdate != null) DangerRed else IndigoPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Cập nhật ứng dụng",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = Color(0xFF0F172A)
+                            )
+                            Text(
+                                text = if (availableUpdate != null) {
+                                    "Phiên bản hiện tại: $currentVersion • Có bản mới: ${availableUpdate!!.latestVersion}"
+                                } else {
+                                    "Phiên bản hiện tại: $currentVersion"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = if (availableUpdate != null) FontWeight.Bold else FontWeight.Normal,
+                                color = if (availableUpdate != null) DangerRed else Color(0xFF64748B)
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-                    TextButton(
-                        onClick = {
-                            scope.launch {
-                                val phone = adminZaloPhone.ifEmpty { storage.getAdminZaloPhoneNow() }
-                                storage.openAdminZalo(context, phone)
+                    if (availableUpdate != null) {
+                        Surface(color = DangerRed, shape = CircleShape) {
+                            Text(
+                                text = "MỚI",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (isCheckingUpdate) return@Button
+                        isCheckingUpdate = true
+                        scope.launch {
+                            val res = GithubUpdateChecker.checkForUpdate(context)
+                            isCheckingUpdate = false
+                            res.onSuccess { info ->
+                                if (info.hasUpdate) {
+                                    availableUpdate = info
+                                    onUpdateStatusChanged(info)
+                                    updateDialogInfo = info
+                                } else {
+                                    availableUpdate = null
+                                    onUpdateStatusChanged(null)
+                                    Toast.makeText(
+                                        context,
+                                        "Bạn đang dùng phiên bản mới nhất (${info.currentVersion})",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Không thể kiểm tra cập nhật",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
-                        },
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Icon(
-                            Icons.Default.SupportAgent,
-                            contentDescription = null,
-                            tint = Color(0xFF0284C7),
-                            modifier = Modifier.size(16.dp)
+                        }
+                    },
+                    enabled = !isCheckingUpdate,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (availableUpdate != null) DangerRed else IndigoPrimary
+                    )
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Đang kiểm tra trên GitHub...", fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(
+                            imageVector = if (availableUpdate != null) Icons.Default.Download else Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Quên mật khẩu hiện tại? Nhắn Zalo Admin",
-                            fontSize = 12.sp,
-                            color = Color(0xFF0284C7),
-                            fontWeight = FontWeight.SemiBold
+                            text = if (availableUpdate != null) "Tải bản cập nhật ${availableUpdate!!.latestVersion}"
+                            else "Kiểm tra cập nhật",
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
         }
 
-        // Khối 3: Đăng xuất
-        OutlinedButton(
+        // Nút đăng xuất
+        Button(
             onClick = onLogout,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
         ) {
             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Đăng xuất khỏi tài khoản", fontWeight = FontWeight.Bold)
+            Text("Đăng xuất tài khoản", fontWeight = FontWeight.Bold)
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+    }
+
+    val release = updateDialogInfo
+    if (release != null) {
+        AlertDialog(
+            onDismissRequest = { updateDialogInfo = null },
+            icon = {
+                Icon(
+                    Icons.Default.SystemUpdate,
+                    contentDescription = null,
+                    tint = IndigoPrimary,
+                    modifier = Modifier.size(34.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Có phiên bản mới!",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = Color(0xFFEEF2FF),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = "Phiên bản hiện tại: ${release.currentVersion}",
+                                fontSize = 12.sp,
+                                color = Color(0xFF475569)
+                            )
+                            Text(
+                                text = "Phiên bản mới nhất: ${release.latestVersion}",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldPrimary
+                            )
+                        }
+                    }
+
+                    if (release.releaseTitle.isNotBlank()) {
+                        Text(
+                            text = release.releaseTitle,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = Color(0xFF0F172A)
+                        )
+                    }
+
+                    if (release.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = release.releaseNotes,
+                            fontSize = 13.sp,
+                            color = Color(0xFF334155)
+                        )
+                    } else {
+                        Text(
+                            text = "Vui lòng cập nhật lên phiên bản mới để trải nghiệm đầy đủ tính năng và bản sửa lỗi mới nhất.",
+                            fontSize = 13.sp,
+                            color = Color(0xFF334155)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val targetUrl = release.apkDownloadUrl
+                            ?: release.htmlUrl.ifBlank { GithubUpdateChecker.RELEASES_PAGE_URL }
+                        GithubUpdateChecker.openBrowserUrl(context, targetUrl)
+                        updateDialogInfo = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Cập nhật ngay", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        GithubUpdateChecker.openBrowserUrl(context, GithubUpdateChecker.RELEASES_PAGE_URL)
+                        updateDialogInfo = null
+                    }
+                ) {
+                    Text("Xem Releases")
+                }
+            }
+        )
     }
 }
