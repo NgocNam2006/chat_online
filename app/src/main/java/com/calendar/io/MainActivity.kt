@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -33,8 +32,15 @@ import com.calendar.io.data.AppStorage
 import com.calendar.io.data.MaintenanceState
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
-import com.calendar.io.ui.screens.*
-import com.calendar.io.ui.theme.*
+import com.calendar.io.ui.screens.AdminDashboardScreen
+import com.calendar.io.ui.screens.AuthScreen
+import com.calendar.io.ui.screens.DonateScreen
+import com.calendar.io.ui.screens.GlobalChatScreen
+import com.calendar.io.ui.screens.SettingsScreen
+import com.calendar.io.ui.theme.DangerRed
+import com.calendar.io.ui.theme.IndigoPrimary
+import com.calendar.io.ui.theme.LichNganSachTheme
+import com.calendar.io.ui.theme.SoftBg
 
 data class NavTabItem(
     val route: String,
@@ -151,7 +157,6 @@ fun MainAppScaffold(
             .fillMaxSize()
             .background(SoftBg)
     ) {
-        // Vòng tròn trang trí pastel mềm ở góc trên giống ảnh mẫu
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 color = Color(0xFFE0E7FF).copy(alpha = 0.65f),
@@ -193,7 +198,6 @@ fun MainAppScaffold(
                             )
                         }
 
-                        // Viên thuốc hiển thị Avatar + Tên + Nút đăng xuất (giống nút góc phải trên trong ảnh)
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = Color(0xFFEEF2FF),
