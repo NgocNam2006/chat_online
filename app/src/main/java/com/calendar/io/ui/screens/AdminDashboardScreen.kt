@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -14,21 +13,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
 import com.calendar.io.data.MaintenanceState
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
+import com.calendar.io.ui.theme.IndigoPrimary
 import kotlinx.coroutines.launch
 
 @Composable
@@ -37,342 +35,79 @@ fun AdminDashboardScreen(
     currentUser: UserAccount
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     val users by storage.observeAllUsers().collectAsState(initial = emptyList())
-    val chatMessages by storage.observeGlobalChat().collectAsState(initial = emptyList())
-    val liveBanner by storage.observeSystemAnnouncement().collectAsState(initial = "")
+    val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
+    val guestLoginEnabled by storage.observeGuestLoginEnabled().collectAsState(initial = true)
     val savedZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
-    var announcementInput by remember(liveBanner) { mutableStateOf(liveBanner) }
-    var savedBannerToast by remember { mutableStateOf(false) }
+    var announcementInput by remember(announcement) { mutableStateOf(announcement) }
+    var maintenanceMsgInput by remember(maintenanceState.message) { mutableStateOf(maintenanceState.message) }
+    var zaloInput by remember(savedZaloPhone) { mutableStateOf(savedZaloPhone) }
+    var userSearchQuery by remember { mutableStateOf("") }
 
-    var maintEnabled by remember(maintenanceState.isEnabled) { mutableStateOf(maintenanceState.isEnabled) }
-    var maintMessageInput by remember(maintenanceState.message) { mutableStateOf(maintenanceState.message) }
-    var savedMaintToast by remember { mutableStateOf(false) }
+    var resetPasswordTarget by remember { mutableStateOf<UserAccount?>(null) }
+    var newPasswordText by remember { mutableStateOf("") }
+    var deleteUserTarget by remember { mutableStateOf<UserAccount?>(null) }
+    var showClearChatConfirm by remember { mutableStateOf(false) }
 
-    var zaloPhoneInput by remember(savedZaloPhone) { mutableStateOf(savedZaloPhone) }
-    var savedZaloToast by remember { mutableStateOf(false) }
-
-    var resetTargetUser by remember { mutableStateOf<UserAccount?>(null) }
-
-    val scope = rememberCoroutineScope()
+    val filteredUsers = remember(users, userSearchQuery) {
+        if (userSearchQuery.isBlank()) users
+        else users.filter {
+            it.displayName.contains(userSearchQuery, ignoreCase = true) ||
+                it.username.contains(userSearchQuery, ignoreCase = true)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFC))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(Color.Transparent),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Thống kê tổng quan
         item {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
-                    Text(
-                        text = "Admin Dashboard Online",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0F172A)
-                    )
-                    Text(
-                        text = "Quản trị tài khoản, Guest & phòng Chat Tổng",
-                        fontSize = 13.sp,
-                        color = Color(0xFF64748B)
-                    )
-                }
-                Surface(
-                    color = DangerRed.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(
-                        text = "CLOUD ADMIN",
-                        color = DangerRed,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-        }
-
-        item {
-            val guestCount = users.count { it.role == UserRole.GUEST }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(
-                    title = "Tài khoản (${guestCount} Guest)",
-                    value = "${users.size}",
-                    icon = Icons.Default.Group,
+                AdminStatBox(
+                    title = "Tổng tài khoản",
+                    value = users.size.toString(),
+                    color = IndigoPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminStatBox(
+                    title = "Admin",
+                    value = users.count { it.role == UserRole.ADMIN }.toString(),
                     color = EmeraldPrimary,
                     modifier = Modifier.weight(1f)
                 )
-                StatCard(
-                    title = "Tin nhắn Chat",
-                    value = "${chatMessages.size}",
-                    icon = Icons.Default.Forum,
-                    color = Color(0xFF2563EB),
+                AdminStatBox(
+                    title = "Guest",
+                    value = users.count { it.role == UserRole.GUEST }.toString(),
+                    color = AmberAccent,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminStatBox(
+                    title = "Bị khóa",
+                    value = users.count { it.isBanned }.toString(),
+                    color = DangerRed,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // Khối Số điện thoại Zalo hỗ trợ của Admin
+        // Công tắc Bật/Tắt đăng nhập chế độ Khách (Guest)
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(2.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.SupportAgent, contentDescription = null, tint = Color(0xFF0284C7))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Số điện thoại Zalo của Admin",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Thành viên bấm 'Quên mật khẩu' ở cổng đăng nhập hoặc cài đặt sẽ chuyển thẳng sang Zalo này.",
-                        fontSize = 12.sp,
-                        color = Color(0xFF64748B)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = zaloPhoneInput,
-                        onValueChange = { zaloPhoneInput = it.filter { ch -> ch.isDigit() }; savedZaloToast = false },
-                        label = { Text("SĐT Zalo (vd: 0912345678)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (savedZaloToast) "Đã lưu số Zalo Admin!" else "Đang dùng: ${savedZaloPhone.ifEmpty { "Chưa cài đặt" }}",
-                            fontSize = 12.sp,
-                            color = if (savedZaloToast) EmeraldPrimary else Color.Gray
-                        )
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    storage.setAdminZaloPhoneOnline(zaloPhoneInput)
-                                    savedZaloToast = true
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
-                        ) {
-                            Text("Lưu SĐT Zalo")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Khối Bảo trì máy chủ
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (maintEnabled) Color(0xFFFEF2F2) else Color.White
-                ),
-                elevation = CardDefaults.cardElevation(2.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                Icons.Default.Engineering,
-                                contentDescription = null,
-                                tint = if (maintEnabled) DangerRed else AmberAccent
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "Bảo trì máy chủ",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = if (maintEnabled) DangerRed else Color(0xFF0F172A)
-                                )
-                                Text(
-                                    text = if (maintEnabled) "ĐANG BẬT: Thành viên & Guest bị đẩy ra cổng đăng nhập"
-                                    else "Tắt: Mọi thành viên truy cập bình thường",
-                                    fontSize = 11.sp,
-                                    color = if (maintEnabled) DangerRed else Color.Gray
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = maintEnabled,
-                            onCheckedChange = { checked ->
-                                maintEnabled = checked
-                                savedMaintToast = false
-                                scope.launch {
-                                    storage.setMaintenanceStateOnline(checked, maintMessageInput)
-                                    savedMaintToast = true
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = DangerRed
-                            )
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = maintMessageInput,
-                        onValueChange = { maintMessageInput = it; savedMaintToast = false },
-                        label = { Text("Thông báo bảo trì riêng gửi tới thành viên") },
-                        placeholder = { Text("Nhập lý do hoặc thời gian dự kiến hoàn tất...") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        minLines = 2
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (savedMaintToast) "Đã cập nhật trạng thái bảo trì!" else "Chỉ Admin vẫn ở lại được trong app",
-                            fontSize = 12.sp,
-                            color = if (savedMaintToast) EmeraldPrimary else Color.Gray
-                        )
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    storage.setMaintenanceStateOnline(maintEnabled, maintMessageInput)
-                                    savedMaintToast = true
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (maintEnabled) DangerRed else EmeraldPrimary
-                            )
-                        ) {
-                            Text("Lưu bảo trì")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Khối Live Banner
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(2.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Thông báo toàn hệ thống (Live Banner)",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = announcementInput,
-                        onValueChange = { announcementInput = it; savedBannerToast = false },
-                        placeholder = { Text("Nhập thông báo đẩy realtime cho mọi thiết bị...") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (savedBannerToast) "Đã đồng bộ thông báo lên Cloud!" else "Để trống để ẩn banner",
-                            fontSize = 12.sp,
-                            color = if (savedBannerToast) EmeraldPrimary else Color.Gray
-                        )
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    storage.setSystemAnnouncementOnline(announcementInput)
-                                    savedBannerToast = true
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-                        ) {
-                            Text("Phát thông báo")
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(2.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Dọn dẹp kênh Chat Tổng", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text("Xóa toàn bộ tin nhắn trên Firestore", fontSize = 12.sp, color = Color.Gray)
-                    }
-                    OutlinedButton(
-                        onClick = { scope.launch { storage.clearAllChatOnline() } },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
-                    ) {
-                        Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Xóa Chat")
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = "Danh sách tài khoản & Guest (${users.size})",
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-                color = Color(0xFF0F172A)
-            )
-        }
-
-        items(users, key = { it.id }) { user ->
-            val isSelfOrRootAdmin = user.username.equals("admin", ignoreCase = true) || user.id == currentUser.id
-            val isGuest = user.role == UserRole.GUEST
-            val badgeColor = when (user.role) {
-                UserRole.ADMIN -> DangerRed
-                UserRole.GUEST -> AmberAccent
-                UserRole.USER -> EmeraldPrimary
-            }
-
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(1.dp)
+                elevation = CardDefaults.cardElevation(2.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
@@ -381,102 +116,398 @@ fun AdminDashboardScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = user.displayName,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                color = badgeColor.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = user.role.name,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = badgeColor,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (guestLoginEnabled) EmeraldPrimary.copy(alpha = 0.14f) else DangerRed.copy(alpha = 0.14f),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (guestLoginEnabled) Icons.Default.Explore else Icons.Default.NoAccounts,
+                                    contentDescription = null,
+                                    tint = if (guestLoginEnabled) EmeraldPrimary else DangerRed,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
-                            if (user.isChatBanned) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("CẤM CHAT", color = Color(0xFFD97706), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            if (user.isBanned) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("BỊ KHÓA", color = DangerRed, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
                         }
-                        Text(
-                            text = "@${user.username}",
-                            fontSize = 12.sp,
-                            color = Color(0xFF64748B)
-                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Đăng nhập chế độ Khách (Guest)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = Color(0xFF0F172A)
+                            )
+                            Text(
+                                text = if (guestLoginEnabled) "Đang bật: Người dùng có thể vào nhanh không cần tài khoản"
+                                else "Đang tắt: Bắt buộc đăng nhập hoặc đăng ký tài khoản",
+                                fontSize = 12.sp,
+                                color = if (guestLoginEnabled) EmeraldPrimary else DangerRed
+                            )
+                        }
                     }
 
-                    Row {
-                        // Đổi mật khẩu (áp dụng cho tài khoản đăng ký & bản thân Admin, bỏ qua Guest)
-                        if (!isGuest) {
-                            IconButton(onClick = { resetTargetUser = user }) {
-                                Icon(
-                                    Icons.Default.Key,
-                                    contentDescription = "Đổi mật khẩu",
-                                    tint = Color(0xFF0284C7)
+                    Switch(
+                        checked = guestLoginEnabled,
+                        onCheckedChange = { nextState ->
+                            scope.launch {
+                                storage.updateGuestLoginEnabledOnline(nextState)
+                                Toast.makeText(
+                                    context,
+                                    if (nextState) "Đã BẬT đăng nhập Khách (Guest)"
+                                    else "Đã TẮT đăng nhập Khách (Guest)",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // Chế độ bảo trì máy chủ
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                Icons.Default.Engineering,
+                                contentDescription = null,
+                                tint = if (maintenanceState.isEnabled) DangerRed else IndigoPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Chế độ bảo trì hệ thống",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = if (maintenanceState.isEnabled) "ĐANG BẬT (Chỉ Admin được truy cập)"
+                                    else "Đang tắt (Mọi người truy cập bình thường)",
+                                    fontSize = 12.sp,
+                                    color = if (maintenanceState.isEnabled) DangerRed else Color(0xFF64748B)
                                 )
                             }
                         }
-
-                        if (!isSelfOrRootAdmin) {
-                            // Nút Cấm chat / Mở chat (áp dụng cho cả USER và GUEST)
-                            IconButton(onClick = {
+                        Switch(
+                            checked = maintenanceState.isEnabled,
+                            onCheckedChange = { enabled ->
                                 scope.launch {
-                                    storage.toggleUserChatBanOnline(user.id, user.isChatBanned)
+                                    storage.updateMaintenanceStateOnline(enabled, maintenanceMsgInput)
                                     Toast.makeText(
                                         context,
-                                        if (!user.isChatBanned) "Đã cấm chat ${user.displayName}" else "Đã mở chat cho ${user.displayName}",
+                                        if (enabled) "Đã bật chế độ bảo trì" else "Đã tắt chế độ bảo trì",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
-                            }) {
-                                Icon(
-                                    imageVector = if (user.isChatBanned) Icons.Default.VoiceOverOff else Icons.Default.RecordVoiceOver,
-                                    contentDescription = if (user.isChatBanned) "Mở chat" else "Cấm chat",
-                                    tint = if (user.isChatBanned) DangerRed else Color(0xFF0284C7)
-                                )
                             }
+                        )
+                    }
 
-                            // Nút Đổi quyền Admin/User (chỉ áp dụng cho tài khoản đăng ký)
-                            if (!isGuest) {
-                                IconButton(onClick = {
-                                    scope.launch { storage.toggleUserRoleOnline(user.id, user.role) }
-                                }) {
-                                    Icon(
-                                        Icons.Default.AdminPanelSettings,
-                                        contentDescription = "Đổi quyền Admin/User",
-                                        tint = AmberAccent
+                    OutlinedTextField(
+                        value = maintenanceMsgInput,
+                        onValueChange = { maintenanceMsgInput = it },
+                        label = { Text("Nội dung thông báo bảo trì") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                storage.updateMaintenanceStateOnline(maintenanceState.isEnabled, maintenanceMsgInput)
+                                Toast.makeText(context, "Đã lưu nội dung bảo trì!", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Lưu thông báo bảo trì", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Thông báo toàn hệ thống & Zalo hỗ trợ & Dọn Chat Chung
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Thông báo chạy trên đầu ứng dụng", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    OutlinedTextField(
+                        value = announcementInput,
+                        onValueChange = { announcementInput = it },
+                        placeholder = { Text("Nhập thông báo gửi tới toàn bộ thành viên (để trống để tắt)...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    storage.updateSystemAnnouncementOnline(announcementInput)
+                                    Toast.makeText(context, "Đã cập nhật thông báo!", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                        ) {
+                            Text("Phát thông báo", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                announcementInput = ""
+                                scope.launch {
+                                    storage.updateSystemAnnouncementOnline("")
+                                    Toast.makeText(context, "Đã gỡ thông báo", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        ) {
+                            Text("Gỡ bỏ", fontSize = 12.sp)
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFFF1F5F9))
+
+                    Text("Số điện thoại Zalo hỗ trợ quên mật khẩu", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = zaloInput,
+                            onValueChange = { zaloInput = it },
+                            placeholder = { Text("VD: 0987654321") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    storage.updateAdminZaloPhoneOnline(zaloInput)
+                                    Toast.makeText(context, "Đã lưu Zalo hỗ trợ!", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+                        ) {
+                            Text("Lưu", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFFF1F5F9))
+
+                    OutlinedButton(
+                        onClick = { showClearChatConfirm = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = DangerRed)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Xóa toàn bộ lịch sử Chat Chung", color = DangerRed, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Quản lý danh sách thành viên
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Quản lý thành viên (${filteredUsers.size})",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp,
+                    color = Color(0xFF0F172A)
+                )
+                OutlinedTextField(
+                    value = userSearchQuery,
+                    onValueChange = { userSearchQuery = it },
+                    placeholder = { Text("Tìm theo tên hiển thị hoặc @username...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        items(filteredUsers, key = { it.id }) { user ->
+            val isMe = user.id == currentUser.id
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        UserAvatarView(avatarData = user.avatarUrl, size = 42.dp, emojiFontSize = 18.sp)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = user.displayName,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = when (user.role) {
+                                        UserRole.ADMIN -> DangerRed.copy(alpha = 0.14f)
+                                        UserRole.GUEST -> AmberAccent.copy(alpha = 0.18f)
+                                        UserRole.USER -> IndigoPrimary.copy(alpha = 0.14f)
+                                    }
+                                ) {
+                                    Text(
+                                        text = user.role.name,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when (user.role) {
+                                            UserRole.ADMIN -> DangerRed
+                                            UserRole.GUEST -> Color(0xFFB45309)
+                                            UserRole.USER -> IndigoPrimary
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
+                            Text(
+                                text = "@${user.username}" +
+                                    (if (user.isBanned) " • ĐÃ KHÓA TK" else "") +
+                                    (if (user.isChatBanned) " • CẤM CHAT" else ""),
+                                fontSize = 12.sp,
+                                color = if (user.isBanned || user.isChatBanned) DangerRed else Color(0xFF64748B)
+                            )
+                        }
+                    }
 
-                            // Nút Khóa / Mở khóa truy cập ứng dụng (áp dụng cho cả USER và GUEST)
-                            IconButton(onClick = {
-                                scope.launch { storage.toggleUserBanOnline(user.id, user.isBanned) }
-                            }) {
-                                Icon(
-                                    if (user.isBanned) Icons.Default.LockOpen else Icons.Default.Block,
-                                    contentDescription = "Khóa/Mở khóa",
-                                    tint = if (user.isBanned) EmeraldPrimary else DangerRed
+                    if (!isMe) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        storage.toggleBanUserOnline(user.id, user.isBanned)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (user.isBanned) "Mở khóa" else "Khóa TK",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (user.isBanned) EmeraldPrimary else DangerRed
                                 )
                             }
 
-                            // Nút Xóa bản ghi khỏi danh sách
-                            IconButton(onClick = {
-                                scope.launch { storage.deleteUserRecordOnline(user.id) }
-                            }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Xóa user", tint = Color.Gray)
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        storage.toggleChatMuteUserOnline(user.id, user.isChatBanned)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (user.isChatBanned) "Mở chat" else "Cấm chat",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (user.isChatBanned) EmeraldPrimary else AmberAccent
+                                )
+                            }
+
+                            if (user.role != UserRole.GUEST) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val next = if (user.role == UserRole.ADMIN) UserRole.USER else UserRole.ADMIN
+                                            storage.setUserRoleOnline(user.id, next)
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = if (user.role == UserRole.ADMIN) "Hạ User" else "Lên Admin",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IndigoPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (user.role != UserRole.GUEST) {
+                                OutlinedButton(
+                                    onClick = {
+                                        resetPasswordTarget = user
+                                        newPasswordText = ""
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Đổi mật khẩu", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = { deleteUserTarget = user },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, tint = DangerRed, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Xóa TK", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DangerRed)
                             }
                         }
                     }
@@ -485,110 +516,118 @@ fun AdminDashboardScreen(
         }
     }
 
-    // Hộp thoại đổi mật khẩu: chỉ cần nhập mật khẩu mới (bỏ qua mật khẩu cũ)
-    if (resetTargetUser != null) {
-        val target = resetTargetUser!!
-        var newPassInput by remember { mutableStateOf("") }
-        var passVisible by remember { mutableStateOf(false) }
-        var isUpdating by remember { mutableStateOf(false) }
-
+    if (resetPasswordTarget != null) {
+        val target = resetPasswordTarget!!
         AlertDialog(
-            onDismissRequest = { if (!isUpdating) resetTargetUser = null },
-            title = { Text("Đổi mật khẩu: ${target.displayName}") },
+            onDismissRequest = { resetPasswordTarget = null },
+            title = { Text("Đặt lại mật khẩu cho ${target.displayName}", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Tài khoản: @${target.username}. Nhập trực tiếp mật khẩu mới:",
-                        fontSize = 13.sp,
-                        color = Color(0xFF64748B)
-                    )
-                    OutlinedTextField(
-                        value = newPassInput,
-                        onValueChange = { newPassInput = it },
-                        label = { Text("Mật khẩu mới (tối thiểu 6 ký tự)") },
-                        visualTransformation = if (passVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { passVisible = !passVisible }) {
-                                Icon(
-                                    if (passVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = null
-                                )
-                            }
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                OutlinedTextField(
+                    value = newPasswordText,
+                    onValueChange = { newPasswordText = it },
+                    label = { Text("Mật khẩu mới (tối thiểu 6 ký tự)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             },
             confirmButton = {
                 Button(
-                    enabled = !isUpdating,
                     onClick = {
-                        isUpdating = true
                         scope.launch {
-                            val res = storage.adminSetUserPasswordOnline(target.id, newPassInput.trim())
-                            isUpdating = false
-                            res.onSuccess {
-                                Toast.makeText(
-                                    context,
-                                    "Đã cập nhật mật khẩu mới cho @${target.username}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                resetTargetUser = null
-                            }.onFailure { err ->
-                                Toast.makeText(context, err.message ?: "Lỗi đổi mật khẩu", Toast.LENGTH_SHORT).show()
-                            }
+                            storage.resetUserPasswordByAdminOnline(target.id, newPasswordText)
+                                .onSuccess {
+                                    Toast.makeText(context, "Đã đặt lại mật khẩu thành công!", Toast.LENGTH_SHORT).show()
+                                    resetPasswordTarget = null
+                                }
+                                .onFailure {
+                                    Toast.makeText(context, it.message ?: "Lỗi đổi mật khẩu", Toast.LENGTH_SHORT).show()
+                                }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                 ) {
-                    Text("Lưu mật khẩu")
+                    Text("Xác nhận", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(
-                    enabled = !isUpdating,
-                    onClick = { resetTargetUser = null }
+                TextButton(onClick = { resetPasswordTarget = null }) { Text("Hủy") }
+            }
+        )
+    }
+
+    if (deleteUserTarget != null) {
+        val target = deleteUserTarget!!
+        AlertDialog(
+            onDismissRequest = { deleteUserTarget = null },
+            title = { Text("Xóa tài khoản?", fontWeight = FontWeight.Bold) },
+            text = { Text("Bạn có chắc muốn xóa vĩnh viễn tài khoản ${target.displayName} (@${target.username})?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            storage.deleteUserOnline(target.id)
+                            Toast.makeText(context, "Đã xóa tài khoản", Toast.LENGTH_SHORT).show()
+                            deleteUserTarget = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
                 ) {
-                    Text("Hủy")
+                    Text("Xóa vĩnh viễn", fontWeight = FontWeight.Bold)
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteUserTarget = null }) { Text("Hủy") }
+            }
+        )
+    }
+
+    if (showClearChatConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearChatConfirm = false },
+            title = { Text("Xóa toàn bộ Chat Chung?", fontWeight = FontWeight.Bold) },
+            text = { Text("Toàn bộ tin nhắn trong phòng Chat Chung sẽ bị xóa vĩnh viễn.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            storage.clearAllChatMessagesOnline()
+                            Toast.makeText(context, "Đã xóa sạch Chat Chung", Toast.LENGTH_SHORT).show()
+                            showClearChatConfirm = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                ) {
+                    Text("Xóa sạch", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearChatConfirm = false }) { Text("Hủy") }
             }
         )
     }
 }
 
 @Composable
-private fun StatCard(
+private fun AdminStatBox(
     title: String,
     value: String,
-    icon: ImageVector,
     color: Color,
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(2.dp)
+        elevation = CardDefaults.cardElevation(2.dp),
+        modifier = modifier
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                color = color.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, tint = color)
-                }
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-                Text(value, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF0F172A))
-                Text(title, fontSize = 11.sp, color = Color(0xFF64748B))
-            }
+            Text(text = value, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = color)
+            Text(text = title, fontSize = 10.sp, color = Color(0xFF64748B), maxLines = 1)
         }
     }
 }
