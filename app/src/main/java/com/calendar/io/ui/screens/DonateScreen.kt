@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -51,7 +52,7 @@ fun DonateScreen() {
     val accountNumber = "1070305973"
     val accountHolder = "HO NGOC NAM"
 
-    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var qrBitmap by remember { mutableStateOf< Bitmap? >(null) }
     var isLoadingQr by remember { mutableStateOf(true) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
@@ -116,7 +117,7 @@ fun DonateScreen() {
                             text = bankName,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF0F763E)
+                            color = Color(0xFF006A38)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
@@ -178,7 +179,7 @@ fun DonateScreen() {
                                     }
                                     isLoadingQr -> {
                                         CircularProgressIndicator(
-                                            color = Color(0xFF0F763E),
+                                            color = Color(0xFF006A38),
                                             strokeWidth = 2.5.dp,
                                             modifier = Modifier.size(32.dp)
                                         )
@@ -193,7 +194,7 @@ fun DonateScreen() {
                                             Icon(
                                                 imageVector = Icons.Default.Refresh,
                                                 contentDescription = "Tải lại QR",
-                                                tint = Color(0xFF0F763E),
+                                                tint = Color(0xFF006A38),
                                                 modifier = Modifier.size(32.dp)
                                             )
                                             Spacer(modifier = Modifier.height(6.dp))
@@ -323,29 +324,76 @@ private fun fetchVietQrDirect(
 
 @Composable
 private fun VietcombankLogo(modifier: Modifier = Modifier) {
+    val vcbDarkGreen = Color(0xFF006A38)
+    val vcbMidGreen = Color(0xFF1E9B4B)
+    val vcbLightGreen = Color(0xFF7AC143)
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val outerTriangle = Path().apply {
-            moveTo(w * 0.14f, h * 0.18f)
-            cubicTo(w * 0.45f, h * 0.10f, w * 0.78f, h * 0.14f, w * 0.88f, h * 0.28f)
-            cubicTo(w * 0.92f, h * 0.46f, w * 0.70f, h * 0.80f, w * 0.50f, h * 0.90f)
-            cubicTo(w * 0.30f, h * 0.80f, w * 0.08f, h * 0.44f, w * 0.14f, h * 0.18f)
+
+        // 1. Mảng cánh trái tạo khối chữ V (xanh vừa sang xanh đậm)
+        val leftWing = Path().apply {
+            moveTo(w * 0.14f, h * 0.24f)
+            cubicTo(
+                w * 0.10f, h * 0.14f,
+                w * 0.28f, h * 0.12f,
+                w * 0.36f, h * 0.24f
+            )
+            lineTo(w * 0.50f, h * 0.56f)
+            lineTo(w * 0.50f, h * 0.88f)
+            cubicTo(
+                w * 0.34f, h * 0.72f,
+                w * 0.18f, h * 0.44f,
+                w * 0.14f, h * 0.24f
+            )
             close()
         }
         drawPath(
-            path = outerTriangle,
+            path = leftWing,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF84CC16), Color(0xFF0F763E))
+                colors = listOf(vcbMidGreen, vcbDarkGreen),
+                start = Offset(w * 0.15f, h * 0.15f),
+                end = Offset(w * 0.50f, h * 0.88f)
             )
         )
 
-        val innerCutout = Path().apply {
-            moveTo(w * 0.34f, h * 0.36f)
-            lineTo(w * 0.68f, h * 0.36f)
-            lineTo(w * 0.50f, h * 0.66f)
+        // 2. Mảng cánh phải tạo khối chữ V (xanh chuối sáng sang xanh đậm)
+        val rightWing = Path().apply {
+            moveTo(w * 0.86f, h * 0.24f)
+            cubicTo(
+                w * 0.90f, h * 0.14f,
+                w * 0.72f, h * 0.12f,
+                w * 0.64f, h * 0.24f
+            )
+            lineTo(w * 0.50f, h * 0.56f)
+            lineTo(w * 0.50f, h * 0.88f)
+            cubicTo(
+                w * 0.66f, h * 0.72f,
+                w * 0.82f, h * 0.44f,
+                w * 0.86f, h * 0.24f
+            )
             close()
         }
-        drawPath(path = innerCutout, color = Color.White)
+        drawPath(
+            path = rightWing,
+            brush = Brush.linearGradient(
+                colors = listOf(vcbLightGreen, vcbMidGreen, vcbDarkGreen),
+                start = Offset(w * 0.85f, h * 0.15f),
+                end = Offset(w * 0.50f, h * 0.88f)
+            )
+        )
+
+        // 3. Mảng sáng đan chéo ở đỉnh nhọn chữ V phía trên tạo hiệu ứng 3D
+        val topAccent = Path().apply {
+            moveTo(w * 0.36f, h * 0.24f)
+            quadraticTo(w * 0.50f, h * 0.32f, w * 0.64f, h * 0.24f)
+            lineTo(w * 0.50f, h * 0.56f)
+            close()
+        }
+        drawPath(
+            path = topAccent,
+            color = vcbLightGreen.copy(alpha = 0.85f)
+        )
     }
 }
