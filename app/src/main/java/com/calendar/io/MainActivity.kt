@@ -47,7 +47,6 @@ class MainActivity : ComponentActivity() {
                 val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
                 var maintenancePopupMessage by remember { mutableStateOf<String?>(null) }
 
-                // Khi Admin bật bảo trì: tự động đăng xuất user/guest ra cổng đăng nhập và hiện thông báo
                 LaunchedEffect(maintenanceState.isEnabled, maintenanceState.message, currentUser) {
                     val user = currentUser
                     if (maintenanceState.isEnabled && user != null && user.role != UserRole.ADMIN) {
@@ -74,7 +73,6 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Hộp thoại thông báo bảo trì kèm nút "OK" ở ngoài cổng đăng nhập
                 if (maintenancePopupMessage != null) {
                     AlertDialog(
                         onDismissRequest = { maintenancePopupMessage = null },
@@ -123,7 +121,7 @@ fun MainAppScaffold(
         buildList {
             add(NavTabItem("calendar", "Lịch", Icons.Default.CalendarMonth))
             add(NavTabItem("budget", "Ngân sách", Icons.Default.AccountBalanceWallet))
-            add(NavTabItem("chat", "Chat Tổng", Icons.Default.Forum))
+            add(NavTabItem("chat", "Chat Chung", Icons.Default.Forum))
             add(NavTabItem("alarm", "Báo thức", Icons.Default.Alarm))
             add(NavTabItem("donate", "Donate", Icons.Default.Favorite))
             add(NavTabItem("settings", "Cài đặt", Icons.Default.Settings))
@@ -137,7 +135,6 @@ fun MainAppScaffold(
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     var dismissedBannerText by remember { mutableStateOf<String?>(null) }
 
-    // Tự động hiện lại nếu Admin đổi sang nội dung thông báo mới
     LaunchedEffect(announcement) {
         if (announcement != dismissedBannerText) {
             dismissedBannerText = null
@@ -150,6 +147,11 @@ fun MainAppScaffold(
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = currentUser.avatarUrl.take(2),
+                                fontSize = 18.sp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = currentUser.displayName,
                                 fontWeight = FontWeight.Bold,
