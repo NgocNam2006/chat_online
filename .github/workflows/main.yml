@@ -1,0 +1,83 @@
+name: Build Chat Online APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Find Project Root & Build Debug APK
+        shell: bash
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+        run: |
+          set -o pipefail
+
+          PROJECT_DIR=$(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1 | xargs -r dirname)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "::error title=Lỗi cấu trúc thư mục::Không tìm thấy file settings.gradle.kts hoặc settings.gradle trong repository!"
+            exit 1
+          fi
+
+          echo "::notice title=Thư mục dự án::Đã tìm thấy source tại $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+
+          if [ ! -f "gradlew" ]; then
+            gradle wrapper --gradle-version 8.5
+          fi
+          chmod +x gradlew
+
+          # Chạy Gradle và đẩy toàn bộ lỗi Kotlin/Gradle lên GitHub Annotations
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log | awk '
+            /^e: file:\/\// {
+              msg=$0
+              sub(/^e: file:\/\//, "", msg)
+              split(msg, a, ":")
+              file=a[1]
+              line=a[2]
+              col=a[3]
+              sub(/^[^:]+:[0-9]+:[0-9]+ /, "", msg)
+              printf "::error file=%s,line=%s,col=%s,title=Lỗi biên dịch Kotlin::%s\n", file, line, col, msg
+              next
+            }
+            /^FAILURE: Build failed with an exception/ {
+              print "::error title=Gradle Build Failed::Quá trình build thất bại. Kiểm tra chi tiết bên dưới."
+            }
+            /^\* What went wrong:/ {
+              getline detail
+              gsub(/^[[:space:]]+/, "", detail)
+              printf "::error title=Nguyên nhân lỗi Gradle::%s\n", detail
+            }
+          '
+
+          mkdir -p "$GITHUB_WORKSPACE/output_apk"
+          APK_PATH=$(find . -path "*/build/outputs/apk/debug/*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "::error title=Không tìm thấy APK::Build kết thúc nhưng không xuất hiện file app-debug.apk"
+            exit 1
+          fi
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/output_apk/ChatOnline.apk"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatOnline-debug
+          path: output_apk/ChatOnline.apk
+          if-no-files-found: error
+
+          
