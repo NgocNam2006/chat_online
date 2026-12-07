@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.calendar.io.model.AppNotification
+import com.calendar.io.model.BuffRequest
 import com.calendar.io.model.ChatGroup
 import com.calendar.io.model.ChatMessage
 import com.calendar.io.model.FriendRequest
@@ -1206,7 +1207,7 @@ class AppStorage(private val context: Context) {
         ChatExtrasHelper.votePoll(db, docRef, optionId, userId)
     }
 
-    // ==================== QUẢN TRỊ ADMIN & HỆ THỐNG ====================
+    // ==================== QUẢN TRỊ ADMIN, BUFF & DUYỆT ĐƠN CTV ====================
 
     suspend fun adminBuffFollowersOnline(targetUserId: String, amount: Int, isSetExact: Boolean): Result< Unit > {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
@@ -1263,6 +1264,99 @@ class AppStorage(private val context: Context) {
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi buff lượt chia sẻ"))
+        }
+    }
+
+    fun observeBuffRequests(): Flow< List< BuffRequest > > = callbackFlow {
+        val firestore = db
+        if (firestore == null) {
+            trySend(ArrayList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("buff_requests")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.map { doc ->
+                    BuffRequest(
+                        id = doc.id,
+                        requesterId = doc.getString("requesterId") ?: "",
+                        requesterName = doc.getString("requesterName") ?: "Cộng tác viên",
+                        requesterAvatar = doc.getString("requesterAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
+                        buffType = (doc.getLong("buffType") ?: 0L).toInt(),
+                        isSetExact = doc.getBoolean("isSetExact") ?: false,
+                        amount = (doc.getLong("amount") ?: 0L).toInt(),
+                        targetId = doc.getString("targetId") ?: "",
+                        targetLabel = doc.getString("targetLabel") ?: "",
+                        status = doc.getString("status") ?: "PENDING",
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                } ?: ArrayList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun submitBuffRequestByCtvOnline(
+        requester: UserAccount,
+        buffType: Int,
+        isSetExact: Boolean,
+        amount: Int,
+        targetId: String,
+        targetLabel: String
+    ): Result< Unit > {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        if (amount < 0) return Result.failure(Exception("Số lượng không hợp lệ"))
+        if (targetId.isBlank()) return Result.failure(Exception("Chưa chọn đối tượng nhận buff"))
+
+        return try {
+            val reqId = UUID.randomUUID().toString()
+            val data = HashMap< String, Any >()
+            data["requesterId"] = requester.id
+            data["requesterName"] = requester.displayName
+            data["requesterAvatar"] = requester.avatarUrl
+            data["buffType"] = buffType
+            data["isSetExact"] = isSetExact
+            data["amount"] = amount
+            data["targetId"] = targetId
+            data["targetLabel"] = targetLabel
+            data["status"] = "PENDING"
+            data["timestamp"] = System.currentTimeMillis()
+            firestore.collection("buff_requests").document(reqId).set(data).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Không thể gửi yêu cầu buff"))
+        }
+    }
+
+    suspend fun approveBuffRequestOnline(req: BuffRequest): Result< Unit > {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        return try {
+            val buffRes = when (req.buffType) {
+                0 -> adminBuffFollowersOnline(req.targetId, req.amount, req.isSetExact)
+                1 -> adminBuffPostLikesOnline(req.targetId, req.amount, req.isSetExact)
+                else -> adminBuffPostSharesOnline(req.targetId, req.amount, req.isSetExact)
+            }
+            buffRes.getOrThrow()
+            firestore.collection("buff_requests").document(req.id)
+                .update("status", "APPROVED")
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi duyệt đơn buff"))
+        }
+    }
+
+    suspend fun rejectBuffRequestOnline(requestId: String): Result< Unit > {
+        val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
+        return try {
+            firestore.collection("buff_requests").document(requestId)
+                .update("status", "REJECTED")
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(Exception(e.localizedMessage ?: "Lỗi từ chối đơn buff"))
         }
     }
 
