@@ -1,8 +1,12 @@
 package com.calendar.io.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,10 +43,17 @@ fun SettingsScreen(
     val isGuest = currentUser.role == UserRole.GUEST
     val adminZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
-    // Đổi tên hiển thị
+    // State chỉnh sửa Profile
+    val presetAvatars = listOf("😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀", "💎", "🌸", "🔥", "👑", "🍀")
+    var selectedAvatar by remember(currentUser.avatarUrl) { mutableStateOf(currentUser.avatarUrl.ifEmpty { "😀" }) }
     var displayNameInput by remember(currentUser.displayName) { mutableStateOf(currentUser.displayName) }
-    var nameStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var isSavingName by remember { mutableStateOf(false) }
+    var genderInput by remember(currentUser.gender) { mutableStateOf(currentUser.gender.ifEmpty { "Nam" }) }
+    var birthdayInput by remember(currentUser.birthday) { mutableStateOf(currentUser.birthday) }
+    var linksInput by remember(currentUser.socialLinks) {
+        mutableStateOf(currentUser.socialLinks.joinToString("\n"))
+    }
+    var profileStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var isSavingProfile by remember { mutableStateOf(false) }
 
     // Đổi mật khẩu
     var currentPassword by remember { mutableStateOf("") }
@@ -60,7 +71,7 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Thẻ thông tin tài khoản hiện tại
+        // Thẻ xem nhanh Profile hiện tại
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -73,17 +84,12 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = CircleShape,
                     color = EmeraldPrimary.copy(alpha = 0.14f),
-                    modifier = Modifier.size(56.dp)
+                    modifier = Modifier.size(60.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = null,
-                            tint = EmeraldPrimary,
-                            modifier = Modifier.size(30.dp)
-                        )
+                        Text(selectedAvatar.take(2), fontSize = 28.sp)
                     }
                 }
                 Spacer(modifier = Modifier.width(14.dp))
@@ -121,72 +127,126 @@ fun SettingsScreen(
             }
         }
 
-        // Khối 1: Đổi tên hiển thị
+        // Khối 1: Chỉnh sửa Profile (Avatar, Tên, Giới tính, Sinh nhật, Liên kết)
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Badge, contentDescription = null, tint = EmeraldPrimary)
+                    Icon(Icons.Default.ManageAccounts, contentDescription = null, tint = EmeraldPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Đổi tên hiển thị", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Chỉnh sửa Profile cá nhân", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Tên này sẽ hiển thị trên thanh tiêu đề và trong phòng Chat Tổng.",
-                    fontSize = 12.sp,
-                    color = Color(0xFF64748B)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+
+                Text("Chọn Avatar biểu tượng:", fontSize = 12.sp, color = Color(0xFF64748B))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(presetAvatars) { emoji ->
+                        val isSelected = selectedAvatar == emoji
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isSelected) EmeraldPrimary else Color(0xFFF1F5F9),
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clickable { selectedAvatar = emoji; profileStatus = null }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(emoji, fontSize = 20.sp)
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = displayNameInput,
-                    onValueChange = { displayNameInput = it; nameStatus = null },
-                    label = { Text("Tên hiển thị mới") },
+                    onValueChange = { displayNameInput = it; profileStatus = null },
+                    label = { Text("Tên hiển thị") },
+                    leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 )
-                if (nameStatus != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
+
+                Text("Giới tính:", fontSize = 12.sp, color = Color(0xFF64748B))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Nam", "Nữ", "Khác").forEach { g ->
+                        FilterChip(
+                            selected = genderInput == g,
+                            onClick = { genderInput = g; profileStatus = null },
+                            label = { Text(g) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = birthdayInput,
+                    onValueChange = { birthdayInput = it; profileStatus = null },
+                    label = { Text("Ngày sinh nhật (vd: 15/08/2004)") },
+                    leadingIcon = { Icon(Icons.Default.Cake, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                OutlinedTextField(
+                    value = linksInput,
+                    onValueChange = { linksInput = it; profileStatus = null },
+                    label = { Text("Đường dẫn các liên kết (mỗi link 1 dòng)") },
+                    placeholder = { Text("https://facebook.com/...\nhttps://zalo.me/...") },
+                    leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                if (profileStatus != null) {
                     Text(
-                        text = nameStatus!!.second,
+                        text = profileStatus!!.second,
                         fontSize = 12.sp,
-                        color = if (nameStatus!!.first) EmeraldPrimary else DangerRed
+                        color = if (profileStatus!!.first) EmeraldPrimary else DangerRed
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+
                 Button(
                     onClick = {
-                        isSavingName = true
-                        nameStatus = null
+                        isSavingProfile = true
+                        profileStatus = null
+                        val linksList = linksInput.lines().map { it.trim() }.filter { it.isNotEmpty() }
                         scope.launch {
-                            val res = storage.updateDisplayNameOnline(currentUser, displayNameInput)
-                            isSavingName = false
+                            val res = storage.updateUserProfileOnline(
+                                user = currentUser,
+                                displayName = displayNameInput,
+                                avatarUrl = selectedAvatar,
+                                gender = genderInput,
+                                birthday = birthdayInput,
+                                socialLinks = linksList
+                            )
+                            isSavingProfile = false
                             res.onSuccess { updated ->
                                 onUserUpdated(updated)
-                                nameStatus = Pair(true, "Đã cập nhật tên hiển thị thành công!")
+                                profileStatus = Pair(true, "Đã lưu hồ sơ Profile lên Cloud!")
                             }.onFailure { err ->
-                                nameStatus = Pair(false, err.message ?: "Lỗi cập nhật tên")
+                                profileStatus = Pair(false, err.message ?: "Lỗi lưu Profile")
                             }
                         }
                     },
-                    enabled = !isSavingName,
+                    enabled = !isSavingProfile,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
                 ) {
-                    if (isSavingName) {
+                    if (isSavingProfile) {
                         CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     } else {
-                        Text("Lưu tên hiển thị", fontWeight = FontWeight.Bold)
+                        Text("Lưu thông tin Profile", fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
-        // Khối 2: Đổi mật khẩu (Chỉ dành cho tài khoản đã đăng ký, ẩn nếu là Guest)
+        // Khối 2: Đổi mật khẩu
         if (!isGuest) {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -303,26 +363,6 @@ fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                }
-            }
-        } else {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Bạn đang dùng tài khoản Khách (Guest)",
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF92400E),
-                        fontSize = 14.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Đăng xuất và chọn tab Đăng ký để tạo tài khoản chính thức có mật khẩu bảo vệ.",
-                        fontSize = 12.sp,
-                        color = Color(0xFF92400E)
-                    )
                 }
             }
         }
