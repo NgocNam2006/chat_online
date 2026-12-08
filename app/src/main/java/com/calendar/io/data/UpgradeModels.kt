@@ -51,3 +51,14 @@ data class GlobalAnnouncement(
     val updatedBy: String = "",
     val updatedAt: Long = 0L
 )
+
+data class FeedPostItem(
+    val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorAvatar: String = "🙂",
+    val content: String = "",
+    val imageUrl: String = "",
+    val likedBy: List<String> = emptyList(),
+    val timestamp: Long = 0L
+)
