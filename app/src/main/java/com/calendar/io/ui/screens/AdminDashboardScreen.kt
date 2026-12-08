@@ -22,7 +22,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.ContentReport
 import com.calendar.io.data.MaintenanceState
+import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.model.BuffRequest
 import com.calendar.io.model.SocialPost
@@ -30,6 +32,7 @@ import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.OnlineStatusPill
 import com.calendar.io.ui.components.UserAvatarView
+import com.calendar.io.ui.components.VerifiedBadgeIcon
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
@@ -52,14 +55,17 @@ fun AdminDashboardScreen(
     val users by storage.observeAllUsers().collectAsState(initial = emptyList())
     val posts by storage.observeSocialPosts().collectAsState(initial = emptyList())
     val buffRequests by storage.observeBuffRequests().collectAsState(initial = emptyList())
+    val reports by remember { SocialRepository.observeAllReports() }.collectAsState(initial = emptyList())
+    val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
     val guestLoginEnabled by storage.observeGuestLoginEnabled().collectAsState(initial = true)
     val savedZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
-    // 0: Quản lý chung | 1: Buff Tương Tác (Admin + CTV)
+    // 0: Quản lý chung | 1: Buff Tương Tác (Admin + CTV) | 2: Kiểm duyệt Báo cáo (Admin)
     var adminTabIndex by remember { mutableIntStateOf(0) }
     val pendingBuffCount = remember(buffRequests) { buffRequests.count { it.status == "PENDING" } }
+    val pendingReportsCount = remember(reports) { reports.count { it.status == "PENDING" } }
 
     var announcementInput by remember(announcement) { mutableStateOf(announcement) }
     var maintenanceMsgInput by remember(maintenanceState.message) { mutableStateOf(maintenanceState.message) }
@@ -87,7 +93,9 @@ fun AdminDashboardScreen(
         ) {
             AdminTabSwitcherRow(
                 selectedTab = adminTabIndex,
-                pendingCount = if (isFullAdmin) pendingBuffCount else 0,
+                pendingBuffCount = if (isFullAdmin) pendingBuffCount else 0,
+                showReportsTab = isFullAdmin,
+                pendingReportsCount = pendingReportsCount,
                 onSelectTab = { adminTabIndex = it }
             )
             AdminBuffTabPane(
@@ -96,6 +104,31 @@ fun AdminDashboardScreen(
                 users = users,
                 posts = posts,
                 buffRequests = buffRequests,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        }
+        return
+    }
+
+    if (isFullAdmin && adminTabIndex == 2) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+        ) {
+            AdminTabSwitcherRow(
+                selectedTab = adminTabIndex,
+                pendingBuffCount = pendingBuffCount,
+                showReportsTab = true,
+                pendingReportsCount = pendingReportsCount,
+                onSelectTab = { adminTabIndex = it }
+            )
+            AdminReportsTabPane(
+                storage = storage,
+                users = users,
+                reports = reports,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -115,7 +148,9 @@ fun AdminDashboardScreen(
             item {
                 AdminTabSwitcherRow(
                     selectedTab = adminTabIndex,
-                    pendingCount = if (isFullAdmin) pendingBuffCount else 0,
+                    pendingBuffCount = if (isFullAdmin) pendingBuffCount else 0,
+                    showReportsTab = isFullAdmin,
+                    pendingReportsCount = pendingReportsCount,
                     onSelectTab = { adminTabIndex = it },
                     useHorizontalPadding = false
                 )
@@ -200,7 +235,7 @@ fun AdminDashboardScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(2.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -235,7 +270,7 @@ fun AdminDashboardScreen(
                                     text = "Đăng nhập chế độ Khách (Guest)",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
-                                    color = Color(0xFF0F172A)
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = if (guestLoginEnabled) "Đang bật: Người dùng có thể vào nhanh không cần tài khoản"
@@ -267,7 +302,7 @@ fun AdminDashboardScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(2.dp)
                 ) {
                     Column(
@@ -345,7 +380,7 @@ fun AdminDashboardScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(2.dp)
                 ) {
                     Column(
@@ -452,7 +487,7 @@ fun AdminDashboardScreen(
                     else "Danh sách thành viên (${filteredUsers.size})",
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 16.sp,
-                    color = Color(0xFF0F172A)
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 OutlinedTextField(
                     value = userSearchQuery,
@@ -462,8 +497,8 @@ fun AdminDashboardScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -477,13 +512,14 @@ fun AdminDashboardScreen(
             val user = filteredUsers[idx]
             val isMe = user.id == currentUser.id
             val totalFol = user.followerIds.size + user.boostedFollowers
+            val isVerified = userMetaMap[user.id]?.isVerified == true
             val presence by remember(user.id) {
                 UpgradeRepository.observeUserPresence(user.id)
             }.collectAsState(initial = null)
 
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
                 Column(
@@ -504,6 +540,7 @@ fun AdminDashboardScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                VerifiedBadgeIcon(isVerified = isVerified, size = 15.dp)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -541,6 +578,43 @@ fun AdminDashboardScreen(
                                 color = if (user.isBanned || user.isChatBanned) DangerRed else Color(0xFF64748B)
                             )
                             OnlineStatusPill(presence = presence)
+                        }
+                    }
+
+                    if (isFullAdmin) {
+                        // Nút cấp / gỡ Tích xanh cho bất kỳ tài khoản nào (kể cả Admin)
+                        OutlinedButton(
+                            onClick = {
+                                val nextVerified = !isVerified
+                                scope.launch {
+                                    SocialRepository.setUserVerified(user.id, nextVerified)
+                                        .onSuccess {
+                                            Toast.makeText(
+                                                context,
+                                                if (nextVerified) "Đã cấp Tích xanh cho ${user.displayName}!"
+                                                else "Đã gỡ Tích xanh của ${user.displayName}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = null,
+                                tint = if (isVerified) Color(0xFF64748B) else Color(0xFF1D9BF0),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isVerified) "Gỡ Tích xanh xác minh" else "Cấp Tích xanh xác minh",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isVerified) Color(0xFF64748B) else Color(0xFF1D9BF0)
+                            )
                         }
                     }
 
@@ -769,7 +843,9 @@ fun AdminDashboardScreen(
 @Composable
 private fun AdminTabSwitcherRow(
     selectedTab: Int,
-    pendingCount: Int,
+    pendingBuffCount: Int,
+    showReportsTab: Boolean,
+    pendingReportsCount: Int,
     onSelectTab: (Int) -> Unit,
     useHorizontalPadding: Boolean = true
 ) {
@@ -777,35 +853,37 @@ private fun AdminTabSwitcherRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = if (useHorizontalPadding) 14.dp else 0.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         FilterChip(
             selected = selectedTab == 0,
             onClick = { onSelectTab(0) },
             leadingIcon = {
-                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
             },
-            label = { Text("Quản lý hệ thống", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            label = {
+                Text("Hệ thống", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
             modifier = Modifier.weight(1f)
         )
         FilterChip(
             selected = selectedTab == 1,
             onClick = { onSelectTab(1) },
             leadingIcon = {
-                Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
             },
             label = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Buff Tương Tác", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (pendingCount > 0) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                    Text("Buff", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (pendingBuffCount > 0) {
+                        Spacer(modifier = Modifier.width(4.dp))
                         Surface(shape = CircleShape, color = DangerRed) {
                             Text(
-                                text = pendingCount.toString(),
+                                text = pendingBuffCount.toString(),
                                 color = Color.White,
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                             )
                         }
                     }
@@ -813,6 +891,279 @@ private fun AdminTabSwitcherRow(
             },
             modifier = Modifier.weight(1f)
         )
+        if (showReportsTab) {
+            FilterChip(
+                selected = selectedTab == 2,
+                onClick = { onSelectTab(2) },
+                leadingIcon = {
+                    Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Báo cáo", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (pendingReportsCount > 0) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Surface(shape = CircleShape, color = DangerRed) {
+                                Text(
+                                    text = pendingReportsCount.toString(),
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdminReportsTabPane(
+    storage: AppStorage,
+    users: List<UserAccount>,
+    reports: List<ContentReport>,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var onlyPending by remember { mutableStateOf(true) }
+
+    val visibleReports = remember(reports, onlyPending) {
+        if (onlyPending) reports.filter { it.status == "PENDING" } else reports
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "report_filter_row") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = onlyPending,
+                    onClick = { onlyPending = true },
+                    label = {
+                        Text(
+                            text = "Chờ xử lý (${reports.count { it.status == "PENDING" }})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                )
+                FilterChip(
+                    selected = !onlyPending,
+                    onClick = { onlyPending = false },
+                    label = {
+                        Text(
+                            text = "Tất cả (${reports.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                )
+            }
+        }
+
+        if (visibleReports.isEmpty()) {
+            item(key = "report_empty") {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(2.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            Icons.Default.VerifiedUser,
+                            contentDescription = null,
+                            tint = Color(0xFF16A34A),
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = if (onlyPending) "Không có báo cáo vi phạm nào đang chờ xử lý" else "Chưa có báo cáo vi phạm nào",
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF475569),
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        } else {
+            items(
+                count = visibleReports.size,
+                key = { idx -> "rep_${idx}_${visibleReports[idx].id}" }
+            ) { idx ->
+                val rep = visibleReports[idx]
+                val timeStr = remember(rep.createdAt) {
+                    runCatching {
+                        if (rep.createdAt > 0L) SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(rep.createdAt))
+                        else ""
+                    }.getOrDefault("")
+                }
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(2.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (rep.targetType == "POST") IndigoPrimary.copy(alpha = 0.14f) else DangerRed.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = if (rep.targetType == "POST") "BÀI VIẾT" else "TÀI KHOẢN",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (rep.targetType == "POST") IndigoPrimary else DangerRed,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Bởi ${rep.reporterName}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF64748B)
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = when (rep.status) {
+                                    "RESOLVED" -> Color(0xFF16A34A).copy(alpha = 0.15f)
+                                    "DISMISSED" -> Color(0xFF94A3B8).copy(alpha = 0.2f)
+                                    else -> AmberAccent.copy(alpha = 0.18f)
+                                }
+                            ) {
+                                Text(
+                                    text = when (rep.status) {
+                                        "RESOLVED" -> "ĐÃ XỬ LÝ"
+                                        "DISMISSED" -> "ĐÃ BỎ QUA"
+                                        else -> "CHỜ XỬ LÝ"
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = when (rep.status) {
+                                        "RESOLVED" -> Color(0xFF16A34A)
+                                        "DISMISSED" -> Color(0xFF64748B)
+                                        else -> Color(0xFFB45309)
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = rep.targetLabel.ifBlank { "ID: ${rep.targetId}" },
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Lý do: ${rep.reason}",
+                                    fontSize = 12.sp,
+                                    color = DangerRed
+                                )
+                                if (timeStr.isNotBlank()) {
+                                    Text(text = timeStr, fontSize = 10.sp, color = Color(0xFF64748B))
+                                }
+                            }
+                        }
+
+                        if (rep.status == "PENDING") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (rep.targetType == "POST") {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                storage.deleteSocialPostOnline(rep.targetId)
+                                                SocialRepository.updateReportStatus(rep.id, "RESOLVED")
+                                                Toast.makeText(context, "Đã xóa bài viết vi phạm!", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Xóa bài", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            val ownerId = rep.targetOwnerId.ifBlank { rep.targetId }
+                                            val targetUser = users.find { it.id == ownerId }
+                                            if (targetUser != null && !targetUser.isBanned) {
+                                                storage.toggleBanUserOnline(targetUser.id, false)
+                                            }
+                                            UpgradeRepository.setUserAccountBanned(
+                                                targetUserId = ownerId,
+                                                banned = true,
+                                                reason = "Vi phạm cộng đồng: ${rep.reason}"
+                                            )
+                                            SocialRepository.updateReportStatus(rep.id, "RESOLVED")
+                                            Toast.makeText(context, "Đã khóa tài khoản vi phạm!", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Khóa TK", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            SocialRepository.updateReportStatus(rep.id, "DISMISSED")
+                                            Toast.makeText(context, "Đã bỏ qua báo cáo", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Bỏ qua", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -943,7 +1294,7 @@ private fun AdminBuffTabPane(
                 item(key = "buff_empty_req") {
                     Card(
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         elevation = CardDefaults.cardElevation(2.dp)
                     ) {
                         Column(
@@ -985,7 +1336,7 @@ private fun AdminBuffTabPane(
             item(key = "buff_form_card") {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(2.dp)
                 ) {
                     Column(
@@ -1002,7 +1353,7 @@ private fun AdminBuffTabPane(
                                 else "Yêu cầu Buff (Chờ Admin duyệt)",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 16.sp,
-                                color = Color(0xFF0F172A)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
 
@@ -1183,7 +1534,7 @@ private fun AdminBuffTabPane(
             item(key = "buff_search_card") {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(2.dp)
                 ) {
                     Column(
@@ -1197,7 +1548,7 @@ private fun AdminBuffTabPane(
                             else "Chọn bài viết nhận Buff (${filteredPosts.size})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = Color(0xFF0F172A)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
 
                         OutlinedTextField(
@@ -1225,7 +1576,7 @@ private fun AdminBuffTabPane(
                     val isChosen = u.id == selectedUserId
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else Color.White,
+                        color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
                         shadowElevation = 1.dp,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1260,7 +1611,7 @@ private fun AdminBuffTabPane(
                     val isChosen = p.id == selectedPostId
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else Color.White,
+                        color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
                         shadowElevation = 1.dp,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1322,7 +1673,7 @@ private fun BuffRequestItemCard(
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(2.dp)
     ) {
         Column(
@@ -1343,7 +1694,7 @@ private fun BuffRequestItemCard(
                         text = "CTV: ${req.requesterName}",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = Color(0xFF0F172A)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     if (timeStr.isNotEmpty()) {
                         Text(
@@ -1382,7 +1733,7 @@ private fun BuffRequestItemCard(
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0xFFF8FAFC),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1398,7 +1749,7 @@ private fun BuffRequestItemCard(
                     Text(
                         text = "Mục tiêu: ${req.targetLabel}",
                         fontSize = 12.sp,
-                        color = Color(0xFF334155),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1472,7 +1823,7 @@ private fun AdminStatBox(
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(2.dp),
         modifier = modifier
     ) {
