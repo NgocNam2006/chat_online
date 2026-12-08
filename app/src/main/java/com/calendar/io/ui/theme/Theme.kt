@@ -8,14 +8,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 
-val IndigoPrimary = Color(0xFF6366F1)
+val FacebookBlue = Color(0xFF1877F2)
+val FacebookDividerLight = Color(0xFFE4E6EB)
+val FacebookDividerDark = Color(0xFF18191A)
+
+val IndigoPrimary = Color(0xFF1877F2)
 val TealAccent = Color(0xFF14B8A6)
-val EmeraldPrimary = Color(0xFF6366F1) // Đồng bộ tông tím-xanh chủ đạo mới
+val EmeraldPrimary = Color(0xFF1877F2)
 val AmberAccent = Color(0xFFF59E0B)
 val DangerRed = Color(0xFFEF4444)
-val SoftBg = Color(0xFFF6F8FC)
-val DarkSoftBg = Color(0xFF0F172A)
-val DarkSurfaceCard = Color(0xFF1E293B)
+val SoftBg = Color(0xFFF0F2F5)
+val DarkSoftBg = Color(0xFF18191A)
+val DarkSurfaceCard = Color(0xFF242526)
 
 object ThemeModeManager {
     private const val PREF_NAME = "chat_online_theme_prefs"
@@ -42,23 +46,23 @@ object ThemeModeManager {
 }
 
 private val AppColorScheme = lightColorScheme(
-    primary = IndigoPrimary,
+    primary = FacebookBlue,
     secondary = TealAccent,
     background = SoftBg,
     surface = Color.White,
     onPrimary = Color.White,
-    onBackground = Color(0xFF0F172A),
-    onSurface = Color(0xFF0F172A)
+    onBackground = Color(0xFF050505),
+    onSurface = Color(0xFF050505)
 )
 
 private val AppDarkColorScheme = darkColorScheme(
-    primary = Color(0xFF818CF8),
+    primary = Color(0xFF4599FF),
     secondary = TealAccent,
     background = DarkSoftBg,
     surface = DarkSurfaceCard,
     onPrimary = Color.White,
-    onBackground = Color(0xFFF8FAFC),
-    onSurface = Color(0xFFF1F5F9)
+    onBackground = Color(0xFFE4E6EB),
+    onSurface = Color(0xFFE4E6EB)
 )
 
 @Composable
