@@ -4,15 +4,20 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Share
@@ -25,25 +30,38 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.calendar.io.data.AppStorage
-import com.calendar.io.data.UpgradeRepository
+import com.calendar.io.data.*
 import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
-import com.calendar.io.ui.components.Base64ImageView
-import com.calendar.io.ui.components.UserAvatarView
-import com.calendar.io.ui.components.encodeUriToPostImageDataUrl
+import com.calendar.io.ui.components.*
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.IndigoPrimary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
+
+private data class PendingPostExtraAttachment(
+    val authorId: String,
+    val createdAtMs: Long,
+    val privacy: PostPrivacy,
+    val feeling: String = "",
+    val extraImages: List<String> = emptyList(),
+    val quoteAuthorName: String = "",
+    val quoteContent: String = "",
+    val quoteImageUrl: String = ""
+)
 
 @Composable
 fun SocialFeedScreen(
@@ -53,19 +71,60 @@ fun SocialFeedScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
     val posts by storage.observeSocialPosts().collectAsState(initial = emptyList())
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
+    val stories by remember { SocialRepository.observeActiveStories() }.collectAsState(initial = emptyList())
+    val postExtrasMap by remember { SocialRepository.observeAllPostExtras() }.collectAsState(initial = emptyMap())
+    val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
     val bookmarkedIds by remember(currentUser.id) {
         UpgradeRepository.observeBookmarkedPostIds(currentUser.id)
     }.collectAsState(initial = emptySet())
 
     var searchQuery by remember { mutableStateOf("") }
+    var activeHashtag by remember { mutableStateOf<String?>(null) }
     var onlyBookmarked by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var isInitialLoading by remember { mutableStateOf(true) }
+
     var showCreatePostDialog by remember { mutableStateOf(false) }
+    var showCreateStoryDialog by remember { mutableStateOf(false) }
+    var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
+    var showCommunityGroupsDialog by remember { mutableStateOf(false) }
     var activeCommentPost by remember { mutableStateOf<SocialPost?>(null) }
+    var editingPost by remember { mutableStateOf<SocialPost?>(null) }
+    var sharingQuotePost by remember { mutableStateOf<SocialPost?>(null) }
+    var reportingPost by remember { mutableStateOf<SocialPost?>(null) }
+    var viewerImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+    var pendingExtra by remember { mutableStateOf<PendingPostExtraAttachment?>(null) }
+
+    LaunchedEffect(Unit) {
+        delay(450L)
+        isInitialLoading = false
+    }
+
+    // Tự động gắn dữ liệu mở rộng (album ảnh, quyền riêng tư, cảm xúc, quote share) vào bài viết mới tạo
+    LaunchedEffect(posts, pendingExtra) {
+        val pending = pendingExtra ?: return@LaunchedEffect
+        val matched = posts.firstOrNull { p ->
+            p.authorId == pending.authorId && p.timestamp >= pending.createdAtMs - 10_000L
+        }
+        if (matched != null) {
+            pendingExtra = null
+            SocialRepository.savePostExtraMetadata(
+                postId = matched.id,
+                privacy = pending.privacy,
+                feeling = pending.feeling,
+                extraImages = pending.extraImages,
+                quoteAuthorName = pending.quoteAuthorName,
+                quoteContent = pending.quoteContent,
+                quoteImageUrl = pending.quoteImageUrl
+            )
+        }
+    }
 
     val matchingUsers = remember(allUsers, searchQuery, currentUser.id, currentUser.blockedIds) {
-        val q = searchQuery.trim()
+        val q = searchQuery.trim().removePrefix("@")
         if (q.isBlank()) emptyList()
         else allUsers.filter { u ->
             u.id != currentUser.id &&
@@ -74,16 +133,51 @@ fun SocialFeedScreen(
         }.take(6)
     }
 
-    val filteredPosts = remember(posts, searchQuery, onlyBookmarked, bookmarkedIds, currentUser.blockedIds) {
+    val filteredPosts = remember(
+        posts,
+        postExtrasMap,
+        searchQuery,
+        activeHashtag,
+        onlyBookmarked,
+        bookmarkedIds,
+        currentUser.id,
+        currentUser.friendIds,
+        currentUser.blockedIds,
+        currentUser.role
+    ) {
         val q = searchQuery.trim()
+        val tagFilter = activeHashtag
         posts.filter { post ->
             if (currentUser.blockedIds.contains(post.authorId)) return@filter false
+
+            val extra = postExtrasMap[post.id]
+            val privacy = PostPrivacy.fromCode(extra?.privacy)
+            val canView = when (privacy) {
+                PostPrivacy.PUBLIC -> true
+                PostPrivacy.FRIENDS ->
+                    post.authorId == currentUser.id ||
+                        currentUser.role == UserRole.ADMIN ||
+                        currentUser.friendIds.contains(post.authorId)
+                PostPrivacy.ONLY_ME ->
+                    post.authorId == currentUser.id || currentUser.role == UserRole.ADMIN
+            }
+            if (!canView) return@filter false
+
             if (onlyBookmarked && !bookmarkedIds.contains(post.id)) return@filter false
+
+            val effectiveContent = extra?.editedContent?.takeIf { extra.isEdited && it.isNotBlank() } ?: post.content
+            if (!tagFilter.isNullOrBlank() && !effectiveContent.contains(tagFilter, ignoreCase = true)) {
+                return@filter false
+            }
+
             if (q.isBlank()) true
-            else post.content.contains(q, ignoreCase = true) ||
-                post.authorName.contains(q, ignoreCase = true)
+            else effectiveContent.contains(q, ignoreCase = true) ||
+                post.authorName.contains(q, ignoreCase = true) ||
+                (extra?.feeling?.contains(q, ignoreCase = true) == true)
         }
     }
+
+    val myPinnedPostId = userMetaMap[currentUser.id]?.pinnedPostId.orEmpty()
 
     LazyColumn(
         modifier = Modifier
@@ -92,18 +186,18 @@ fun SocialFeedScreen(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Thanh tìm kiếm bài viết / thành viên + Lọc bài viết đã lưu
-        item {
+        // Thanh tìm kiếm + Đã lưu + Hội nhóm + Làm mới
+        item(key = "feed_search_tools") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Tìm bài viết hoặc @người dùng...", fontSize = 13.sp) },
+                        placeholder = { Text("Tìm bài viết, #tag hoặc @người dùng...", fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(19.dp)) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -115,31 +209,81 @@ fun SocialFeedScreen(
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
                         ),
                         modifier = Modifier.weight(1f)
                     )
 
-                    FilterChip(
-                        selected = onlyBookmarked,
-                        onClick = { onlyBookmarked = !onlyBookmarked },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (onlyBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                contentDescription = null,
-                                tint = if (onlyBookmarked) AmberAccent else Color(0xFF475569),
-                                modifier = Modifier.size(17.dp)
+                    FilledTonalIconButton(
+                        onClick = {
+                            if (!isRefreshing) {
+                                scope.launch {
+                                    isRefreshing = true
+                                    delay(500L)
+                                    isRefreshing = false
+                                    Toast.makeText(context, "Đã làm mới bảng tin", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Làm mới", modifier = Modifier.size(20.dp))
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        FilterChip(
+                            selected = !onlyBookmarked && activeHashtag == null,
+                            onClick = {
+                                onlyBookmarked = false
+                                activeHashtag = null
+                            },
+                            label = { Text("Bảng tin", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = onlyBookmarked,
+                            onClick = { onlyBookmarked = !onlyBookmarked },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (onlyBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                    contentDescription = null,
+                                    tint = if (onlyBookmarked) AmberAccent else Color(0xFF475569),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("Đã lưu (${bookmarkedIds.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        AssistChip(
+                            onClick = { showCommunityGroupsDialog = true },
+                            leadingIcon = {
+                                Icon(Icons.Default.Groups, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(17.dp))
+                            },
+                            label = { Text("Hội nhóm", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                        )
+                    }
+                    if (!activeHashtag.isNullOrBlank()) {
+                        item {
+                            InputChip(
+                                selected = true,
+                                onClick = { activeHashtag = null },
+                                label = { Text(activeHashtag!!, fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                trailingIcon = {
+                                    Icon(Icons.Default.Close, contentDescription = "Bỏ lọc", modifier = Modifier.size(15.dp))
+                                }
                             )
-                        },
-                        label = { Text("Đã lưu", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                    )
+                        }
+                    }
                 }
 
                 if (matchingUsers.isNotEmpty()) {
                     Card(
                         shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         elevation = CardDefaults.cardElevation(2.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -164,6 +308,7 @@ fun SocialFeedScreen(
                                     UserAvatarView(avatarData = u.avatarUrl, size = 30.dp, emojiFontSize = 14.sp)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    VerifiedBadgeIcon(isVerified = userMetaMap[u.id]?.isVerified == true, size = 14.dp)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("@${u.username}", fontSize = 12.sp, color = Color(0xFF64748B))
                                 }
@@ -174,10 +319,21 @@ fun SocialFeedScreen(
             }
         }
 
-        item {
+        // Hàng Tin 24 giờ (Stories)
+        item(key = "feed_stories_bar") {
+            StoriesBarSection(
+                currentUser = currentUser,
+                stories = stories,
+                onCreateStoryClick = { showCreateStoryDialog = true },
+                onOpenStory = { story -> viewingStory = story }
+            )
+        }
+
+        // Khung đăng bài nhanh gốc (giữ nguyên giao diện ban đầu)
+        item(key = "feed_create_post_box") {
             Card(
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
                 Row(
@@ -195,7 +351,7 @@ fun SocialFeedScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0xFFF1F5F9),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
@@ -207,7 +363,7 @@ fun SocialFeedScreen(
                         ) {
                             Text(
                                 text = "Bạn đang nghĩ gì?",
-                                color = Color(0xFF475569),
+                                color = Color(0xFF64748B),
                                 fontSize = 14.sp
                             )
                         }
@@ -225,11 +381,38 @@ fun SocialFeedScreen(
             }
         }
 
-        if (filteredPosts.isEmpty()) {
-            item {
+        // Gợi ý kết bạn (Những người bạn có thể biết)
+        if (!onlyBookmarked && searchQuery.isBlank() && activeHashtag == null) {
+            item(key = "feed_friend_suggestions") {
+                FriendSuggestionsRow(
+                    currentUser = currentUser,
+                    allUsers = allUsers,
+                    verifiedMap = userMetaMap,
+                    onOpenProfile = onOpenUserProfile,
+                    onAddFriendClick = { targetUser ->
+                        scope.launch {
+                            storage.sendFriendRequestOnline(currentUser, targetUser.id)
+                                .onSuccess {
+                                    Toast.makeText(context, "Đã gửi lời mời kết bạn tới ${targetUser.displayName}!", Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure {
+                                    Toast.makeText(context, it.message ?: "Không thể gửi lời mời", Toast.LENGTH_SHORT).show()
+                                }
+                        }
+                    }
+                )
+            }
+        }
+
+        if (isInitialLoading || isRefreshing) {
+            items(3) {
+                ShimmerPostPlaceholder()
+            }
+        } else if (filteredPosts.isEmpty()) {
+            item(key = "feed_empty") {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
                         modifier = Modifier
@@ -247,6 +430,7 @@ fun SocialFeedScreen(
                         Text(
                             text = when {
                                 onlyBookmarked -> "Bạn chưa lưu bài viết nào"
+                                !activeHashtag.isNullOrBlank() -> "Không có bài viết nào chứa $activeHashtag"
                                 searchQuery.isNotBlank() -> "Không tìm thấy bài viết phù hợp"
                                 else -> "Chưa có bài viết nào trên bảng tin"
                             },
@@ -256,7 +440,7 @@ fun SocialFeedScreen(
                         Text(
                             text = when {
                                 onlyBookmarked -> "Nhấn biểu tượng dấu trang trên bài viết để lưu lại xem sau!"
-                                searchQuery.isNotBlank() -> "Thử tìm kiếm với từ khóa khác."
+                                searchQuery.isNotBlank() || !activeHashtag.isNullOrBlank() -> "Thử xóa bộ lọc hoặc tìm từ khóa khác."
                                 else -> "Hãy là người đầu tiên chia sẻ trạng thái hoặc hình ảnh!"
                             },
                             fontSize = 12.sp,
@@ -268,25 +452,26 @@ fun SocialFeedScreen(
         } else {
             items(filteredPosts, key = { it.id }) { post ->
                 val isBookmarked = bookmarkedIds.contains(post.id)
+                val postExtra = postExtrasMap[post.id]
+                val isVerifiedAuthor = userMetaMap[post.authorId]?.isVerified == true
+                val isPinnedByAuthor = post.authorId == currentUser.id && myPinnedPostId == post.id
+
                 SocialPostCard(
                     post = post,
                     currentUser = currentUser,
                     onClickAuthor = { onOpenUserProfile(post.authorId) },
                     onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, currentUser) } },
                     onOpenComments = { activeCommentPost = post },
-                    onSharePost = {
-                        scope.launch {
-                            storage.shareSocialPostOnline(post, currentUser)
-                                .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết lên bảng tin!", Toast.LENGTH_SHORT).show() }
-                                .onFailure { Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show() }
-                        }
-                    },
+                    onSharePost = { sharingQuotePost = post },
                     onDeletePost = {
                         scope.launch {
                             storage.deleteSocialPostOnline(post.id)
                             Toast.makeText(context, "Đã xóa bài viết", Toast.LENGTH_SHORT).show()
                         }
                     },
+                    postExtra = postExtra,
+                    isVerifiedAuthor = isVerifiedAuthor,
+                    isPinned = isPinnedByAuthor,
                     isBookmarked = isBookmarked,
                     onToggleBookmark = {
                         scope.launch {
@@ -301,7 +486,28 @@ fun SocialFeedScreen(
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
-                    }
+                    },
+                    onSelectReaction = { emoji ->
+                        scope.launch {
+                            SocialRepository.togglePostReaction(post.id, emoji, currentUser.id)
+                        }
+                    },
+                    onEditPost = { editingPost = post },
+                    onTogglePinPost = {
+                        scope.launch {
+                            val nextPin = if (isPinnedByAuthor) "" else post.id
+                            SocialRepository.setPinnedPostForUser(currentUser.id, nextPin)
+                            Toast.makeText(
+                                context,
+                                if (nextPin.isNotBlank()) "Đã ghim bài viết lên đầu trang cá nhân!"
+                                else "Đã bỏ ghim bài viết",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onReportPost = { reportingPost = post },
+                    onClickHashtag = { tag -> activeHashtag = tag },
+                    onOpenImages = { images, idx -> viewerImages = images to idx }
                 )
             }
         }
@@ -311,14 +517,25 @@ fun SocialFeedScreen(
         CreatePostDialog(
             currentUser = currentUser,
             onDismiss = { showCreatePostDialog = false },
-            onPublish = { text, imageBase64 ->
+            onPublish = { text, primaryImage, extraImages, privacy, feeling ->
+                val now = System.currentTimeMillis()
                 scope.launch {
-                    storage.createSocialPostOnline(currentUser, text, imageBase64)
+                    if (extraImages.isNotEmpty() || privacy != PostPrivacy.PUBLIC || feeling.isNotBlank()) {
+                        pendingExtra = PendingPostExtraAttachment(
+                            authorId = currentUser.id,
+                            createdAtMs = now,
+                            privacy = privacy,
+                            feeling = feeling,
+                            extraImages = extraImages
+                        )
+                    }
+                    storage.createSocialPostOnline(currentUser, text, primaryImage)
                         .onSuccess {
                             showCreatePostDialog = false
                             Toast.makeText(context, "Đã đăng bài viết!", Toast.LENGTH_SHORT).show()
                         }
                         .onFailure {
+                            pendingExtra = null
                             Toast.makeText(context, it.message ?: "Lỗi đăng bài", Toast.LENGTH_SHORT).show()
                         }
                 }
@@ -326,20 +543,158 @@ fun SocialFeedScreen(
         )
     }
 
-    if (activeCommentPost != null) {
-        PostCommentsDialog(
-            storage = storage,
-            post = activeCommentPost!!,
+    if (showCreateStoryDialog) {
+        CreateStoryDialog(
             currentUser = currentUser,
-            onDismiss = { activeCommentPost = null },
+            onDismiss = { showCreateStoryDialog = false },
+            onPublished = { showCreateStoryDialog = false }
+        )
+    }
+
+    if (viewingStory != null) {
+        StoryViewerDialog(
+            story = viewingStory!!,
+            currentUser = currentUser,
+            allUsers = allUsers,
+            onDismiss = { viewingStory = null },
+            onDeleteStory = { storyId ->
+                scope.launch {
+                    SocialRepository.deleteStory(storyId)
+                    viewingStory = null
+                    Toast.makeText(context, "Đã xóa Tin 24h", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    if (showCommunityGroupsDialog) {
+        CommunityGroupsDialog(
+            currentUser = currentUser,
+            verifiedMap = userMetaMap,
+            onOpenProfile = onOpenUserProfile,
+            onDismiss = { showCommunityGroupsDialog = false }
+        )
+    }
+
+    if (activeCommentPost != null) {
+        val targetPost = activeCommentPost!!
+        NestedCommentsBottomSheet(
+            post = targetPost,
+            currentUser = currentUser,
+            allUsers = allUsers,
+            verifiedMap = userMetaMap,
+            onAddLegacyComment = { text ->
+                scope.launch {
+                    storage.addPostCommentOnline(targetPost, currentUser, text)
+                }
+            },
             onOpenProfile = { uid ->
                 activeCommentPost = null
                 onOpenUserProfile(uid)
+            },
+            onDismiss = { activeCommentPost = null }
+        )
+    }
+
+    if (editingPost != null) {
+        val target = editingPost!!
+        val existingExtra = postExtrasMap[target.id]
+        val currentText = existingExtra?.editedContent?.takeIf { existingExtra.isEdited && it.isNotBlank() } ?: target.content
+        EditPostDialog(
+            initialContent = currentText,
+            initialPrivacy = PostPrivacy.fromCode(existingExtra?.privacy),
+            onDismiss = { editingPost = null },
+            onSave = { newText, newPrivacy ->
+                scope.launch {
+                    SocialRepository.editPostContent(target.id, newText, newPrivacy)
+                        .onSuccess {
+                            editingPost = null
+                            Toast.makeText(context, "Đã cập nhật bài viết!", Toast.LENGTH_SHORT).show()
+                        }
+                        .onFailure {
+                            Toast.makeText(context, it.message ?: "Lỗi chỉnh sửa bài viết", Toast.LENGTH_SHORT).show()
+                        }
+                }
             }
+        )
+    }
+
+    if (sharingQuotePost != null) {
+        val target = sharingQuotePost!!
+        val existingExtra = postExtrasMap[target.id]
+        val origContent = existingExtra?.editedContent?.takeIf { existingExtra.isEdited && it.isNotBlank() } ?: target.content
+        QuoteShareDialog(
+            post = target.copy(content = origContent),
+            onDismiss = { sharingQuotePost = null },
+            onConfirmShare = { note, privacy ->
+                sharingQuotePost = null
+                scope.launch {
+                    if (note.isBlank() && privacy == PostPrivacy.PUBLIC) {
+                        storage.shareSocialPostOnline(target, currentUser)
+                            .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết lên bảng tin!", Toast.LENGTH_SHORT).show() }
+                            .onFailure { Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show() }
+                    } else {
+                        val now = System.currentTimeMillis()
+                        pendingExtra = PendingPostExtraAttachment(
+                            authorId = currentUser.id,
+                            createdAtMs = now,
+                            privacy = privacy,
+                            quoteAuthorName = target.authorName,
+                            quoteContent = origContent,
+                            quoteImageUrl = target.imageUrl
+                        )
+                        storage.createSocialPostOnline(
+                            currentUser,
+                            note.trim().ifBlank { "Đã chia sẻ bài viết của ${target.authorName}" },
+                            ""
+                        ).onSuccess {
+                            Toast.makeText(context, "Đã chia sẻ bài viết kèm cảm nghĩ!", Toast.LENGTH_SHORT).show()
+                        }.onFailure {
+                            pendingExtra = null
+                            Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    if (reportingPost != null) {
+        val target = reportingPost!!
+        ReportContentDialog(
+            targetTitle = "bài viết của ${target.authorName}",
+            onDismiss = { reportingPost = null },
+            onSubmitReason = { reason ->
+                reportingPost = null
+                scope.launch {
+                    SocialRepository.submitContentReport(
+                        targetType = "POST",
+                        targetId = target.id,
+                        targetOwnerId = target.authorId,
+                        targetLabel = "Bài của ${target.authorName}: ${target.content.ifBlank { "[Hình ảnh]" }}",
+                        reporterId = currentUser.id,
+                        reporterName = currentUser.displayName,
+                        reason = reason
+                    ).onSuccess {
+                        Toast.makeText(context, "Đã gửi báo cáo tới Quản trị viên!", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(context, it.message ?: "Lỗi gửi báo cáo", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    if (viewerImages != null) {
+        FullScreenZoomImageDialog(
+            images = viewerImages!!.first,
+            initialIndex = viewerImages!!.second,
+            onDismiss = { viewerImages = null }
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun SocialPostCard(
     post: SocialPost,
@@ -349,28 +704,110 @@ fun SocialPostCard(
     onOpenComments: () -> Unit,
     onSharePost: () -> Unit = {},
     onDeletePost: () -> Unit,
+    postExtra: PostExtraData? = null,
+    isVerifiedAuthor: Boolean = false,
+    isPinned: Boolean = false,
     isBookmarked: Boolean = false,
-    onToggleBookmark: (() -> Unit)? = null
+    onToggleBookmark: (() -> Unit)? = null,
+    onSelectReaction: ((String) -> Unit)? = null,
+    onEditPost: (() -> Unit)? = null,
+    onTogglePinPost: (() -> Unit)? = null,
+    onReportPost: (() -> Unit)? = null,
+    onClickHashtag: ((String) -> Unit)? = null,
+    onOpenImages: ((List<String>, Int) -> Unit)? = null
 ) {
-    val isLiked = post.likedBy.contains(currentUser.id)
-    val totalLikes = post.likedBy.size + post.boostedLikes
-    val canDelete = post.authorId == currentUser.id || currentUser.role == UserRole.ADMIN
+    val isMine = post.authorId == currentUser.id
+    val canDelete = isMine || currentUser.role == UserRole.ADMIN
+    val privacy = PostPrivacy.fromCode(postExtra?.privacy)
+    val displayContent = remember(post.content, postExtra?.isEdited, postExtra?.editedContent) {
+        postExtra?.editedContent?.takeIf { postExtra.isEdited && it.isNotBlank() } ?: post.content
+    }
+
+    val extraReactions = postExtra?.reactions.orEmpty()
+    val extraReactedUserIds = remember(extraReactions) { extraReactions.values.flatten().toSet() }
+    val totalLikes = remember(post.likedBy, extraReactedUserIds, post.boostedLikes) {
+        (post.likedBy + extraReactedUserIds).toSet().size + post.boostedLikes
+    }
+
+    val myExtraEmoji = remember(extraReactions, currentUser.id) {
+        extraReactions.entries.firstOrNull { it.value.contains(currentUser.id) }?.key
+    }
+    val isLegacyLiked = post.likedBy.contains(currentUser.id)
+    val activeReactionEmoji = myExtraEmoji ?: if (isLegacyLiked) "👍" else null
+
+    val topReactionEmojis = remember(extraReactions, post.likedBy, post.boostedLikes) {
+        val ranked = extraReactions.entries
+            .filter { it.value.isNotEmpty() }
+            .sortedByDescending { it.value.size }
+            .map { it.key }
+            .toMutableList()
+        if ((post.likedBy.isNotEmpty() || post.boostedLikes > 0) && !ranked.contains("👍")) {
+            ranked.add(0, "👍")
+        }
+        ranked.take(3)
+    }
+
+    val allImages = remember(post.imageUrl, postExtra?.extraImages) {
+        buildList {
+            if (post.imageUrl.isNotBlank()) add(post.imageUrl)
+            postExtra?.extraImages?.forEach { if (it.isNotBlank()) add(it) }
+        }
+    }
+
+    val hashtags = remember(displayContent) {
+        Regex("#[\\p{L}\\p{N}_]+")
+            .findAll(displayContent)
+            .map { it.value }
+            .distinct()
+            .toList()
+    }
+
     var showMenu by remember { mutableStateOf(false) }
+    var showReactionPicker by remember { mutableStateOf(false) }
 
     val timeStr = remember(post.timestamp) {
         SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(post.timestamp))
     }
 
+    val reactionLabel = when (activeReactionEmoji) {
+        "👍" -> "Đã thích"
+        "❤️" -> "Yêu thích"
+        "😆" -> "Haha"
+        "😮" -> "Wow"
+        "😢" -> "Buồn"
+        "😡" -> "Phẫn nộ"
+        else -> "Thích"
+    }
+
+    val reactionColor = when (activeReactionEmoji) {
+        "👍" -> Color(0xFF2563EB)
+        "❤️" -> DangerRed
+        "😆", "😮", "😢" -> AmberAccent
+        "😡" -> Color(0xFFEA580C)
+        else -> Color(0xFF475569)
+    }
+
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(2.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            if (isPinned) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 14.dp, top = 8.dp)
+                ) {
+                    Icon(Icons.Default.PushPin, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Bài viết đã ghim", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IndigoPrimary)
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 8.dp),
+                    .padding(start = 14.dp, end = 6.dp, top = if (isPinned) 4.dp else 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 UserAvatarView(
@@ -385,12 +822,27 @@ fun SocialPostCard(
                         .weight(1f)
                         .clickable { onClickAuthor() }
                 ) {
-                    Text(
-                        text = post.authorName,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = Color(0xFF0F172A)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = post.authorName,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        VerifiedBadgeIcon(isVerified = isVerifiedAuthor, size = 15.dp)
+                    }
+                    if (!postExtra?.feeling.isNullOrBlank()) {
+                        Text(
+                            text = "đang cảm thấy ${postExtra!!.feeling}",
+                            fontSize = 11.sp,
+                            color = IndigoPrimary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "$timeStr • ",
@@ -398,11 +850,22 @@ fun SocialPostCard(
                             color = Color(0xFF64748B)
                         )
                         Icon(
-                            imageVector = Icons.Default.Public,
-                            contentDescription = null,
+                            imageVector = when (privacy) {
+                                PostPrivacy.PUBLIC -> Icons.Default.Public
+                                PostPrivacy.FRIENDS -> Icons.Default.Group
+                                PostPrivacy.ONLY_ME -> Icons.Default.Lock
+                            },
+                            contentDescription = privacy.label,
                             tint = Color(0xFF64748B),
                             modifier = Modifier.size(13.dp)
                         )
+                        if (postExtra?.isEdited == true) {
+                            Text(
+                                text = " • Đã chỉnh sửa",
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B)
+                            )
+                        }
                     }
                 }
 
@@ -416,12 +879,42 @@ fun SocialPostCard(
                     }
                 }
 
-                if (canDelete) {
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.MoreHoriz, contentDescription = "Tùy chọn", tint = Color(0xFF64748B))
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(Icons.Default.MoreHoriz, contentDescription = "Tùy chọn", tint = Color(0xFF64748B))
+                    }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        if (isMine && onEditPost != null) {
+                            DropdownMenuItem(
+                                text = { Text("Chỉnh sửa bài viết", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onEditPost()
+                                }
+                            )
                         }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        if (isMine && onTogglePinPost != null) {
+                            DropdownMenuItem(
+                                text = { Text(if (isPinned) "Bỏ ghim bài viết" else "Ghim lên trang cá nhân", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null, tint = IndigoPrimary) },
+                                onClick = {
+                                    showMenu = false
+                                    onTogglePinPost()
+                                }
+                            )
+                        }
+                        if (!isMine && onReportPost != null) {
+                            DropdownMenuItem(
+                                text = { Text("Báo cáo bài viết", color = AmberAccent, fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null, tint = AmberAccent) },
+                                onClick = {
+                                    showMenu = false
+                                    onReportPost()
+                                }
+                            )
+                        }
+                        if (canDelete) {
                             DropdownMenuItem(
                                 text = { Text("Xóa bài viết", color = DangerRed, fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = DangerRed) },
@@ -435,24 +928,102 @@ fun SocialPostCard(
                 }
             }
 
-            if (post.content.isNotBlank()) {
+            if (displayContent.isNotBlank()) {
+                val annotatedText = remember(displayContent) {
+                    buildAnnotatedString {
+                        val regex = Regex("#[\\p{L}\\p{N}_]+")
+                        var lastIdx = 0
+                        regex.findAll(displayContent).forEach { match ->
+                            if (match.range.first > lastIdx) {
+                                append(displayContent.substring(lastIdx, match.range.first))
+                            }
+                            withStyle(SpanStyle(color = IndigoPrimary, fontWeight = FontWeight.Bold)) {
+                                append(match.value)
+                            }
+                            lastIdx = match.range.last + 1
+                        }
+                        if (lastIdx < displayContent.length) {
+                            append(displayContent.substring(lastIdx))
+                        }
+                    }
+                }
                 Text(
-                    text = post.content,
+                    text = annotatedText,
                     fontSize = 14.sp,
-                    color = Color(0xFF0F172A),
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                 )
+
+                if (hashtags.isNotEmpty() && onClickHashtag != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                    ) {
+                        hashtags.forEach { tag ->
+                            Text(
+                                text = tag,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = IndigoPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(IndigoPrimary.copy(alpha = 0.08f))
+                                    .clickable { onClickHashtag(tag) }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
 
-            if (post.imageUrl.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Base64ImageView(
-                    imageData = post.imageUrl,
-                    contentDescription = "Ảnh bài viết",
-                    contentScale = ContentScale.FillWidth,
+            // Bài viết trích dẫn (Quote Share)
+            if (!postExtra?.quoteAuthorName.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "🔁 Bài viết gốc của ${postExtra!!.quoteAuthorName}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = IndigoPrimary
+                        )
+                        if (postExtra.quoteContent.isNotBlank()) {
+                            Text(
+                                text = postExtra.quoteContent,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (postExtra.quoteImageUrl.isNotBlank()) {
+                            Base64ImageView(
+                                imageData = postExtra.quoteImageUrl,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(170.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onOpenImages?.invoke(listOf(postExtra.quoteImageUrl), 0)
+                                    }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (allImages.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                MultiImageAlbumGrid(
+                    images = allImages,
+                    onImageClick = { idx ->
+                        onOpenImages?.invoke(allImages, idx)
+                    }
                 )
             }
 
@@ -466,18 +1037,25 @@ fun SocialPostCard(
                 ) {
                     if (totalLikes > 0) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF2563EB),
-                                modifier = Modifier.size(18.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.ThumbUp,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(11.dp)
-                                    )
+                            if (topReactionEmojis.isNotEmpty()) {
+                                Text(
+                                    text = topReactionEmojis.joinToString(""),
+                                    fontSize = 14.sp
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF2563EB),
+                                    modifier = Modifier.size(18.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.ThumbUp,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.width(6.dp))
@@ -511,29 +1089,68 @@ fun SocialPostCard(
                 }
             }
 
+            if (showReactionPicker && onSelectReaction != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    PostReactionPickerPopup(
+                        onSelectEmoji = { emoji ->
+                            showReactionPicker = false
+                            onSelectReaction(emoji)
+                        }
+                    )
+                }
+            }
+
             HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(
-                    onClick = onToggleLike,
-                    modifier = Modifier.weight(1f)
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .combinedClickable(
+                            onClick = {
+                                if (myExtraEmoji != null && onSelectReaction != null) {
+                                    onSelectReaction(myExtraEmoji)
+                                    if (isLegacyLiked) onToggleLike()
+                                } else {
+                                    onToggleLike()
+                                }
+                            },
+                            onLongClick = {
+                                if (onSelectReaction != null) {
+                                    showReactionPicker = !showReactionPicker
+                                }
+                            }
+                        )
+                        .padding(vertical = 10.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp,
-                        contentDescription = "Thích",
-                        tint = if (isLiked) Color(0xFF2563EB) else Color(0xFF64748B),
-                        modifier = Modifier.size(17.dp)
-                    )
+                    if (activeReactionEmoji != null && activeReactionEmoji != "👍") {
+                        Text(activeReactionEmoji, fontSize = 15.sp)
+                    } else {
+                        Icon(
+                            imageVector = if (activeReactionEmoji != null) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp,
+                            contentDescription = "Thích",
+                            tint = if (activeReactionEmoji != null) reactionColor else Color(0xFF64748B),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (isLiked) "Đã thích" else "Thích",
-                        color = if (isLiked) Color(0xFF2563EB) else Color(0xFF475569),
-                        fontWeight = if (isLiked) FontWeight.Bold else FontWeight.Medium,
+                        text = reactionLabel,
+                        color = reactionColor,
+                        fontWeight = if (activeReactionEmoji != null) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 12.sp
                     )
                 }
@@ -584,24 +1201,36 @@ fun SocialPostCard(
 private fun CreatePostDialog(
     currentUser: UserAccount,
     onDismiss: () -> Unit,
-    onPublish: (String, String) -> Unit
+    onPublish: (
+        text: String,
+        primaryImage: String,
+        extraImages: List<String>,
+        privacy: PostPrivacy,
+        feeling: String
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var content by remember { mutableStateOf("") }
-    var selectedImageBase64 by remember { mutableStateOf("") }
+    var selectedImages by remember { mutableStateOf<List<String>>(emptyList()) }
+    var selectedPrivacy by remember { mutableStateOf(PostPrivacy.PUBLIC) }
+    var selectedFeeling by remember { mutableStateOf("") }
+    var showFeelingPicker by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
 
-    val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
+    val multiImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                val encoded = withContext(Dispatchers.IO) {
-                    encodeUriToPostImageDataUrl(context, uri)
+                val remaining = (4 - selectedImages.size).coerceAtLeast(0)
+                val encodedList = withContext(Dispatchers.IO) {
+                    uris.take(remaining).mapNotNull { uri ->
+                        encodeUriToPostImageDataUrl(context, uri, 680)
+                    }
                 }
-                if (encoded != null) {
-                    selectedImageBase64 = encoded
+                if (encodedList.isNotEmpty()) {
+                    selectedImages = (selectedImages + encodedList).take(4)
                 } else {
                     Toast.makeText(context, "Không đọc được ảnh đã chọn", Toast.LENGTH_SHORT).show()
                 }
@@ -615,52 +1244,116 @@ private fun CreatePostDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 UserAvatarView(avatarData = currentUser.avatarUrl, size = 36.dp, emojiFontSize = 16.sp)
                 Spacer(modifier = Modifier.width(10.dp))
-                Text("Tạo bài viết mới", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Column {
+                    Text("Tạo bài viết mới", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    if (selectedFeeling.isNotBlank()) {
+                        Text("đang cảm thấy $selectedFeeling", fontSize = 11.sp, color = IndigoPrimary)
+                    }
+                }
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Chọn quyền riêng tư
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(PostPrivacy.entries) { p ->
+                        FilterChip(
+                            selected = selectedPrivacy == p,
+                            onClick = { selectedPrivacy = p },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = when (p) {
+                                        PostPrivacy.PUBLIC -> Icons.Default.Public
+                                        PostPrivacy.FRIENDS -> Icons.Default.Group
+                                        PostPrivacy.ONLY_ME -> Icons.Default.Lock
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = { Text(p.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    placeholder = { Text("${currentUser.displayName} ơi, bạn đang nghĩ gì thế?") },
+                    placeholder = { Text("${currentUser.displayName} ơi, bạn đang nghĩ gì? (thêm #hashtag)") },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 )
 
-                if (selectedImageBase64.isNotEmpty()) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Base64ImageView(
-                            imageData = selectedImageBase64,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                        IconButton(
-                            onClick = { selectedImageBase64 = "" },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(4.dp)
-                                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                                .size(28.dp)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Bỏ ảnh", tint = Color.White, modifier = Modifier.size(16.dp))
+                if (selectedImages.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(selectedImages.indices.toList()) { idx ->
+                            Box(modifier = Modifier.size(94.dp)) {
+                                Base64ImageView(
+                                    imageData = selectedImages[idx],
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                IconButton(
+                                    onClick = {
+                                        selectedImages = selectedImages.toMutableList().also { it.removeAt(idx) }
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                                        .size(22.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Bỏ ảnh", tint = Color.White, modifier = Modifier.size(14.dp))
+                                }
+                            }
                         }
                     }
                 }
 
-                OutlinedButton(
-                    onClick = { imagePicker.launch("image/*") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = Color(0xFF16A34A))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Thêm ảnh vào bài viết", color = Color(0xFF16A34A), fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        enabled = selectedImages.size < 4,
+                        onClick = { multiImagePicker.launch("image/*") },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Ảnh (${selectedImages.size}/4)", color = Color(0xFF16A34A), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = { showFeelingPicker = !showFeelingPicker },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Mood, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Cảm xúc", color = AmberAccent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                }
+
+                if (showFeelingPicker) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(POST_FEELINGS) { feeling ->
+                            FilterChip(
+                                selected = selectedFeeling == feeling,
+                                onClick = {
+                                    selectedFeeling = if (selectedFeeling == feeling) "" else feeling
+                                },
+                                label = { Text(feeling, fontSize = 11.sp) }
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -669,9 +1362,11 @@ private fun CreatePostDialog(
                 onClick = {
                     if (isSubmitting) return@Button
                     isSubmitting = true
-                    onPublish(content, selectedImageBase64)
+                    val primary = selectedImages.firstOrNull().orEmpty()
+                    val extras = if (selectedImages.size > 1) selectedImages.drop(1) else emptyList()
+                    onPublish(content, primary, extras, selectedPrivacy, selectedFeeling)
                 },
-                enabled = !isSubmitting && (content.isNotBlank() || selectedImageBase64.isNotEmpty()),
+                enabled = !isSubmitting && (content.isNotBlank() || selectedImages.isNotEmpty()),
                 colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
             ) {
                 Text("Đăng bài", fontWeight = FontWeight.Bold)
@@ -684,95 +1379,49 @@ private fun CreatePostDialog(
 }
 
 @Composable
-private fun PostCommentsDialog(
-    storage: AppStorage,
-    post: SocialPost,
-    currentUser: UserAccount,
+internal fun EditPostDialog(
+    initialContent: String,
+    initialPrivacy: PostPrivacy,
     onDismiss: () -> Unit,
-    onOpenProfile: (String) -> Unit
+    onSave: (String, PostPrivacy) -> Unit
 ) {
-    val comments by storage.observePostComments(post.id).collectAsState(initial = emptyList())
-    var commentInput by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
+    var content by remember { mutableStateOf(initialContent) }
+    var privacy by remember { mutableStateOf(initialPrivacy) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Bình luận bài viết", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        title = { Text("Chỉnh sửa bài viết", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (comments.isEmpty()) {
-                    Text(
-                        text = "Chưa có bình luận nào. Hãy bình luận đầu tiên!",
-                        fontSize = 13.sp,
-                        color = Color.Gray,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(comments, key = { it.id }) { cmt ->
-                            Row(verticalAlignment = Alignment.Top) {
-                                UserAvatarView(
-                                    avatarData = cmt.authorAvatar,
-                                    size = 30.dp,
-                                    emojiFontSize = 14.sp,
-                                    modifier = Modifier.clickable { onOpenProfile(cmt.authorId) }
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Surface(
-                                    color = Color(0xFFF1F5F9),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                        Text(
-                                            text = cmt.authorName,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.clickable { onOpenProfile(cmt.authorId) }
-                                        )
-                                        Text(text = cmt.content, fontSize = 13.sp)
-                                    }
-                                }
-                            }
-                        }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(PostPrivacy.entries) { p ->
+                        FilterChip(
+                            selected = privacy == p,
+                            onClick = { privacy = p },
+                            label = { Text(p.label, fontSize = 11.sp) }
+                        )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = commentInput,
-                        onValueChange = { commentInput = it },
-                        placeholder = { Text("Viết bình luận...") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    IconButton(
-                        onClick = {
-                            val text = commentInput
-                            if (text.isNotBlank()) {
-                                commentInput = ""
-                                scope.launch {
-                                    storage.addPostCommentOnline(post, currentUser, text)
-                                }
-                            }
-                        }
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gửi", tint = IndigoPrimary)
-                    }
-                }
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Đóng") }
+            Button(
+                onClick = { onSave(content, privacy) },
+                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+            ) {
+                Text("Lưu thay đổi", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Hủy") }
         }
     )
 }
