@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.*
@@ -44,7 +45,11 @@ import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.*
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
+import com.calendar.io.ui.theme.FacebookBlue
+import com.calendar.io.ui.theme.FacebookDividerDark
+import com.calendar.io.ui.theme.FacebookDividerLight
 import com.calendar.io.ui.theme.IndigoPrimary
+import com.calendar.io.ui.theme.ThemeModeManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,14 +68,36 @@ private data class PendingPostExtraAttachment(
     val quoteImageUrl: String = ""
 )
 
+private fun formatFacebookRelativeTime(timestamp: Long): String {
+    if (timestamp <= 0L) return ""
+    val diffMs = (System.currentTimeMillis() - timestamp).coerceAtLeast(0L)
+    val minutes = diffMs / 60_000L
+    val hours = minutes / 60L
+    val days = hours / 24L
+    return when {
+        minutes < 1L -> "Vừa xong"
+        minutes < 60L -> "$minutes phút"
+        hours < 24L -> "$hours giờ"
+        days < 7L -> "$days ngày"
+        else -> SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(timestamp))
+    }
+}
+
 @Composable
 fun SocialFeedScreen(
     storage: AppStorage,
     currentUser: UserAccount,
-    onOpenUserProfile: (String) -> Unit
+    onOpenUserProfile: (String) -> Unit,
+    externalSearchVisible: Boolean = false,
+    onExternalSearchVisibleChange: (Boolean) -> Unit = {},
+    externalCreatePostSignal: Int = 0,
+    externalOpenGroupsSignal: Int = 0,
+    externalToggleBookmarkedSignal: Int = 0
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isDark = ThemeModeManager.isDarkTheme.value
+    val feedSectionGapColor = if (isDark) FacebookDividerDark else FacebookDividerLight
 
     val posts by storage.observeSocialPosts().collectAsState(initial = emptyList())
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
@@ -84,6 +111,7 @@ fun SocialFeedScreen(
     var searchQuery by remember { mutableStateOf("") }
     var activeHashtag by remember { mutableStateOf<String?>(null) }
     var onlyBookmarked by remember { mutableStateOf(false) }
+    var hiddenPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isInitialLoading by remember { mutableStateOf(true) }
 
@@ -103,7 +131,24 @@ fun SocialFeedScreen(
         isInitialLoading = false
     }
 
-    // Tự động gắn dữ liệu mở rộng (album ảnh, quyền riêng tư, cảm xúc, quote share) vào bài viết mới tạo
+    LaunchedEffect(externalCreatePostSignal) {
+        if (externalCreatePostSignal > 0) {
+            showCreatePostDialog = true
+        }
+    }
+
+    LaunchedEffect(externalOpenGroupsSignal) {
+        if (externalOpenGroupsSignal > 0) {
+            showCommunityGroupsDialog = true
+        }
+    }
+
+    LaunchedEffect(externalToggleBookmarkedSignal) {
+        if (externalToggleBookmarkedSignal > 0) {
+            onlyBookmarked = !onlyBookmarked
+        }
+    }
+
     LaunchedEffect(posts, pendingExtra) {
         val pending = pendingExtra ?: return@LaunchedEffect
         val matched = posts.firstOrNull { p ->
@@ -140,6 +185,7 @@ fun SocialFeedScreen(
         activeHashtag,
         onlyBookmarked,
         bookmarkedIds,
+        hiddenPostIds,
         currentUser.id,
         currentUser.friendIds,
         currentUser.blockedIds,
@@ -148,6 +194,7 @@ fun SocialFeedScreen(
         val q = searchQuery.trim()
         val tagFilter = activeHashtag
         posts.filter { post ->
+            if (hiddenPostIds.contains(post.id)) return@filter false
             if (currentUser.blockedIds.contains(post.authorId)) return@filter false
 
             val extra = postExtrasMap[post.id]
@@ -178,183 +225,187 @@ fun SocialFeedScreen(
     }
 
     val myPinnedPostId = userMetaMap[currentUser.id]?.pinnedPostId.orEmpty()
+    val showSearchSection = externalSearchVisible || searchQuery.isNotBlank() || onlyBookmarked || !activeHashtag.isNullOrBlank()
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Transparent),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .background(feedSectionGapColor),
+        contentPadding = PaddingValues(bottom = 16.dp)
     ) {
-        // Thanh tìm kiếm + Đã lưu + Hội nhóm + Làm mới
-        item(key = "feed_search_tools") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // 1. Thanh tìm kiếm & lọc (mở khi bấm icon kính lúp trên thanh tiêu đề hoặc đang lọc)
+        if (showSearchSection) {
+            item(key = "feed_search_tools") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Tìm bài viết, #tag hoặc @người dùng...", fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(19.dp)) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Xóa", modifier = Modifier.size(17.dp))
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    FilledTonalIconButton(
-                        onClick = {
-                            if (!isRefreshing) {
-                                scope.launch {
-                                    isRefreshing = true
-                                    delay(500L)
-                                    isRefreshing = false
-                                    Toast.makeText(context, "Đã làm mới bảng tin", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Làm mới", modifier = Modifier.size(20.dp))
-                    }
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        FilterChip(
-                            selected = !onlyBookmarked && activeHashtag == null,
-                            onClick = {
-                                onlyBookmarked = false
-                                activeHashtag = null
-                            },
-                            label = { Text("Bảng tin", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = onlyBookmarked,
-                            onClick = { onlyBookmarked = !onlyBookmarked },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (onlyBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                    contentDescription = null,
-                                    tint = if (onlyBookmarked) AmberAccent else Color(0xFF475569),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("Đã lưu (${bookmarkedIds.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = { showCommunityGroupsDialog = true },
-                            leadingIcon = {
-                                Icon(Icons.Default.Groups, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(17.dp))
-                            },
-                            label = { Text("Hội nhóm", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                        )
-                    }
-                    if (!activeHashtag.isNullOrBlank()) {
-                        item {
-                            InputChip(
-                                selected = true,
-                                onClick = { activeHashtag = null },
-                                label = { Text(activeHashtag!!, fontWeight = FontWeight.Bold, fontSize = 12.sp) },
-                                trailingIcon = {
-                                    Icon(Icons.Default.Close, contentDescription = "Bỏ lọc", modifier = Modifier.size(15.dp))
-                                }
-                            )
-                        }
-                    }
-                }
-
-                if (matchingUsers.isNotEmpty()) {
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(2.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Thành viên phù hợp (${matchingUsers.size})",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF64748B)
-                            )
-                            matchingUsers.forEach { u ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onOpenUserProfile(u.id) }
-                                        .padding(vertical = 2.dp)
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Tìm bài viết, #tag hoặc @người dùng...", fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(19.dp)) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            searchQuery = ""
+                                        } else {
+                                            onExternalSearchVisibleChange(false)
+                                        }
+                                    }
                                 ) {
-                                    UserAvatarView(avatarData = u.avatarUrl, size = 30.dp, emojiFontSize = 14.sp)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    VerifiedBadgeIcon(isVerified = userMetaMap[u.id]?.isVerified == true, size = 14.dp)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("@${u.username}", fontSize = 12.sp, color = Color(0xFF64748B))
+                                    Icon(Icons.Default.Close, contentDescription = "Đóng", modifier = Modifier.size(17.dp))
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(50),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        FilledTonalIconButton(
+                            onClick = {
+                                if (!isRefreshing) {
+                                    scope.launch {
+                                        isRefreshing = true
+                                        delay(500L)
+                                        isRefreshing = false
+                                        Toast.makeText(context, "Đã làm mới bảng tin", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Làm mới", modifier = Modifier.size(20.dp))
+                        }
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            FilterChip(
+                                selected = !onlyBookmarked && activeHashtag == null,
+                                onClick = {
+                                    onlyBookmarked = false
+                                    activeHashtag = null
+                                },
+                                label = { Text("Tất cả", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = onlyBookmarked,
+                                onClick = { onlyBookmarked = !onlyBookmarked },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (onlyBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = null,
+                                        tint = if (onlyBookmarked) AmberAccent else Color(0xFF475569),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("Đã lưu (${bookmarkedIds.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = { showCommunityGroupsDialog = true },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Groups, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(17.dp))
+                                },
+                                label = { Text("Hội nhóm", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                        }
+                        if (!activeHashtag.isNullOrBlank()) {
+                            item {
+                                InputChip(
+                                    selected = true,
+                                    onClick = { activeHashtag = null },
+                                    label = { Text(activeHashtag!!, fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                    trailingIcon = {
+                                        Icon(Icons.Default.Close, contentDescription = "Bỏ lọc", modifier = Modifier.size(15.dp))
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (matchingUsers.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Thành viên phù hợp (${matchingUsers.size})",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF64748B)
+                                )
+                                matchingUsers.forEach { u ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onOpenUserProfile(u.id) }
+                                            .padding(vertical = 2.dp)
+                                    ) {
+                                        UserAvatarView(avatarData = u.avatarUrl, size = 30.dp, emojiFontSize = 14.sp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        VerifiedBadgeIcon(isVerified = userMetaMap[u.id]?.isVerified == true, size = 14.dp)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("@${u.username}", fontSize = 12.sp, color = Color(0xFF64748B))
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                HorizontalDivider(color = feedSectionGapColor, thickness = 1.dp)
             }
         }
 
-        // Hàng Tin 24 giờ (Stories)
-        item(key = "feed_stories_bar") {
-            StoriesBarSection(
-                currentUser = currentUser,
-                stories = stories,
-                onCreateStoryClick = { showCreateStoryDialog = true },
-                onOpenStory = { story -> viewingStory = story }
-            )
-        }
-
-        // Khung đăng bài nhanh gốc (giữ nguyên giao diện ban đầu)
+        // 2. Khung "Bạn đang nghĩ gì?" đặt trên cùng giống ảnh Facebook
         item(key = "feed_create_post_box") {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(2.dp)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     UserAvatarView(
                         avatarData = currentUser.avatarUrl,
-                        size = 42.dp,
+                        size = 40.dp,
                         emojiFontSize = 18.sp,
                         modifier = Modifier.clickable { onOpenUserProfile(currentUser.id) }
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, if (isDark) Color(0xFF3A3B3C) else Color(0xFFCED0D4)),
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp)
+                            .height(40.dp)
                             .clickable { showCreatePostDialog = true }
                     ) {
                         Box(
@@ -363,17 +414,21 @@ fun SocialFeedScreen(
                         ) {
                             Text(
                                 text = "Bạn đang nghĩ gì?",
-                                color = Color(0xFF64748B),
-                                fontSize = 14.sp
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(onClick = { showCreatePostDialog = true }) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    IconButton(
+                        onClick = { showCreatePostDialog = true },
+                        modifier = Modifier.size(38.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.Image,
+                            imageVector = Icons.Outlined.Image,
                             contentDescription = "Đăng ảnh",
-                            tint = Color(0xFF16A34A),
+                            tint = if (isDark) Color(0xFFB0B3B8) else Color(0xFF65676B),
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -381,38 +436,37 @@ fun SocialFeedScreen(
             }
         }
 
-        // Gợi ý kết bạn (Những người bạn có thể biết)
-        if (!onlyBookmarked && searchQuery.isBlank() && activeHashtag == null) {
-            item(key = "feed_friend_suggestions") {
-                FriendSuggestionsRow(
-                    currentUser = currentUser,
-                    allUsers = allUsers,
-                    verifiedMap = userMetaMap,
-                    onOpenProfile = onOpenUserProfile,
-                    onAddFriendClick = { targetUser ->
-                        scope.launch {
-                            storage.sendFriendRequestOnline(currentUser, targetUser.id)
-                                .onSuccess {
-                                    Toast.makeText(context, "Đã gửi lời mời kết bạn tới ${targetUser.displayName}!", Toast.LENGTH_SHORT).show()
-                                }
-                                .onFailure {
-                                    Toast.makeText(context, it.message ?: "Không thể gửi lời mời", Toast.LENGTH_SHORT).show()
-                                }
-                        }
-                    }
-                )
-            }
+        // 3. Hàng Tin 24 giờ (Stories) ngay phía dưới khung "Bạn đang nghĩ gì?"
+        item(key = "feed_stories_bar") {
+            StoriesBarSection(
+                currentUser = currentUser,
+                stories = stories,
+                onCreateStoryClick = { showCreateStoryDialog = true },
+                onOpenStory = { story -> viewingStory = story }
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(feedSectionGapColor)
+            )
         }
 
         if (isInitialLoading || isRefreshing) {
             items(3) {
                 ShimmerPostPlaceholder()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .background(feedSectionGapColor)
+                )
             }
         } else if (filteredPosts.isEmpty()) {
             item(key = "feed_empty") {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
@@ -439,7 +493,7 @@ fun SocialFeedScreen(
                         )
                         Text(
                             text = when {
-                                onlyBookmarked -> "Nhấn biểu tượng dấu trang trên bài viết để lưu lại xem sau!"
+                                onlyBookmarked -> "Mở menu ••• trên bài viết để lưu lại xem sau!"
                                 searchQuery.isNotBlank() || !activeHashtag.isNullOrBlank() -> "Thử xóa bộ lọc hoặc tìm từ khóa khác."
                                 else -> "Hãy là người đầu tiên chia sẻ trạng thái hoặc hình ảnh!"
                             },
@@ -450,7 +504,8 @@ fun SocialFeedScreen(
                 }
             }
         } else {
-            items(filteredPosts, key = { it.id }) { post ->
+            items(filteredPosts.size, key = { idx -> filteredPosts[idx].id }) { index ->
+                val post = filteredPosts[index]
                 val isBookmarked = bookmarkedIds.contains(post.id)
                 val postExtra = postExtrasMap[post.id]
                 val isVerifiedAuthor = userMetaMap[post.authorId]?.isVerified == true
@@ -507,8 +562,47 @@ fun SocialFeedScreen(
                     },
                     onReportPost = { reportingPost = post },
                     onClickHashtag = { tag -> activeHashtag = tag },
-                    onOpenImages = { images, idx -> viewerImages = images to idx }
+                    onOpenImages = { images, idx -> viewerImages = images to idx },
+                    onHidePost = {
+                        hiddenPostIds = hiddenPostIds + post.id
+                        Toast.makeText(context, "Đã ẩn bài viết khỏi bảng tin", Toast.LENGTH_SHORT).show()
+                    },
+                    isEdgeToEdge = true
                 )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .background(feedSectionGapColor)
+                )
+
+                // Xen kẽ Gợi ý kết bạn sau bài viết đầu tiên (không che phần đầu bảng tin giống Facebook)
+                if (index == 0 && !onlyBookmarked && searchQuery.isBlank() && activeHashtag == null) {
+                    FriendSuggestionsRow(
+                        currentUser = currentUser,
+                        allUsers = allUsers,
+                        verifiedMap = userMetaMap,
+                        onOpenProfile = onOpenUserProfile,
+                        onAddFriendClick = { targetUser ->
+                            scope.launch {
+                                storage.sendFriendRequestOnline(currentUser, targetUser.id)
+                                    .onSuccess {
+                                        Toast.makeText(context, "Đã gửi lời mời kết bạn tới ${targetUser.displayName}!", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .onFailure {
+                                        Toast.makeText(context, it.message ?: "Không thể gửi lời mời", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .background(feedSectionGapColor)
+                    )
+                }
             }
         }
     }
@@ -714,7 +808,9 @@ fun SocialPostCard(
     onTogglePinPost: (() -> Unit)? = null,
     onReportPost: (() -> Unit)? = null,
     onClickHashtag: ((String) -> Unit)? = null,
-    onOpenImages: ((List<String>, Int) -> Unit)? = null
+    onOpenImages: ((List<String>, Int) -> Unit)? = null,
+    onHidePost: (() -> Unit)? = null,
+    isEdgeToEdge: Boolean = false
 ) {
     val isMine = post.authorId == currentUser.id
     val canDelete = isMine || currentUser.role == UserRole.ADMIN
@@ -764,9 +860,11 @@ fun SocialPostCard(
 
     var showMenu by remember { mutableStateOf(false) }
     var showReactionPicker by remember { mutableStateOf(false) }
+    var isContentExpanded by remember(post.id) { mutableStateOf(false) }
+    val isLongContent = remember(displayContent) { displayContent.length > 110 || displayContent.count { it == '\n' } >= 2 }
 
     val timeStr = remember(post.timestamp) {
-        SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(post.timestamp))
+        formatFacebookRelativeTime(post.timestamp)
     }
 
     val reactionLabel = when (activeReactionEmoji) {
@@ -780,39 +878,41 @@ fun SocialPostCard(
     }
 
     val reactionColor = when (activeReactionEmoji) {
-        "👍" -> Color(0xFF2563EB)
+        "👍" -> FacebookBlue
         "❤️" -> DangerRed
         "😆", "😮", "😢" -> AmberAccent
         "😡" -> Color(0xFFEA580C)
-        else -> Color(0xFF475569)
+        else -> Color(0xFF65676B)
     }
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(2.dp)
+    Surface(
+        shape = if (isEdgeToEdge) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = if (isEdgeToEdge) 0.dp else 2.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (isPinned) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 14.dp, top = 8.dp)
+                    modifier = Modifier.padding(start = 12.dp, top = 8.dp)
                 ) {
-                    Icon(Icons.Default.PushPin, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Default.PushPin, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Bài viết đã ghim", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IndigoPrimary)
+                    Text("Bài viết đã ghim", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FacebookBlue)
                 }
             }
 
+            // Header bài viết kiểu Facebook: Avatar | Tên + Tích xanh + "3 giờ • 🌐" | •••  ×
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 6.dp, top = if (isPinned) 4.dp else 12.dp, bottom = 8.dp),
+                    .padding(start = 12.dp, end = 4.dp, top = if (isPinned) 4.dp else 10.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 UserAvatarView(
                     avatarData = post.authorAvatar,
-                    size = 42.dp,
+                    size = 40.dp,
                     emojiFontSize = 18.sp,
                     modifier = Modifier.clickable { onClickAuthor() }
                 )
@@ -837,7 +937,7 @@ fun SocialPostCard(
                         Text(
                             text = "đang cảm thấy ${postExtra!!.feeling}",
                             fontSize = 11.sp,
-                            color = IndigoPrimary,
+                            color = FacebookBlue,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -847,7 +947,7 @@ fun SocialPostCard(
                         Text(
                             text = "$timeStr • ",
                             fontSize = 12.sp,
-                            color = Color(0xFF64748B)
+                            color = Color(0xFF65676B)
                         )
                         Icon(
                             imageVector = when (privacy) {
@@ -856,34 +956,48 @@ fun SocialPostCard(
                                 PostPrivacy.ONLY_ME -> Icons.Default.Lock
                             },
                             contentDescription = privacy.label,
-                            tint = Color(0xFF64748B),
+                            tint = Color(0xFF65676B),
                             modifier = Modifier.size(13.dp)
                         )
                         if (postExtra?.isEdited == true) {
                             Text(
                                 text = " • Đã chỉnh sửa",
                                 fontSize = 11.sp,
-                                color = Color(0xFF64748B)
+                                color = Color(0xFF65676B)
                             )
                         }
                     }
                 }
 
-                if (onToggleBookmark != null) {
-                    IconButton(onClick = onToggleBookmark) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = "Lưu bài viết",
-                            tint = if (isBookmarked) AmberAccent else Color(0xFF64748B)
-                        )
-                    }
-                }
-
                 Box {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Default.MoreHoriz, contentDescription = "Tùy chọn", tint = Color(0xFF64748B))
+                    IconButton(
+                        onClick = { showMenu = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.MoreHoriz, contentDescription = "Tùy chọn", tint = Color(0xFF65676B))
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        if (onToggleBookmark != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isBookmarked) "Bỏ lưu bài viết" else "Lưu bài viết",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = null,
+                                        tint = if (isBookmarked) AmberAccent else Color(0xFF475569)
+                                    )
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onToggleBookmark()
+                                }
+                            )
+                        }
                         if (isMine && onEditPost != null) {
                             DropdownMenuItem(
                                 text = { Text("Chỉnh sửa bài viết", fontWeight = FontWeight.SemiBold) },
@@ -897,7 +1011,7 @@ fun SocialPostCard(
                         if (isMine && onTogglePinPost != null) {
                             DropdownMenuItem(
                                 text = { Text(if (isPinned) "Bỏ ghim bài viết" else "Ghim lên trang cá nhân", fontWeight = FontWeight.SemiBold) },
-                                leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null, tint = IndigoPrimary) },
+                                leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null, tint = FacebookBlue) },
                                 onClick = {
                                     showMenu = false
                                     onTogglePinPost()
@@ -926,48 +1040,75 @@ fun SocialPostCard(
                         }
                     }
                 }
+
+                if (onHidePost != null) {
+                    IconButton(
+                        onClick = onHidePost,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Ẩn bài viết",
+                            tint = Color(0xFF65676B),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
 
             if (displayContent.isNotBlank()) {
-                val annotatedText = remember(displayContent) {
+                val shownText = remember(displayContent, isContentExpanded, isLongContent) {
+                    if (!isLongContent || isContentExpanded) displayContent
+                    else displayContent.take(105).trimEnd()
+                }
+                val annotatedText = remember(shownText, isLongContent, isContentExpanded) {
                     buildAnnotatedString {
                         val regex = Regex("#[\\p{L}\\p{N}_]+")
                         var lastIdx = 0
-                        regex.findAll(displayContent).forEach { match ->
+                        regex.findAll(shownText).forEach { match ->
                             if (match.range.first > lastIdx) {
-                                append(displayContent.substring(lastIdx, match.range.first))
+                                append(shownText.substring(lastIdx, match.range.first))
                             }
-                            withStyle(SpanStyle(color = IndigoPrimary, fontWeight = FontWeight.Bold)) {
+                            withStyle(SpanStyle(color = FacebookBlue, fontWeight = FontWeight.Bold)) {
                                 append(match.value)
                             }
                             lastIdx = match.range.last + 1
                         }
-                        if (lastIdx < displayContent.length) {
-                            append(displayContent.substring(lastIdx))
+                        if (lastIdx < shownText.length) {
+                            append(shownText.substring(lastIdx))
+                        }
+                        if (isLongContent && !isContentExpanded) {
+                            withStyle(SpanStyle(color = Color(0xFF65676B), fontWeight = FontWeight.SemiBold)) {
+                                append("... xem thêm")
+                            }
                         }
                     }
                 }
                 Text(
                     text = annotatedText,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = isLongContent) { isContentExpanded = !isContentExpanded }
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                 )
 
                 if (hashtags.isNotEmpty() && onClickHashtag != null) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                     ) {
                         hashtags.forEach { tag ->
                             Text(
                                 text = tag,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = IndigoPrimary,
+                                color = FacebookBlue,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(IndigoPrimary.copy(alpha = 0.08f))
+                                    .background(FacebookBlue.copy(alpha = 0.08f))
                                     .clickable { onClickHashtag(tag) }
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             )
@@ -979,19 +1120,19 @@ fun SocialPostCard(
             // Bài viết trích dẫn (Quote Share)
             if (!postExtra?.quoteAuthorName.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    border = BorderStroke(1.dp, Color(0xFFE4E6EB)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "🔁 Bài viết gốc của ${postExtra!!.quoteAuthorName}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = IndigoPrimary
+                            color = FacebookBlue
                         )
                         if (postExtra.quoteContent.isNotBlank()) {
                             Text(
@@ -1031,7 +1172,7 @@ fun SocialPostCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1045,7 +1186,7 @@ fun SocialPostCard(
                             } else {
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color(0xFF2563EB),
+                                    color = FacebookBlue,
                                     modifier = Modifier.size(18.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -1062,7 +1203,7 @@ fun SocialPostCard(
                             Text(
                                 text = "$totalLikes",
                                 fontSize = 12.sp,
-                                color = Color(0xFF64748B)
+                                color = Color(0xFF65676B)
                             )
                         }
                     } else {
@@ -1074,7 +1215,7 @@ fun SocialPostCard(
                             Text(
                                 text = "${post.commentCount} bình luận",
                                 fontSize = 12.sp,
-                                color = Color(0xFF64748B),
+                                color = Color(0xFF65676B),
                                 modifier = Modifier.clickable { onOpenComments() }
                             )
                         }
@@ -1082,7 +1223,7 @@ fun SocialPostCard(
                             Text(
                                 text = "${post.shareCount} chia sẻ",
                                 fontSize = 12.sp,
-                                color = Color(0xFF64748B)
+                                color = Color(0xFF65676B)
                             )
                         }
                     }
@@ -1104,7 +1245,11 @@ fun SocialPostCard(
                 }
             }
 
-            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+            HorizontalDivider(
+                color = Color(0xFFE4E6EB),
+                thickness = 0.8.dp,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
 
             Row(
                 modifier = Modifier
@@ -1118,7 +1263,7 @@ fun SocialPostCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .combinedClickable(
                             onClick = {
                                 if (myExtraEmoji != null && onSelectReaction != null) {
@@ -1142,16 +1287,16 @@ fun SocialPostCard(
                         Icon(
                             imageVector = if (activeReactionEmoji != null) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp,
                             contentDescription = "Thích",
-                            tint = if (activeReactionEmoji != null) reactionColor else Color(0xFF64748B),
-                            modifier = Modifier.size(17.dp)
+                            tint = if (activeReactionEmoji != null) reactionColor else Color(0xFF65676B),
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = reactionLabel,
                         color = reactionColor,
-                        fontWeight = if (activeReactionEmoji != null) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 12.sp
+                        fontWeight = if (activeReactionEmoji != null) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 13.sp
                     )
                 }
 
@@ -1162,15 +1307,15 @@ fun SocialPostCard(
                     Icon(
                         imageVector = Icons.Outlined.ChatBubbleOutline,
                         contentDescription = "Bình luận",
-                        tint = Color(0xFF64748B),
-                        modifier = Modifier.size(17.dp)
+                        tint = Color(0xFF65676B),
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = "Bình luận",
-                        color = Color(0xFF475569),
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp
+                        color = Color(0xFF65676B),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
                     )
                 }
 
@@ -1181,15 +1326,15 @@ fun SocialPostCard(
                     Icon(
                         imageVector = Icons.Outlined.Share,
                         contentDescription = "Chia sẻ",
-                        tint = Color(0xFF64748B),
-                        modifier = Modifier.size(17.dp)
+                        tint = Color(0xFF65676B),
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = "Chia sẻ",
-                        color = Color(0xFF475569),
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp
+                        color = Color(0xFF65676B),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
                     )
                 }
             }
@@ -1259,7 +1404,6 @@ private fun CreatePostDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Chọn quyền riêng tư
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(PostPrivacy.entries) { p ->
                         FilterChip(
