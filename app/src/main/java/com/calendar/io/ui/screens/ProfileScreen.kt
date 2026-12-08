@@ -29,12 +29,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.calendar.io.data.AppStorage
+import com.calendar.io.data.*
+import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
-import com.calendar.io.ui.components.Base64ImageView
-import com.calendar.io.ui.components.UserAvatarView
-import com.calendar.io.ui.components.encodeUriToAvatarDataUrl
-import com.calendar.io.ui.components.encodeUriToPostImageDataUrl
+import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.*
+import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
 import com.calendar.io.ui.theme.IndigoPrimary
@@ -49,7 +49,8 @@ fun ProfileScreen(
     targetUserId: String,
     onBack: (() -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
-    onStartPrivateChat: (UserAccount) -> Unit = {}
+    onStartPrivateChat: (UserAccount) -> Unit = {},
+    onOpenOtherProfile: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -57,6 +58,11 @@ fun ProfileScreen(
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
     val allPosts by storage.observeSocialPosts().collectAsState(initial = emptyList())
     val friendRequests by storage.observeFriendRequests(currentUser.id).collectAsState(initial = emptyList())
+    val postExtrasMap by remember { SocialRepository.observeAllPostExtras() }.collectAsState(initial = emptyMap())
+    val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
+    val bookmarkedIds by remember(currentUser.id) {
+        UpgradeRepository.observeBookmarkedPostIds(currentUser.id)
+    }.collectAsState(initial = emptySet())
 
     val liveSelf = remember(allUsers, currentUser) {
         allUsers.find { it.id == currentUser.id } ?: currentUser
@@ -73,28 +79,70 @@ fun ProfileScreen(
         return
     }
 
+    val presence by remember(profileUser.id) {
+        UpgradeRepository.observeUserPresence(profileUser.id)
+    }.collectAsState(initial = null)
+
     val isSelf = profileUser.id == liveSelf.id
     val isFriend = liveSelf.friendIds.contains(profileUser.id)
     val isFollowing = profileUser.followerIds.contains(liveSelf.id)
     val totalFollowers = profileUser.followerIds.size + profileUser.boostedFollowers
+    val mutualFriendsCount = remember(liveSelf.friendIds, profileUser.friendIds, isSelf) {
+        if (isSelf) 0 else profileUser.friendIds.count { liveSelf.friendIds.contains(it) }
+    }
     val isBlockedByMe = liveSelf.blockedIds.contains(profileUser.id)
     val isBlockedByThem = profileUser.blockedIds.contains(liveSelf.id)
     val incomingReq = friendRequests.find { it.fromUserId == profileUser.id && it.toUserId == liveSelf.id && it.status == "PENDING" }
     val outgoingReq = friendRequests.find { it.fromUserId == liveSelf.id && it.toUserId == profileUser.id && it.status == "PENDING" }
 
+    val profileMeta = userMetaMap[profileUser.id]
+    val isProfileVerified = profileMeta?.isVerified == true
+    val pinnedPostId = profileMeta?.pinnedPostId.orEmpty()
+
     val blockedUsersList = remember(allUsers, liveSelf.blockedIds) {
         allUsers.filter { liveSelf.blockedIds.contains(it.id) }
     }
 
-    val userPosts = remember(allPosts, profileUser.id) {
-        allPosts.filter { it.authorId == profileUser.id }
+    val userPosts = remember(allPosts, postExtrasMap, profileUser.id, liveSelf.id, liveSelf.friendIds, liveSelf.role, pinnedPostId) {
+        allPosts.filter { post ->
+            if (post.authorId != profileUser.id) return@filter false
+            val privacy = PostPrivacy.fromCode(postExtrasMap[post.id]?.privacy)
+            when (privacy) {
+                PostPrivacy.PUBLIC -> true
+                PostPrivacy.FRIENDS ->
+                    post.authorId == liveSelf.id ||
+                        liveSelf.role == UserRole.ADMIN ||
+                        liveSelf.friendIds.contains(post.authorId)
+                PostPrivacy.ONLY_ME ->
+                    post.authorId == liveSelf.id || liveSelf.role == UserRole.ADMIN
+            }
+        }.sortedByDescending { if (it.id == pinnedPostId) Long.MAX_VALUE else it.timestamp }
     }
+
+    val bookmarkedPosts = remember(allPosts, bookmarkedIds) {
+        allPosts.filter { bookmarkedIds.contains(it.id) }
+    }
+
+    // 0: Tất cả | 1: Ảnh | 2: Đã lưu (chỉ hiện với chính mình)
     var postFilterTab by remember { mutableIntStateOf(0) }
-    val displayedPosts = remember(userPosts, postFilterTab) {
-        if (postFilterTab == 1) userPosts.filter { it.imageUrl.isNotBlank() } else userPosts
+    val displayedPosts = remember(userPosts, bookmarkedPosts, postFilterTab, isSelf) {
+        when {
+            postFilterTab == 1 -> userPosts.filter { it.imageUrl.isNotBlank() }
+            postFilterTab == 2 && isSelf -> bookmarkedPosts
+            else -> userPosts
+        }
     }
 
     var showQuickEditDialog by remember { mutableStateOf(false) }
+    var showConnectionsDialog by remember { mutableStateOf(false) }
+    var connectionsInitialTab by remember { mutableIntStateOf(0) }
+    var showReportUserDialog by remember { mutableStateOf(false) }
+
+    var activeCommentPost by remember { mutableStateOf<SocialPost?>(null) }
+    var editingPost by remember { mutableStateOf<SocialPost?>(null) }
+    var sharingQuotePost by remember { mutableStateOf<SocialPost?>(null) }
+    var reportingPost by remember { mutableStateOf<SocialPost?>(null) }
+    var viewerImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
 
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null && isSelf) {
@@ -171,6 +219,7 @@ fun ProfileScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp
                     )
+                    VerifiedBadgeIcon(isVerified = isProfileVerified, size = 16.dp)
                 }
             }
         }
@@ -178,7 +227,7 @@ fun ProfileScreen(
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(2.dp),
                 modifier = Modifier.padding(horizontal = 12.dp)
             ) {
@@ -205,7 +254,11 @@ fun ProfileScreen(
                                 Base64ImageView(
                                     imageData = profileUser.coverUrl,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable {
+                                            viewerImages = listOf(profileUser.coverUrl) to 0
+                                        }
                                 )
                             }
                             if (isSelf) {
@@ -237,7 +290,7 @@ fun ProfileScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.surface,
                                 shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .offset(y = 10.dp)
@@ -260,7 +313,12 @@ fun ProfileScreen(
                                     modifier = Modifier
                                         .size(116.dp)
                                         .clip(CircleShape)
-                                        .border(4.dp, Color.White, CircleShape)
+                                        .border(4.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                        .clickable {
+                                            if (profileUser.avatarUrl.startsWith("data:image")) {
+                                                viewerImages = listOf(profileUser.avatarUrl) to 0
+                                            }
+                                        }
                                 ) {
                                     UserAvatarView(
                                         avatarData = profileUser.avatarUrl,
@@ -293,18 +351,24 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Text(
-                        text = profileUser.displayName,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0F172A)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = profileUser.displayName,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        VerifiedBadgeIcon(isVerified = isProfileVerified, size = 20.dp)
+                    }
                     Text(
                         text = "@${profileUser.username}",
                         fontSize = 12.sp,
                         color = Color(0xFF64748B)
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
+                    OnlineStatusPill(presence = presence)
+
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -313,7 +377,11 @@ fun ProfileScreen(
                             text = "${profileUser.friendIds.size} bạn bè",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF475569)
+                            color = Color(0xFF475569),
+                            modifier = Modifier.clickable {
+                                connectionsInitialTab = 0
+                                showConnectionsDialog = true
+                            }
                         )
                         Text(
                             text = "•",
@@ -324,7 +392,21 @@ fun ProfileScreen(
                             text = "$totalFollowers người theo dõi",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = IndigoPrimary
+                            color = IndigoPrimary,
+                            modifier = Modifier.clickable {
+                                connectionsInitialTab = 1
+                                showConnectionsDialog = true
+                            }
+                        )
+                    }
+
+                    if (!isSelf && mutualFriendsCount > 0) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "$mutualFriendsCount bạn chung",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF64748B)
                         )
                     }
 
@@ -333,7 +415,7 @@ fun ProfileScreen(
                         Text(
                             text = profileUser.bio,
                             fontSize = 13.sp,
-                            color = Color(0xFF334155),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                             modifier = Modifier.padding(horizontal = 20.dp)
                         )
                     }
@@ -378,7 +460,6 @@ fun ProfileScreen(
                                 .padding(horizontal = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Nút Theo dõi / Đang theo dõi
                             if (!isBlockedByMe && !isBlockedByThem) {
                                 Button(
                                     onClick = {
@@ -544,24 +625,38 @@ fun ProfileScreen(
                                 }
                             }
 
-                            if (!isBlockedByMe) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (!isBlockedByMe) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                storage.blockUserOnline(liveSelf.id, profileUser.id)
+                                                Toast.makeText(
+                                                    context,
+                                                    "Đã chặn ${profileUser.displayName} nhắn tin riêng",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(Icons.Default.Block, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Chặn", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
                                 OutlinedButton(
-                                    onClick = {
-                                        scope.launch {
-                                            storage.blockUserOnline(liveSelf.id, profileUser.id)
-                                            Toast.makeText(
-                                                context,
-                                                "Đã chặn ${profileUser.displayName} nhắn tin riêng",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { showReportUserDialog = true },
+                                    modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Icon(Icons.Default.Block, contentDescription = null, tint = DangerRed, modifier = Modifier.size(17.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Chặn nhắn tin riêng", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Icon(Icons.Default.Flag, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Báo cáo", color = AmberAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -578,13 +673,20 @@ fun ProfileScreen(
                         FilterChip(
                             selected = postFilterTab == 0,
                             onClick = { postFilterTab = 0 },
-                            label = { Text("Tất cả (${userPosts.size})", fontWeight = FontWeight.Bold) }
+                            label = { Text("Tất cả (${userPosts.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                         )
                         FilterChip(
                             selected = postFilterTab == 1,
                             onClick = { postFilterTab = 1 },
-                            label = { Text("Ảnh", fontWeight = FontWeight.Bold) }
+                            label = { Text("Ảnh", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                         )
+                        if (isSelf) {
+                            FilterChip(
+                                selected = postFilterTab == 2,
+                                onClick = { postFilterTab = 2 },
+                                label = { Text("Đã lưu (${bookmarkedPosts.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                 }
@@ -595,7 +697,7 @@ fun ProfileScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(2.dp),
                     modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
@@ -643,7 +745,7 @@ fun ProfileScreen(
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(2.dp),
                 modifier = Modifier.padding(horizontal = 12.dp)
             ) {
@@ -706,11 +808,14 @@ fun ProfileScreen(
 
         item {
             Text(
-                text = if (isSelf) "Quản lý bài viết của bạn (${displayedPosts.size})"
-                else "Bài viết của ${profileUser.displayName} (${displayedPosts.size})",
+                text = when {
+                    postFilterTab == 2 && isSelf -> "Bài viết bạn đã lưu (${displayedPosts.size})"
+                    isSelf -> "Quản lý bài viết của bạn (${displayedPosts.size})"
+                    else -> "Bài viết của ${profileUser.displayName} (${displayedPosts.size})"
+                },
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
-                color = Color(0xFF0F172A),
+                color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )
         }
@@ -719,7 +824,7 @@ fun ProfileScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
                     Box(
@@ -728,31 +833,74 @@ fun ProfileScreen(
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Chưa có bài viết nào", color = Color.Gray, fontSize = 13.sp)
+                        Text(
+                            text = if (postFilterTab == 2 && isSelf) "Bạn chưa lưu bài viết nào" else "Chưa có bài viết nào",
+                            color = Color.Gray,
+                            fontSize = 13.sp
+                        )
                     }
                 }
             }
         } else {
             items(displayedPosts, key = { it.id }) { post ->
+                val isBookmarked = bookmarkedIds.contains(post.id)
+                val isPinnedHere = post.id == pinnedPostId && post.authorId == profileUser.id
                 Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                     SocialPostCard(
                         post = post,
                         currentUser = liveSelf,
-                        onClickAuthor = {},
-                        onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, liveSelf) } },
-                        onOpenComments = {},
-                        onSharePost = {
-                            scope.launch {
-                                storage.shareSocialPostOnline(post, liveSelf)
-                                    .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết!", Toast.LENGTH_SHORT).show() }
+                        onClickAuthor = {
+                            if (post.authorId != profileUser.id) {
+                                onOpenOtherProfile?.invoke(post.authorId)
                             }
                         },
+                        onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, liveSelf) } },
+                        onOpenComments = { activeCommentPost = post },
+                        onSharePost = { sharingQuotePost = post },
                         onDeletePost = {
                             scope.launch {
                                 storage.deleteSocialPostOnline(post.id)
                                 Toast.makeText(context, "Đã xóa bài viết khỏi trang cá nhân", Toast.LENGTH_SHORT).show()
                             }
-                        }
+                        },
+                        postExtra = postExtrasMap[post.id],
+                        isVerifiedAuthor = userMetaMap[post.authorId]?.isVerified == true,
+                        isPinned = isPinnedHere,
+                        isBookmarked = isBookmarked,
+                        onToggleBookmark = {
+                            scope.launch {
+                                UpgradeRepository.toggleBookmarkPost(liveSelf.id, post.id, isBookmarked)
+                                Toast.makeText(
+                                    context,
+                                    if (isBookmarked) "Đã bỏ lưu bài viết" else "Đã lưu bài viết",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onSelectReaction = { emoji ->
+                            scope.launch { SocialRepository.togglePostReaction(post.id, emoji, liveSelf.id) }
+                        },
+                        onEditPost = if (post.authorId == liveSelf.id) {
+                            { editingPost = post }
+                        } else null,
+                        onTogglePinPost = if (post.authorId == liveSelf.id) {
+                            {
+                                scope.launch {
+                                    val nextPin = if (isPinnedHere) "" else post.id
+                                    SocialRepository.setPinnedPostForUser(liveSelf.id, nextPin)
+                                    Toast.makeText(
+                                        context,
+                                        if (nextPin.isNotBlank()) "Đã ghim bài viết lên đầu trang cá nhân!"
+                                        else "Đã bỏ ghim bài viết",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        } else null,
+                        onReportPost = if (post.authorId != liveSelf.id) {
+                            { reportingPost = post }
+                        } else null,
+                        onOpenImages = { imgs, idx -> viewerImages = imgs to idx }
                     )
                 }
             }
@@ -786,6 +934,215 @@ fun ProfileScreen(
             }
         )
     }
+
+    if (showConnectionsDialog) {
+        ProfileConnectionsDialog(
+            profileUser = profileUser,
+            allUsers = allUsers,
+            verifiedMap = userMetaMap,
+            initialTab = connectionsInitialTab,
+            onDismiss = { showConnectionsDialog = false },
+            onSelectUser = { uid ->
+                showConnectionsDialog = false
+                onOpenOtherProfile?.invoke(uid)
+            }
+        )
+    }
+
+    if (showReportUserDialog && !isSelf) {
+        ReportContentDialog(
+            targetTitle = "tài khoản ${profileUser.displayName}",
+            onDismiss = { showReportUserDialog = false },
+            onSubmitReason = { reason ->
+                showReportUserDialog = false
+                scope.launch {
+                    SocialRepository.submitContentReport(
+                        targetType = "USER",
+                        targetId = profileUser.id,
+                        targetOwnerId = profileUser.id,
+                        targetLabel = "Tài khoản ${profileUser.displayName} (@${profileUser.username})",
+                        reporterId = liveSelf.id,
+                        reporterName = liveSelf.displayName,
+                        reason = reason
+                    ).onSuccess {
+                        Toast.makeText(context, "Đã gửi báo cáo tài khoản tới Quản trị viên!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    if (activeCommentPost != null) {
+        val targetPost = activeCommentPost!!
+        NestedCommentsBottomSheet(
+            post = targetPost,
+            currentUser = liveSelf,
+            allUsers = allUsers,
+            verifiedMap = userMetaMap,
+            onAddLegacyComment = { text ->
+                scope.launch { storage.addPostCommentOnline(targetPost, liveSelf, text) }
+            },
+            onOpenProfile = { uid ->
+                activeCommentPost = null
+                onOpenOtherProfile?.invoke(uid)
+            },
+            onDismiss = { activeCommentPost = null }
+        )
+    }
+
+    if (editingPost != null) {
+        val target = editingPost!!
+        val existingExtra = postExtrasMap[target.id]
+        val currentText = existingExtra?.editedContent?.takeIf { existingExtra.isEdited && it.isNotBlank() } ?: target.content
+        EditPostDialog(
+            initialContent = currentText,
+            initialPrivacy = PostPrivacy.fromCode(existingExtra?.privacy),
+            onDismiss = { editingPost = null },
+            onSave = { newText, newPrivacy ->
+                scope.launch {
+                    SocialRepository.editPostContent(target.id, newText, newPrivacy)
+                        .onSuccess {
+                            editingPost = null
+                            Toast.makeText(context, "Đã cập nhật bài viết!", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+        )
+    }
+
+    if (sharingQuotePost != null) {
+        val target = sharingQuotePost!!
+        QuoteShareDialog(
+            post = target,
+            onDismiss = { sharingQuotePost = null },
+            onConfirmShare = { _, _ ->
+                sharingQuotePost = null
+                scope.launch {
+                    storage.shareSocialPostOnline(target, liveSelf)
+                        .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết!", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        )
+    }
+
+    if (reportingPost != null) {
+        val target = reportingPost!!
+        ReportContentDialog(
+            targetTitle = "bài viết của ${target.authorName}",
+            onDismiss = { reportingPost = null },
+            onSubmitReason = { reason ->
+                reportingPost = null
+                scope.launch {
+                    SocialRepository.submitContentReport(
+                        targetType = "POST",
+                        targetId = target.id,
+                        targetOwnerId = target.authorId,
+                        targetLabel = "Bài của ${target.authorName}: ${target.content.ifBlank { "[Hình ảnh]" }}",
+                        reporterId = liveSelf.id,
+                        reporterName = liveSelf.displayName,
+                        reason = reason
+                    ).onSuccess {
+                        Toast.makeText(context, "Đã gửi báo cáo tới Quản trị viên!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    if (viewerImages != null) {
+        FullScreenZoomImageDialog(
+            images = viewerImages!!.first,
+            initialIndex = viewerImages!!.second,
+            onDismiss = { viewerImages = null }
+        )
+    }
+}
+
+@Composable
+private fun ProfileConnectionsDialog(
+    profileUser: UserAccount,
+    allUsers: List<UserAccount>,
+    verifiedMap: Map<String, UserSocialMeta>,
+    initialTab: Int,
+    onDismiss: () -> Unit,
+    onSelectUser: (String) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(initialTab) }
+    val friendsList = remember(allUsers, profileUser.friendIds) {
+        allUsers.filter { profileUser.friendIds.contains(it.id) }
+    }
+    val followersList = remember(allUsers, profileUser.followerIds) {
+        allUsers.filter { profileUser.followerIds.contains(it.id) }
+    }
+    val currentList = if (selectedTab == 0) friendsList else followersList
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    label = { Text("Bạn bè (${friendsList.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                )
+                FilterChip(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    label = { Text("Theo dõi (${profileUser.followerIds.size + profileUser.boostedFollowers})", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (selectedTab == 1 && profileUser.boostedFollowers > 0) {
+                    Text(
+                        text = "+ ${profileUser.boostedFollowers} lượt theo dõi khác",
+                        fontSize = 12.sp,
+                        color = IndigoPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (currentList.isEmpty()) {
+                    Text(
+                        text = if (selectedTab == 0) "Chưa có bạn bè nào" else "Chưa có người theo dõi hiển thị",
+                        fontSize = 13.sp,
+                        color = Color.Gray,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(currentList, key = { it.id }) { u ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectUser(u.id) }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                UserAvatarView(avatarData = u.avatarUrl, size = 36.dp, emojiFontSize = 16.sp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        VerifiedBadgeIcon(isVerified = verifiedMap[u.id]?.isVerified == true, size = 14.dp)
+                                    }
+                                    Text("@${u.username}", fontSize = 12.sp, color = Color(0xFF64748B))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Đóng") }
+        }
+    )
 }
 
 @Composable
@@ -793,7 +1150,7 @@ private fun ProfileInfoLine(icon: androidx.compose.ui.graphics.vector.ImageVecto
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(10.dp))
-        Text(text = text, fontSize = 14.sp, color = Color(0xFF0F172A))
+        Text(text = text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
