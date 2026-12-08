@@ -4,6 +4,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +26,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.SecurityRepository
+import com.calendar.io.data.UserSecurityMeta
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.UserAvatarView
@@ -51,6 +54,28 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var showSecurityCenter by remember { mutableStateOf(false) }
+
+    if (showSecurityCenter) {
+        SecurityCenterScreen(
+            currentUser = currentUser,
+            onBack = { showSecurityCenter = false },
+            onChangePassword = { currentPass, newPass ->
+                storage.changePasswordForUserOnline(currentUser.id, currentPass, newPass)
+            },
+            onRemoteLogoutTriggered = {
+                showSecurityCenter = false
+                onLogout()
+            }
+        )
+        return
+    }
+
+    val securityMeta by remember(currentUser.id) {
+        SecurityRepository.observeUserSecurityMeta(currentUser.id)
+    }.collectAsState(initial = UserSecurityMeta(userId = currentUser.id))
+    val recommendedActions = securityMeta.recommendedActionsCount()
+
     var displayName by remember(currentUser.id) { mutableStateOf(currentUser.displayName) }
     var avatarData by remember(currentUser.id) { mutableStateOf(currentUser.avatarUrl) }
     var bio by remember(currentUser.id) { mutableStateOf(currentUser.bio) }
@@ -66,10 +91,10 @@ fun SettingsScreen(
     val currentVersion = remember { GithubUpdateChecker.getCurrentAppVersion(context) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember(initialUpdateInfo) { mutableStateOf(initialUpdateInfo) }
-    var updateDialogInfo by remember { mutableStateOf< GithubReleaseInfo? >(null) }
+    var updateDialogInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
     var updateDownloadProgress by remember { mutableIntStateOf(0) }
-    var updateDownloadError by remember { mutableStateOf< String? >(null) }
+    var updateDownloadError by remember { mutableStateOf<String?>(null) }
 
     val quickEmojis = listOf("😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀")
     val genderOptions = listOf("Nam", "Nữ", "Khác")
@@ -102,7 +127,7 @@ fun SettingsScreen(
         // Thẻ thông tin tài khoản hiện tại
         Card(
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
             Row(
@@ -118,19 +143,26 @@ fun SettingsScreen(
                         text = displayName.ifBlank { currentUser.displayName },
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0F172A)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "@${currentUser.username}",
                         fontSize = 13.sp,
                         color = Color(0xFF64748B)
                     )
+                    if (securityMeta.email.isNotBlank()) {
+                        Text(
+                            text = securityMeta.email,
+                            fontSize = 12.sp,
+                            color = IndigoPrimary
+                        )
+                    }
                     if (bio.isNotBlank()) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = bio,
                             fontSize = 12.sp,
-                            color = Color(0xFF334155),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                             maxLines = 2
                         )
                     }
@@ -152,10 +184,68 @@ fun SettingsScreen(
             }
         }
 
+        // Thẻ Đăng nhập và bảo mật (mở trang SecurityCenterScreen)
+        if (currentUser.role != UserRole.GUEST) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showSecurityCenter = true }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF0064E0).copy(alpha = 0.12f),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (recommendedActions > 0) Icons.Default.GppMaybe else Icons.Default.VerifiedUser,
+                                contentDescription = null,
+                                tint = if (recommendedActions > 0) Color(0xFF0064E0) else Color(0xFF16A34A),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Đăng nhập và bảo mật",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (recommendedActions > 0) {
+                                "$recommendedActions hành động đề xuất • Email, 2FA, Nơi bạn đăng nhập"
+                            } else {
+                                "Thông tin liên hệ, đổi mật khẩu, 2FA, Nơi bạn đăng nhập"
+                            },
+                            fontSize = 12.sp,
+                            color = Color(0xFF64748B)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = Color(0xFF64748B)
+                    )
+                }
+            }
+        }
+
         // Thẻ chỉnh sửa Profile cá nhân
         Card(
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
             Column(
@@ -290,11 +380,11 @@ fun SettingsScreen(
             }
         }
 
-        // Thẻ đổi mật khẩu (nếu không phải tài khoản Khách)
+        // Thẻ đổi mật khẩu nhanh (nếu không phải tài khoản Khách)
         if (currentUser.role != UserRole.GUEST) {
             Card(
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(2.dp)
             ) {
                 Column(
@@ -306,7 +396,7 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Security, contentDescription = null, tint = EmeraldPrimary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Bảo mật & Đổi mật khẩu", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Đổi mật khẩu nhanh", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
 
                     OutlinedTextField(
@@ -332,8 +422,9 @@ fun SettingsScreen(
                     Button(
                         onClick = {
                             scope.launch {
-                                storage.changePasswordOnline(oldPass, newPass)
+                                storage.changePasswordForUserOnline(currentUser.id, oldPass, newPass)
                                     .onSuccess {
+                                        SecurityRepository.markPasswordChanged(currentUser.id)
                                         oldPass = ""
                                         newPass = ""
                                         Toast.makeText(context, "Đổi mật khẩu thành công!", Toast.LENGTH_SHORT).show()
@@ -358,7 +449,7 @@ fun SettingsScreen(
         // Thẻ Kiểm tra cập nhật ứng dụng
         Card(
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
             Column(
@@ -393,7 +484,7 @@ fun SettingsScreen(
                                 text = "Cập nhật ứng dụng",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
-                                color = Color(0xFF0F172A)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (availableUpdate != null) {
@@ -559,7 +650,7 @@ fun SettingsScreen(
                             text = release.releaseTitle,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = Color(0xFF0F172A)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -567,13 +658,13 @@ fun SettingsScreen(
                         Text(
                             text = release.releaseNotes,
                             fontSize = 13.sp,
-                            color = Color(0xFF334155)
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                         )
                     } else {
                         Text(
                             text = "Vui lòng cập nhật lên phiên bản mới để trải nghiệm đầy đủ tính năng và bản sửa lỗi mới nhất.",
                             fontSize = 13.sp,
-                            color = Color(0xFF334155)
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                         )
                     }
 
