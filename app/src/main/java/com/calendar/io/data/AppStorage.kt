@@ -179,7 +179,6 @@ class AppStorage(private val context: Context) {
                 role = assignedRole,
                 createdAt = now
             )
-            // Không gọi setCurrentSession ở đây — bắt buộc xác minh mã OTP trước khi vào app
             Result.success(account)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Lỗi đăng ký tài khoản"))
