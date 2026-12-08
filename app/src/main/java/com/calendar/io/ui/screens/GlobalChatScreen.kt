@@ -1,5 +1,6 @@
 package com.calendar.io.ui.screens
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +47,8 @@ import com.calendar.io.model.PollOption
 import com.calendar.io.model.PrivateMessage
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.ChatImageEditorDialog
+import com.calendar.io.ui.components.MessengerChatImageViewerDialog
 import com.calendar.io.ui.components.OnlineStatusPill
 import com.calendar.io.ui.components.ReplyComposerBar
 import com.calendar.io.ui.components.TypingIndicatorBanner
@@ -53,6 +56,7 @@ import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.components.VerifiedBadgeIcon
 import com.calendar.io.ui.components.VoiceMessagePlayerChip
 import com.calendar.io.ui.components.VoiceRecorderIconButton
+import com.calendar.io.ui.components.decodeChatImageToBitmap
 import com.calendar.io.ui.components.encodeUriToPostImageDataUrl
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
@@ -71,6 +75,12 @@ import java.util.Date
 import java.util.Locale
 
 private val QUICK_REACTIONS = listOf("❤️", "😂", "😮", "😢", "👍", "🔥")
+
+private data class ChatImageViewerTarget(
+    val messageId: String,
+    val senderName: String,
+    val imageUrl: String
+)
 
 private sealed interface ChatTimelineEntry {
     val sortTime: Long
@@ -558,8 +568,10 @@ private fun PublicGlobalChatPane(
     var showPollDialog by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
+    var viewingImageTarget by remember { mutableStateOf<ChatImageViewerTarget?>(null) }
 
     val isAdmin = currentUser.role == UserRole.ADMIN
+    val canSendInPublic = !currentUser.isChatBanned || isAdmin
     val pinnedMessage = remember(messages, recalledIds) {
         messages.lastOrNull { it.isPinned && !recalledIds.contains(it.id) }
     }
@@ -807,6 +819,15 @@ private fun PublicGlobalChatPane(
                                 }
                             },
                             onOpenUserProfile = onOpenUserProfile,
+                            onOpenImage = {
+                                if (msg.imageUrl.isNotBlank()) {
+                                    viewingImageTarget = ChatImageViewerTarget(
+                                        messageId = msg.id,
+                                        senderName = msg.senderName,
+                                        imageUrl = msg.imageUrl
+                                    )
+                                }
+                            },
                             onReply = {
                                 val preview = when {
                                     msg.content.isNotBlank() -> msg.content.substringAfter("\n", msg.content)
@@ -850,6 +871,7 @@ private fun PublicGlobalChatPane(
             inputText = inputText,
             onInputTextChange = { inputText = it },
             selectedImageData = selectedImageData,
+            onUpdateSelectedImage = { selectedImageData = it },
             onClearImage = { selectedImageData = "" },
             onPickImageClick = { imagePicker.launch("image/*") },
             onVoiceRecorded = { audioB64, durSec ->
@@ -877,8 +899,8 @@ private fun PublicGlobalChatPane(
                     ).show()
                 }
             },
-            placeholder = if (currentUser.isChatBanned && !isAdmin) "Bạn đang bị cấm chat..." else "Nhập tin nhắn chung...",
-            enabled = !currentUser.isChatBanned || isAdmin,
+            placeholder = if (!canSendInPublic) "Bạn đang bị cấm chat..." else "Nhập tin nhắn chung...",
+            enabled = canSendInPublic,
             isSending = isSending,
             onSend = {
                 if ((inputText.isBlank() && selectedImageData.isEmpty()) || isSending) return@ChatComposerBar
@@ -895,6 +917,50 @@ private fun PublicGlobalChatPane(
                             Toast.makeText(context, err.message ?: "Lỗi gửi tin", Toast.LENGTH_SHORT).show()
                         }
                     isSending = false
+                }
+            }
+        )
+    }
+
+    val activeImage = viewingImageTarget
+    if (activeImage != null) {
+        MessengerChatImageViewerDialog(
+            imageData = activeImage.imageUrl,
+            senderName = activeImage.senderName,
+            canReply = canSendInPublic,
+            onDismiss = { viewingImageTarget = null },
+            onSendQuickReply = { replyText ->
+                scope.launch {
+                    val replyHeader = ReplyQuote(
+                        messageId = activeImage.messageId,
+                        senderName = activeImage.senderName,
+                        previewText = "📷 Hình ảnh"
+                    )
+                    storage.sendChatMessageOnline(
+                        sender = currentUser,
+                        content = buildMessageWithReplyHeader(replyHeader, replyText),
+                        imageUrl = ""
+                    ).onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Lỗi gửi tin", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onSendThumbUp = {
+                scope.launch {
+                    storage.sendChatMessageOnline(currentUser, "👍", "")
+                }
+            },
+            onQuickReact = { emoji ->
+                scope.launch {
+                    storage.toggleGlobalReactionOnline(activeImage.messageId, emoji, currentUser.id)
+                }
+            },
+            onSendEditedImage = { editedDataUrl ->
+                scope.launch {
+                    storage.sendChatMessageOnline(currentUser, "", editedDataUrl)
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi gửi ảnh", Toast.LENGTH_SHORT).show()
+                        }
                 }
             }
         )
@@ -932,6 +998,7 @@ private fun GlobalMessageBubble(
     onPickReaction: (String) -> Unit,
     onVotePoll: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit,
+    onOpenImage: () -> Unit,
     onReply: () -> Unit,
     onRecall: () -> Unit,
     onTogglePin: () -> Unit,
@@ -1027,6 +1094,7 @@ private fun GlobalMessageBubble(
                                     .fillMaxWidth()
                                     .heightIn(max = 210.dp)
                                     .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onOpenImage() }
                             )
                             if (message.content.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -1253,6 +1321,7 @@ private fun PrivateRoomChatPane(
     var showPollDialog by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
+    var viewingImageTarget by remember { mutableStateOf<ChatImageViewerTarget?>(null) }
 
     val isAdmin = currentUser.role == UserRole.ADMIN
 
@@ -1526,6 +1595,13 @@ private fun PrivateRoomChatPane(
                                                         .fillMaxWidth()
                                                         .heightIn(max = 210.dp)
                                                         .clip(RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            viewingImageTarget = ChatImageViewerTarget(
+                                                                messageId = msg.id,
+                                                                senderName = if (isMine) currentUser.displayName else partner.displayName,
+                                                                imageUrl = msg.imageUrl
+                                                            )
+                                                        }
                                                 )
                                                 if (msg.content.isNotEmpty()) {
                                                     Spacer(modifier = Modifier.height(6.dp))
@@ -1671,6 +1747,7 @@ private fun PrivateRoomChatPane(
             inputText = inputText,
             onInputTextChange = { inputText = it },
             selectedImageData = selectedImageData,
+            onUpdateSelectedImage = { selectedImageData = it },
             onClearImage = { selectedImageData = "" },
             onPickImageClick = {
                 if (canSendPrivateMessage) {
@@ -1726,6 +1803,51 @@ private fun PrivateRoomChatPane(
                             Toast.makeText(context, err.message ?: "Lỗi gửi tin nhắn", Toast.LENGTH_SHORT).show()
                         }
                     isSending = false
+                }
+            }
+        )
+    }
+
+    val activeImage = viewingImageTarget
+    if (activeImage != null) {
+        MessengerChatImageViewerDialog(
+            imageData = activeImage.imageUrl,
+            senderName = activeImage.senderName,
+            canReply = canSendPrivateMessage,
+            onDismiss = { viewingImageTarget = null },
+            onSendQuickReply = { replyText ->
+                scope.launch {
+                    val replyHeader = ReplyQuote(
+                        messageId = activeImage.messageId,
+                        senderName = activeImage.senderName,
+                        previewText = "📷 Hình ảnh"
+                    )
+                    storage.sendPrivateMessageOnline(
+                        sender = currentUser,
+                        receiver = partner,
+                        content = buildMessageWithReplyHeader(replyHeader, replyText),
+                        imageUrl = ""
+                    ).onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Lỗi gửi tin nhắn", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onSendThumbUp = {
+                scope.launch {
+                    storage.sendPrivateMessageOnline(currentUser, partner, "👍", "")
+                }
+            },
+            onQuickReact = { emoji ->
+                scope.launch {
+                    storage.togglePrivateReactionOnline(roomId, activeImage.messageId, emoji, currentUser.id)
+                }
+            },
+            onSendEditedImage = { editedDataUrl ->
+                scope.launch {
+                    storage.sendPrivateMessageOnline(currentUser, partner, "", editedDataUrl)
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi gửi ảnh", Toast.LENGTH_SHORT).show()
+                        }
                 }
             }
         )
@@ -1876,6 +1998,7 @@ private fun GroupRoomChatPane(
     var reactionTargetMsgId by remember { mutableStateOf<String?>(null) }
     var showSearchBar by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
+    var viewingImageTarget by remember { mutableStateOf<ChatImageViewerTarget?>(null) }
 
     val isAdmin = currentUser.role == UserRole.ADMIN
 
@@ -2122,6 +2245,13 @@ private fun GroupRoomChatPane(
                                                         .fillMaxWidth()
                                                         .heightIn(max = 210.dp)
                                                         .clip(RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            viewingImageTarget = ChatImageViewerTarget(
+                                                                messageId = msg.id,
+                                                                senderName = msg.senderName,
+                                                                imageUrl = msg.imageUrl
+                                                            )
+                                                        }
                                                 )
                                                 if (msg.content.isNotEmpty()) {
                                                     Spacer(modifier = Modifier.height(6.dp))
@@ -2225,6 +2355,7 @@ private fun GroupRoomChatPane(
             inputText = inputText,
             onInputTextChange = { inputText = it },
             selectedImageData = selectedImageData,
+            onUpdateSelectedImage = { selectedImageData = it },
             onClearImage = { selectedImageData = "" },
             onPickImageClick = { imagePicker.launch("image/*") },
             onVoiceRecorded = { audioB64, durSec ->
@@ -2260,6 +2391,51 @@ private fun GroupRoomChatPane(
                             Toast.makeText(context, err.message ?: "Lỗi gửi tin nhắn nhóm", Toast.LENGTH_SHORT).show()
                         }
                     isSending = false
+                }
+            }
+        )
+    }
+
+    val activeImage = viewingImageTarget
+    if (activeImage != null) {
+        MessengerChatImageViewerDialog(
+            imageData = activeImage.imageUrl,
+            senderName = activeImage.senderName,
+            canReply = true,
+            onDismiss = { viewingImageTarget = null },
+            onSendQuickReply = { replyText ->
+                scope.launch {
+                    val replyHeader = ReplyQuote(
+                        messageId = activeImage.messageId,
+                        senderName = activeImage.senderName,
+                        previewText = "📷 Hình ảnh"
+                    )
+                    storage.sendGroupMessageOnline(
+                        groupId = group.id,
+                        sender = currentUser,
+                        content = buildMessageWithReplyHeader(replyHeader, replyText),
+                        imageUrl = ""
+                    ).onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Lỗi gửi tin nhắn nhóm", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onSendThumbUp = {
+                scope.launch {
+                    storage.sendGroupMessageOnline(group.id, currentUser, "👍", "")
+                }
+            },
+            onQuickReact = { emoji ->
+                scope.launch {
+                    storage.toggleGroupReactionOnline(group.id, activeImage.messageId, emoji, currentUser.id)
+                }
+            },
+            onSendEditedImage = { editedDataUrl ->
+                scope.launch {
+                    storage.sendGroupMessageOnline(group.id, currentUser, "", editedDataUrl)
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Lỗi gửi ảnh nhóm", Toast.LENGTH_SHORT).show()
+                        }
                 }
             }
         )
@@ -2330,6 +2506,7 @@ private fun ChatComposerBar(
     inputText: String,
     onInputTextChange: (String) -> Unit,
     selectedImageData: String,
+    onUpdateSelectedImage: (String) -> Unit,
     onClearImage: () -> Unit,
     onPickImageClick: () -> Unit,
     onVoiceRecorded: (String, Int) -> Unit,
@@ -2340,6 +2517,9 @@ private fun ChatComposerBar(
     isSending: Boolean,
     onSend: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    var editorBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2349,14 +2529,43 @@ private fun ChatComposerBar(
             Box(
                 modifier = Modifier
                     .padding(bottom = 6.dp)
-                    .size(86.dp)
+                    .size(94.dp)
             ) {
                 PostImageView(
                     imageData = selectedImageData,
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            scope.launch {
+                                editorBitmap = decodeChatImageToBitmap(selectedImageData)
+                            }
+                        }
                 )
+                // Nút sửa ảnh trước khi gửi
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF2E89FF),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(4.dp)
+                        .size(24.dp)
+                        .clickable {
+                            scope.launch {
+                                editorBitmap = decodeChatImageToBitmap(selectedImageData)
+                            }
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "Chỉnh sửa ảnh",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+                // Nút gỡ ảnh
                 Surface(
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.7f),
@@ -2436,6 +2645,18 @@ private fun ChatComposerBar(
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gửi", tint = Color.White)
             }
         }
+    }
+
+    if (editorBitmap != null) {
+        ChatImageEditorDialog(
+            sourceBitmap = editorBitmap!!,
+            confirmButtonLabel = "Áp dụng",
+            onDismiss = { editorBitmap = null },
+            onConfirmEdited = { _, encodedDataUrl ->
+                onUpdateSelectedImage(encodedDataUrl)
+                editorBitmap = null
+            }
+        )
     }
 }
 
