@@ -7,10 +7,6 @@ android {
     namespace = "com.calendar.io"
     compileSdk = 34
 
-buildFeatures {
-        compose = true
-        buildConfig = true
-    }
     defaultConfig {
         applicationId = "com.calendar.io"
         minSdk = 26
@@ -18,9 +14,20 @@ buildFeatures {
         versionCode = 3
         versionName = "5.0"
 
-// Lấy key từ biến môi trường khi build trên GitHub Actions
-        val firebaseApiKey = System.getenv("FIREBASE_API_KEY") ?: ""
+        // Lấy key từ biến môi trường khi build trên GitHub Actions
+        val firebaseApiKey = (System.getenv("FIREBASE_API_KEY") ?: "")
+            .trim()
+            .replace("\"", "\\\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
+
+        val smtpEmail = (System.getenv("SMTP_EMAIL") ?: "Nam858307@gmail.com")
+            .trim()
+            .replace("\"", "\\\"")
+        val smtpAppPassword = (System.getenv("SMTP_APP_PASSWORD") ?: "")
+            .trim()
+            .replace("\"", "\\\"")
+        buildConfigField("String", "SMTP_EMAIL", "\"$smtpEmail\"")
+        buildConfigField("String", "SMTP_APP_PASSWORD", "\"$smtpAppPassword\"")
 
         vectorDrawables {
             useSupportLibrary = true
@@ -45,6 +52,7 @@ buildFeatures {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.8"
