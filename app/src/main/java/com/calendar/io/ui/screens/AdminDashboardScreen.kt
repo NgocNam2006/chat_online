@@ -582,7 +582,6 @@ fun AdminDashboardScreen(
                     }
 
                     if (isFullAdmin) {
-                        // Nút cấp / gỡ Tích xanh cho bất kỳ tài khoản nào (kể cả Admin)
                         OutlinedButton(
                             onClick = {
                                 val nextVerified = !isVerified
