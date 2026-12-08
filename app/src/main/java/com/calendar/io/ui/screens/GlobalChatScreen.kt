@@ -270,39 +270,63 @@ fun GlobalChatScreen(
     val myGroups by storage.observeMyGroups(currentUser.id).collectAsState(initial = emptyList())
     val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
 
-    val friendUsers = remember(allUsers, currentUser.friendIds, currentUser.blockedIds, currentUser.role) {
+    // Chỉ cho phép Chat Riêng với tài khoản đã kết bạn (và không chặn lẫn nhau)
+    val friendUsers = remember(allUsers, currentUser.friendIds, currentUser.blockedIds) {
         allUsers.filter { other ->
             other.id != currentUser.id &&
                 !currentUser.blockedIds.contains(other.id) &&
                 !other.blockedIds.contains(currentUser.id) &&
-                (currentUser.friendIds.contains(other.id) || other.role == UserRole.ADMIN || currentUser.role == UserRole.ADMIN)
+                currentUser.friendIds.contains(other.id)
         }
     }
 
-    LaunchedEffect(initialPartnerId, allUsers) {
+    val liveSelectedPartner = remember(allUsers, selectedPartner?.id) {
+        selectedPartner?.let { sel -> allUsers.find { it.id == sel.id } ?: sel }
+    }
+
+    LaunchedEffect(initialPartnerId, allUsers, currentUser.friendIds, currentUser.blockedIds) {
         if (!initialPartnerId.isNullOrBlank()) {
             val found = allUsers.find { it.id == initialPartnerId }
             if (found != null) {
-                subTab = 1
-                selectedPartner = found
-                selectedGroup = null
-                onSubTabChanged(1)
-                onActivePrivatePartnerChange(found.id)
-                notifHelper.markPrivateRead(found.id)
-                onReadStateChanged()
+                val isFriend = currentUser.friendIds.contains(found.id)
+                val isBlocked = currentUser.blockedIds.contains(found.id) || found.blockedIds.contains(currentUser.id)
+                if (isFriend && !isBlocked) {
+                    subTab = 1
+                    selectedPartner = found
+                    selectedGroup = null
+                    onSubTabChanged(1)
+                    onActivePrivatePartnerChange(found.id)
+                    notifHelper.markPrivateRead(found.id)
+                    onReadStateChanged()
+                } else {
+                    subTab = 1
+                    selectedPartner = null
+                    selectedGroup = null
+                    onSubTabChanged(1)
+                    onActivePrivatePartnerChange(null)
+                    Toast.makeText(
+                        context,
+                        if (isBlocked) "Bạn không thể nhắn tin riêng với người dùng này"
+                        else "Bạn cần kết bạn với ${found.displayName} trước khi nhắn tin riêng!",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
     }
 
-    LaunchedEffect(subTab, selectedPartner?.id) {
-        if (subTab == 1 && selectedPartner != null) {
-            onActivePrivatePartnerChange(selectedPartner!!.id)
+    LaunchedEffect(subTab, liveSelectedPartner?.id) {
+        if (subTab == 1 && liveSelectedPartner != null) {
+            onActivePrivatePartnerChange(liveSelectedPartner.id)
         } else {
             onActivePrivatePartnerChange(null)
         }
     }
 
-    val totalPrivateUnread = remember(unreadPrivateMap) { unreadPrivateMap.values.sum() }
+    val friendIdSet = remember(friendUsers) { friendUsers.map { it.id }.toSet() }
+    val totalPrivateUnread = remember(unreadPrivateMap, friendIdSet) {
+        unreadPrivateMap.filterKeys { friendIdSet.contains(it) }.values.sum()
+    }
 
     Column(
         modifier = Modifier
@@ -361,25 +385,41 @@ fun GlobalChatScreen(
             )
 
             1 -> {
-                val partner = selectedPartner
+                val partner = liveSelectedPartner
                 if (partner == null) {
                     PrivateContactsListPane(
                         friends = friendUsers,
                         unreadMap = unreadPrivateMap,
                         userMetaMap = userMetaMap,
                         onSelectPartner = { chosen ->
-                            selectedPartner = chosen
-                            notifHelper.markPrivateRead(chosen.id)
-                            onReadStateChanged()
+                            if (currentUser.friendIds.contains(chosen.id) &&
+                                !currentUser.blockedIds.contains(chosen.id) &&
+                                !chosen.blockedIds.contains(currentUser.id)
+                            ) {
+                                selectedPartner = chosen
+                                notifHelper.markPrivateRead(chosen.id)
+                                onReadStateChanged()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Bạn cần kết bạn với ${chosen.displayName} trước khi nhắn tin riêng!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         },
                         onOpenUserProfile = onOpenUserProfile
                     )
                 } else {
+                    val canPrivateChat = currentUser.friendIds.contains(partner.id) &&
+                        !currentUser.blockedIds.contains(partner.id) &&
+                        !partner.blockedIds.contains(currentUser.id)
+
                     PrivateRoomChatPane(
                         storage = storage,
                         notifHelper = notifHelper,
                         currentUser = currentUser,
                         partner = partner,
+                        canSendPrivateMessage = canPrivateChat,
                         userMetaMap = userMetaMap,
                         onBack = {
                             selectedPartner = null
@@ -1179,6 +1219,7 @@ private fun PrivateRoomChatPane(
     notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
     partner: UserAccount,
+    canSendPrivateMessage: Boolean,
     userMetaMap: Map<String, UserSocialMeta>,
     onBack: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
@@ -1235,8 +1276,8 @@ private fun PrivateRoomChatPane(
         combined.sortedBy { it.sortTime }
     }
 
-    LaunchedEffect(inputText) {
-        if (inputText.isNotBlank()) {
+    LaunchedEffect(inputText, canSendPrivateMessage) {
+        if (canSendPrivateMessage && inputText.isNotBlank()) {
             SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, true)
             delay(4000L)
             SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
@@ -1588,10 +1629,41 @@ private fun PrivateRoomChatPane(
             }
         }
 
-        TypingIndicatorBanner(typingUsers = typingUsers)
+        if (!canSendPrivateMessage) {
+            Surface(
+                color = Color(0xFFFEE2E2),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Hai bạn chưa kết bạn hoặc đã bị chặn. Hãy kết bạn để nhắn tin riêng!",
+                        color = DangerRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { onOpenUserProfile(partner.id) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Xem trang", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else {
+            TypingIndicatorBanner(typingUsers = typingUsers)
+        }
 
         ReplyComposerBar(
-            replyQuote = activeReply,
+            replyQuote = if (canSendPrivateMessage) activeReply else null,
             onCancelReply = { activeReply = null }
         )
 
@@ -1600,8 +1672,18 @@ private fun PrivateRoomChatPane(
             onInputTextChange = { inputText = it },
             selectedImageData = selectedImageData,
             onClearImage = { selectedImageData = "" },
-            onPickImageClick = { imagePicker.launch("image/*") },
+            onPickImageClick = {
+                if (canSendPrivateMessage) {
+                    imagePicker.launch("image/*")
+                } else {
+                    Toast.makeText(context, "Bạn cần kết bạn với ${partner.displayName} trước khi nhắn tin!", Toast.LENGTH_SHORT).show()
+                }
+            },
             onVoiceRecorded = { audioB64, durSec ->
+                if (!canSendPrivateMessage) {
+                    Toast.makeText(context, "Bạn cần kết bạn với ${partner.displayName} trước khi nhắn tin!", Toast.LENGTH_SHORT).show()
+                    return@ChatComposerBar
+                }
                 scope.launch {
                     SocialRepository.sendVoiceMessage(
                         roomKey = roomKey,
@@ -1614,12 +1696,22 @@ private fun PrivateRoomChatPane(
                     }
                 }
             },
-            canCreatePoll = true,
-            onCreatePollClick = { showPollDialog = true },
-            placeholder = "Nhắn riêng cho ${partner.displayName}...",
-            enabled = true,
+            canCreatePoll = canSendPrivateMessage,
+            onCreatePollClick = {
+                if (canSendPrivateMessage) {
+                    showPollDialog = true
+                } else {
+                    Toast.makeText(context, "Bạn cần kết bạn với ${partner.displayName} trước khi nhắn tin!", Toast.LENGTH_SHORT).show()
+                }
+            },
+            placeholder = if (canSendPrivateMessage) "Nhắn riêng cho ${partner.displayName}..." else "Kết bạn để nhắn tin riêng...",
+            enabled = canSendPrivateMessage,
             isSending = isSending,
             onSend = {
+                if (!canSendPrivateMessage) {
+                    Toast.makeText(context, "Bạn cần kết bạn với ${partner.displayName} trước khi nhắn tin!", Toast.LENGTH_SHORT).show()
+                    return@ChatComposerBar
+                }
                 if ((inputText.isBlank() && selectedImageData.isEmpty()) || isSending) return@ChatComposerBar
                 val toSend = buildMessageWithReplyHeader(activeReply, inputText)
                 val imgToSend = selectedImageData
@@ -1639,7 +1731,7 @@ private fun PrivateRoomChatPane(
         )
     }
 
-    if (showPollDialog) {
+    if (showPollDialog && canSendPrivateMessage) {
         CreatePollDialog(
             title = "Tạo bình chọn với ${partner.displayName}",
             onDismiss = { showPollDialog = false },
