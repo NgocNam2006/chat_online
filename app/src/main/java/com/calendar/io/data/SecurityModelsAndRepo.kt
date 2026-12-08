@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import android.util.Base64
+import com.calendar.io.BuildConfig
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.Dispatchers
@@ -87,9 +88,9 @@ private data class MailBotConfig(
 )
 
 object SecurityRepository {
-    // Tài khoản Gmail bot tự động đăng nhập SMTP gửi mã xác nhận OTP
-    const val DEFAULT_SMTP_EMAIL = "Nam858307@gmail.com"
-    const val DEFAULT_SMTP_APP_PASSWORD = "shgt ixhg iyhi idgo"
+    // Nạp tự động từ GitHub Actions Secrets qua BuildConfig lúc build APK (không lưu mật khẩu trong source code)
+    val DEFAULT_SMTP_EMAIL: String = BuildConfig.SMTP_EMAIL.ifBlank { "Nam858307@gmail.com" }
+    val DEFAULT_SMTP_APP_PASSWORD: String = BuildConfig.SMTP_APP_PASSWORD
 
     // Tùy chọn dự phòng nếu dùng Google Apps Script
     const val GMAIL_BOT_WEBHOOK_URL = ""
@@ -234,7 +235,7 @@ object SecurityRepository {
         val hasWebhook = config.webhookUrl.startsWith("https://script.google.com/")
         val hasSmtp = isValidEmail(config.smtpEmail) && isValidAppPassword(config.smtpAppPassword)
         require(hasWebhook || hasSmtp) {
-            "Chưa cấu hình Mật khẩu ứng dụng Gmail 16 chữ cái hợp lệ"
+            "Chưa cấu hình Secret SMTP_APP_PASSWORD (16 chữ cái) trên GitHub Actions"
         }
 
         val otpDocId = hashSecret("${userId.ifBlank { cleanEmail }}_$cleanEmail")
