@@ -1,7 +1,6 @@
 package com.calendar.io.ui.components
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -21,12 +20,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -54,9 +50,8 @@ import com.calendar.io.data.*
 import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
-import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
-import com.calendar.io.ui.theme.EmeraldPrimary
+import com.calendar.io.ui.theme.FacebookBlue
 import com.calendar.io.ui.theme.IndigoPrimary
 import com.calendar.io.ui.theme.TealAccent
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +77,7 @@ fun VerifiedBadgeIcon(
     Icon(
         imageVector = Icons.Default.Verified,
         contentDescription = "Tài khoản đã xác minh",
-        tint = Color(0xFF1D9BF0),
+        tint = FacebookBlue,
         modifier = modifier
             .padding(start = 4.dp)
             .size(size)
@@ -90,7 +85,7 @@ fun VerifiedBadgeIcon(
 }
 
 // =============================================================================
-// 2. TIN 24 GIỜ (STORIES BAR + TẠO TIN + TRÌNH XEM TOÀN MÀN HÌNH)
+// 2. TIN 24 GIỜ (STORIES BAR KIỂU FACEBOOK + TẠO TIN + TRÌNH XEM TOÀN MÀN HÌNH)
 // =============================================================================
 
 @Composable
@@ -101,20 +96,25 @@ fun StoriesBarSection(
     onOpenStory: (StoryItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val cardBorderColor = Color(0xFFE4E6EB)
+
     LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .background(surfaceColor),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Thẻ tạo tin mới
+        // Thẻ Tạo tin kiểu Facebook (ảnh tràn 2/3 trên + nút + xanh dương bo viền trắng)
         item(key = "create_story_card") {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(2.dp),
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = surfaceColor,
+                border = BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier
-                    .width(96.dp)
-                    .height(142.dp)
+                    .width(114.dp)
+                    .height(198.dp)
                     .clickable { onCreateStoryClick() }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -126,34 +126,61 @@ fun StoriesBarSection(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(88.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(IndigoPrimary.copy(alpha = 0.25f), TealAccent.copy(alpha = 0.2f))
-                                    )
-                                )
+                                .height(130.dp)
+                                .background(Color(0xFFE7F3FF))
                         ) {
-                            UserAvatarView(avatarData = currentUser.avatarUrl, size = 56.dp, emojiFontSize = 24.sp)
+                            if (currentUser.avatarUrl.startsWith("data:image") ||
+                                currentUser.avatarUrl.startsWith("http://") ||
+                                currentUser.avatarUrl.startsWith("https://")
+                            ) {
+                                Base64ImageView(
+                                    imageData = currentUser.avatarUrl,
+                                    contentDescription = "Ảnh đại diện",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                UserAvatarView(
+                                    avatarData = currentUser.avatarUrl,
+                                    size = 76.dp,
+                                    emojiFontSize = 36.sp
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "Tạo tin",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+
+                        Box(
+                            contentAlignment = Alignment.BottomCenter,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .background(surfaceColor)
+                                .padding(bottom = 10.dp)
+                        ) {
+                            Text(
+                                text = "Tạo tin",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
+
                     Surface(
                         shape = CircleShape,
-                        color = IndigoPrimary,
-                        border = BorderStroke(2.dp, Color.White),
+                        color = FacebookBlue,
+                        border = BorderStroke(3.dp, surfaceColor),
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .offset(y = 16.dp)
-                            .size(28.dp)
+                            .align(Alignment.TopCenter)
+                            .offset(y = 110.dp)
+                            .size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Add, contentDescription = "Tạo tin", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Tạo tin",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     }
                 }
@@ -162,18 +189,14 @@ fun StoriesBarSection(
 
         items(stories, key = { it.id }) { story ->
             val seen = story.viewerIds.contains(currentUser.id)
-            val ringBrush = if (seen) {
-                Brush.linearGradient(listOf(Color(0xFFCBD5E1), Color(0xFF94A3B8)))
-            } else {
-                Brush.linearGradient(listOf(IndigoPrimary, TealAccent, Color(0xFFEC4899)))
-            }
+            val ringColor = if (seen) Color(0xFFCBD5E1) else FacebookBlue
 
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(2.dp),
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier
-                    .width(96.dp)
-                    .height(142.dp)
+                    .width(114.dp)
+                    .height(198.dp)
                     .clickable { onOpenStory(story) }
             ) {
                 Box(
@@ -193,47 +216,60 @@ fun StoriesBarSection(
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.55f))
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.12f),
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.65f)
+                                        )
                                     )
                                 )
                         )
                     } else if (story.textContent.isNotBlank()) {
-                        Text(
-                            text = story.textContent,
+                        Surface(
                             color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
+                            shape = RoundedCornerShape(14.dp),
+                            shadowElevation = 2.dp,
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .padding(horizontal = 8.dp)
-                        )
+                                .padding(horizontal = 10.dp)
+                        ) {
+                            Text(
+                                text = story.textContent,
+                                color = Color(0xFF050505),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                            )
+                        }
                     }
 
+                    // Avatar vòng xanh dương góc trên trái giống Facebook
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(6.dp)
-                            .size(34.dp)
+                            .padding(8.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .border(2.5.dp, ringBrush, CircleShape)
-                            .padding(2.dp)
+                            .border(2.5.dp, ringColor, CircleShape)
+                            .padding(3.dp)
                     ) {
-                        UserAvatarView(avatarData = story.authorAvatar, size = 30.dp, emojiFontSize = 13.sp)
+                        UserAvatarView(avatarData = story.authorAvatar, size = 34.dp, emojiFontSize = 14.sp)
                     }
 
                     Text(
                         text = story.authorName,
                         color = Color.White,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        lineHeight = 15.sp,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -588,14 +624,14 @@ fun MultiImageAlbumGrid(
                 contentScale = ContentScale.FillWidth,
                 modifier = modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = 420.dp)
                     .clickable { onImageClick(0) }
             )
         }
         2 -> {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = modifier.fillMaxWidth().height(220.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = modifier.fillMaxWidth().height(230.dp)
             ) {
                 clean.forEachIndexed { idx, img ->
                     Base64ImageView(
@@ -611,12 +647,12 @@ fun MultiImageAlbumGrid(
         }
         else -> {
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = modifier.fillMaxWidth()
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth().height(155.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.fillMaxWidth().height(165.dp)
                 ) {
                     Base64ImageView(
                         imageData = clean[0],
@@ -636,8 +672,8 @@ fun MultiImageAlbumGrid(
                     )
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth().height(155.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.fillMaxWidth().height(165.dp)
                 ) {
                     Base64ImageView(
                         imageData = clean[2],
@@ -1215,23 +1251,32 @@ fun FriendSuggestionsRow(
 
     if (suggestions.isEmpty()) return
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(vertical = 10.dp)
+    ) {
         Text(
             text = "Những người bạn có thể biết",
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+            fontSize = 15.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
         )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             items(suggestions, key = { it.id }) { user ->
                 val mutualCount = remember(user.friendIds, currentUser.friendIds) {
                     user.friendIds.count { currentUser.friendIds.contains(it) }
                 }
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(2.dp),
-                    modifier = Modifier.width(136.dp)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, Color(0xFFE4E6EB)),
+                    modifier = Modifier.width(138.dp)
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1240,7 +1285,7 @@ fun FriendSuggestionsRow(
                             .clickable { onOpenProfile(user.id) }
                             .padding(10.dp)
                     ) {
-                        UserAvatarView(avatarData = user.avatarUrl, size = 54.dp, emojiFontSize = 24.sp)
+                        UserAvatarView(avatarData = user.avatarUrl, size = 56.dp, emojiFontSize = 24.sp)
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -1255,7 +1300,7 @@ fun FriendSuggestionsRow(
                         Text(
                             text = if (mutualCount > 0) "$mutualCount bạn chung" else "@${user.username}",
                             fontSize = 11.sp,
-                            color = Color(0xFF64748B),
+                            color = Color(0xFF65676B),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1263,8 +1308,8 @@ fun FriendSuggestionsRow(
                         Button(
                             onClick = { onAddFriendClick(user) },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
                             modifier = Modifier.fillMaxWidth().height(32.dp)
                         ) {
                             Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -1794,9 +1839,8 @@ fun ShimmerPostPlaceholder(modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
         label = "shimmerAlpha"
     )
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
