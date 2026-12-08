@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,16 +19,28 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.SecurityRepository
 import com.calendar.io.model.UserAccount
+import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
 import com.calendar.io.ui.theme.IndigoPrimary
 import kotlinx.coroutines.launch
+
+private data class PendingOtpChallenge(
+    val user: UserAccount,
+    val email: String,
+    val isRegistrationVerify: Boolean,
+    val title: String,
+    val description: String,
+    val initialError: String? = null
+)
 
 @Composable
 fun AuthScreen(
@@ -42,10 +55,13 @@ fun AuthScreen(
 
     var isRegisterMode by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
+
+    var otpChallenge by remember { mutableStateOf<PendingOtpChallenge?>(null) }
 
     Box(
         modifier = Modifier
@@ -150,12 +166,24 @@ fun AuthScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it },
+                            label = { Text("Email (bắt buộc để nhận mã xác nhận)") },
+                            placeholder = { Text("example@gmail.com") },
+                            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it },
-                        label = { Text("Tên đăng nhập") },
+                        label = { Text(if (isRegisterMode) "Tên đăng nhập" else "Tên đăng nhập hoặc Email") },
                         leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -181,21 +209,105 @@ fun AuthScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    if (isRegisterMode) {
+                        Text(
+                            text = "Sau khi đăng ký, hệ thống sẽ gửi mã xác nhận 6 số về Gmail của bạn. Bạn cần nhập đúng mã mới có thể đăng nhập.",
+                            fontSize = 11.sp,
+                            color = Color(0xFF64748B)
+                        )
+                    }
+
                     Button(
                         onClick = {
                             if (isLoading) return@Button
+                            if (isRegisterMode && !SecurityRepository.isValidEmail(email)) {
+                                Toast.makeText(context, "Vui lòng nhập địa chỉ Email hợp lệ!", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
                             isLoading = true
                             scope.launch {
-                                val res = if (isRegisterMode) {
-                                    storage.registerOnline(username, password, displayName)
+                                if (isRegisterMode) {
+                                    val regRes = storage.registerPendingVerificationOnline(
+                                        username = username,
+                                        password = password,
+                                        displayName = displayName,
+                                        email = email
+                                    )
+                                    regRes.onSuccess { createdUser ->
+                                        val cleanEmail = email.trim().lowercase()
+                                        val sendRes = SecurityRepository.sendEmailOtpCode(
+                                            userId = createdUser.id,
+                                            toEmail = cleanEmail,
+                                            displayName = createdUser.displayName,
+                                            purpose = "xác minh đăng ký tài khoản"
+                                        )
+                                        isLoading = false
+                                        otpChallenge = PendingOtpChallenge(
+                                            user = createdUser,
+                                            email = cleanEmail,
+                                            isRegistrationVerify = true,
+                                            title = "Xác nhận Email đăng ký",
+                                            description = "Mã xác nhận 6 số đã được gửi tới $cleanEmail. Nhập mã để kích hoạt và đăng nhập vào tài khoản.",
+                                            initialError = sendRes.exceptionOrNull()?.message
+                                        )
+                                        if (sendRes.isSuccess) {
+                                            Toast.makeText(context, "Đã gửi mã xác nhận tới $cleanEmail!", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }.onFailure { err ->
+                                        isLoading = false
+                                        Toast.makeText(context, err.message ?: "Lỗi đăng ký tài khoản", Toast.LENGTH_SHORT).show()
+                                    }
                                 } else {
-                                    storage.loginOnline(username, password)
-                                }
-                                isLoading = false
-                                res.onSuccess { user ->
-                                    onAuthSuccess(user)
-                                }.onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "Lỗi xác thực", Toast.LENGTH_SHORT).show()
+                                    val loginRes = storage.authenticateCredentialsOnlyOnline(username, password)
+                                    loginRes.onSuccess { user ->
+                                        val secMeta = SecurityRepository.getUserSecurityMetaOnce(user.id)
+                                        when {
+                                            secMeta.email.isNotBlank() && !secMeta.emailVerified -> {
+                                                val sendRes = SecurityRepository.sendEmailOtpCode(
+                                                    userId = user.id,
+                                                    toEmail = secMeta.email,
+                                                    displayName = user.displayName,
+                                                    purpose = "xác minh tài khoản trước khi đăng nhập"
+                                                )
+                                                isLoading = false
+                                                otpChallenge = PendingOtpChallenge(
+                                                    user = user,
+                                                    email = secMeta.email,
+                                                    isRegistrationVerify = true,
+                                                    title = "Tài khoản chưa xác minh Email",
+                                                    description = "Bạn phải nhập mã xác nhận 6 số gửi tới ${secMeta.email} mới có thể đăng nhập.",
+                                                    initialError = sendRes.exceptionOrNull()?.message
+                                                )
+                                            }
+                                            secMeta.twoFactorEnabled && secMeta.emailVerified && secMeta.email.isNotBlank() -> {
+                                                val sendRes = SecurityRepository.sendEmailOtpCode(
+                                                    userId = user.id,
+                                                    toEmail = secMeta.email,
+                                                    displayName = user.displayName,
+                                                    purpose = "xác thực 2 yếu tố khi đăng nhập"
+                                                )
+                                                isLoading = false
+                                                otpChallenge = PendingOtpChallenge(
+                                                    user = user,
+                                                    email = secMeta.email,
+                                                    isRegistrationVerify = false,
+                                                    title = "Xác thực 2 yếu tố (2FA)",
+                                                    description = "Nhập mã 6 số vừa gửi tới ${secMeta.email} để hoàn tất đăng nhập.",
+                                                    initialError = sendRes.exceptionOrNull()?.message
+                                                )
+                                            }
+                                            else -> {
+                                                SecurityRepository.setLocalSavedLoginEnabled(context, secMeta.savedLoginEnabled)
+                                                storage.finalizeVerifiedLogin(user)
+                                                SecurityRepository.recordCurrentDeviceLogin(context, user.id)
+                                                isLoading = false
+                                                onAuthSuccess(user)
+                                            }
+                                        }
+                                    }.onFailure { err ->
+                                        isLoading = false
+                                        Toast.makeText(context, err.message ?: "Lỗi xác thực", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                         },
@@ -214,13 +326,13 @@ fun AuthScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = if (isRegisterMode) Icons.Default.PersonAdd else Icons.Default.Login,
+                                imageVector = if (isRegisterMode) Icons.Default.MarkEmailRead else Icons.Default.Login,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isRegisterMode) "Tạo tài khoản & Vào ngay" else "Đăng nhập",
+                                text = if (isRegisterMode) "Đăng ký & Gửi mã xác nhận" else "Đăng nhập",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
                             )
@@ -244,6 +356,7 @@ fun AuthScreen(
                             scope.launch {
                                 storage.loginAsGuestOnline()
                                     .onSuccess { user ->
+                                        SecurityRepository.recordCurrentDeviceLogin(context, user.id)
                                         isLoading = false
                                         onAuthSuccess(user)
                                     }
@@ -308,4 +421,144 @@ fun AuthScreen(
             }
         }
     }
+
+    val activeChallenge = otpChallenge
+    if (activeChallenge != null) {
+        AuthEmailOtpDialog(
+            challenge = activeChallenge,
+            onDismiss = { otpChallenge = null },
+            onVerified = { verifiedUser ->
+                scope.launch {
+                    val secMeta = SecurityRepository.getUserSecurityMetaOnce(verifiedUser.id)
+                    SecurityRepository.setLocalSavedLoginEnabled(context, secMeta.savedLoginEnabled)
+                    storage.finalizeVerifiedLogin(verifiedUser)
+                    SecurityRepository.recordCurrentDeviceLogin(context, verifiedUser.id)
+                    otpChallenge = null
+                    Toast.makeText(context, "Xác minh thành công! Chào mừng ${verifiedUser.displayName}", Toast.LENGTH_SHORT).show()
+                    onAuthSuccess(verifiedUser)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AuthEmailOtpDialog(
+    challenge: PendingOtpChallenge,
+    onDismiss: () -> Unit,
+    onVerified: (UserAccount) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var otpCode by remember(challenge.user.id, challenge.email) { mutableStateOf("") }
+    var isBusy by remember { mutableStateOf(false) }
+    var errorMsg by remember(challenge.initialError) { mutableStateOf(challenge.initialError) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Default.MarkEmailRead,
+                contentDescription = null,
+                tint = IndigoPrimary,
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = {
+            Text(
+                text = challenge.title,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = challenge.description,
+                    fontSize = 13.sp,
+                    color = Color(0xFF475569)
+                )
+                OutlinedTextField(
+                    value = otpCode,
+                    onValueChange = { raw -> otpCode = raw.filter { it.isDigit() }.take(6) },
+                    label = { Text("Mã xác nhận 6 số") },
+                    placeholder = { Text("Nhập 6 chữ số từ Gmail") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        isBusy = true
+                        errorMsg = null
+                        scope.launch {
+                            SecurityRepository.sendEmailOtpCode(
+                                userId = challenge.user.id,
+                                toEmail = challenge.email,
+                                displayName = challenge.user.displayName,
+                                purpose = if (challenge.isRegistrationVerify) "xác minh đăng ký tài khoản" else "xác thực 2 yếu tố"
+                            ).onSuccess {
+                                Toast.makeText(context, "Đã gửi lại mã xác nhận tới ${challenge.email}!", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                errorMsg = err.message ?: "Không gửi lại được mã"
+                            }
+                            isBusy = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Gửi lại mã xác nhận", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(
+                        text = errorMsg!!,
+                        fontSize = 12.sp,
+                        color = DangerRed,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isBusy && otpCode.length == 6,
+                onClick = {
+                    isBusy = true
+                    errorMsg = null
+                    scope.launch {
+                        val verifyRes = SecurityRepository.verifyEmailOtpCode(
+                            userId = challenge.user.id,
+                            email = challenge.email,
+                            inputCode = otpCode
+                        )
+                        if (verifyRes.isSuccess) {
+                            if (challenge.isRegistrationVerify) {
+                                SecurityRepository.bindUserEmail(
+                                    userId = challenge.user.id,
+                                    email = challenge.email,
+                                    verified = true
+                                )
+                            }
+                            isBusy = false
+                            onVerified(challenge.user)
+                        } else {
+                            isBusy = false
+                            errorMsg = verifyRes.exceptionOrNull()?.message ?: "Mã xác nhận không đúng"
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+            ) {
+                Text(if (isBusy) "Đang kiểm tra..." else "Xác nhận & Đăng nhập", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isBusy, onClick = onDismiss) {
+                Text("Để sau")
+            }
+        }
+    )
 }
