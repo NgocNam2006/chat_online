@@ -40,10 +40,12 @@ import androidx.core.content.ContextCompat
 import com.calendar.io.data.AppStorage
 import com.calendar.io.data.GlobalAnnouncement
 import com.calendar.io.data.MaintenanceState
+import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.UserAvatarView
+import com.calendar.io.ui.components.VerifiedBadgeIcon
 import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
 import com.calendar.io.ui.screens.DonateScreen
@@ -53,10 +55,12 @@ import com.calendar.io.ui.screens.ProfileScreen
 import com.calendar.io.ui.screens.SettingsScreen
 import com.calendar.io.ui.screens.SocialFeedScreen
 import com.calendar.io.ui.theme.DangerRed
+import com.calendar.io.ui.theme.DarkSoftBg
 import com.calendar.io.ui.theme.EmeraldPrimary
 import com.calendar.io.ui.theme.IndigoPrimary
 import com.calendar.io.ui.theme.LichNganSachTheme
 import com.calendar.io.ui.theme.SoftBg
+import com.calendar.io.ui.theme.ThemeModeManager
 import com.calendar.io.util.ChatNotificationHelper
 import com.calendar.io.util.GithubReleaseInfo
 import com.calendar.io.util.GithubUpdateChecker
@@ -74,6 +78,7 @@ data class NavTabItem(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeModeManager.init(this)
         setContent {
             LichNganSachTheme {
                 val context = LocalContext.current
@@ -196,8 +201,10 @@ fun MainAppScaffold(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isDark = ThemeModeManager.isDarkTheme.value
 
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
+    val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
     val liveSelfDoc by storage.observeCurrentUserDoc(currentUser.id).collectAsState(initial = currentUser)
     val liveSelf = remember(allUsers, liveSelfDoc, currentUser) {
         allUsers.find { it.id == currentUser.id } ?: liveSelfDoc ?: currentUser
@@ -378,16 +385,16 @@ fun MainAppScaffold(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SoftBg)
+            .background(if (isDark) DarkSoftBg else SoftBg)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
-                color = Color(0xFFE0E7FF).copy(alpha = 0.65f),
+                color = if (isDark) Color(0xFF312E81).copy(alpha = 0.35f) else Color(0xFFE0E7FF).copy(alpha = 0.65f),
                 radius = size.width * 0.42f,
                 center = Offset(size.width * 0.12f, size.height * 0.04f)
             )
             drawCircle(
-                color = Color(0xFFCCFBF1).copy(alpha = 0.65f),
+                color = if (isDark) Color(0xFF134E4A).copy(alpha = 0.35f) else Color(0xFFCCFBF1).copy(alpha = 0.65f),
                 radius = size.width * 0.36f,
                 center = Offset(size.width * 0.92f, size.height * 0.03f)
             )
@@ -412,7 +419,7 @@ fun MainAppScaffold(
                                 text = currentTab.label,
                                 fontSize = 24.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF0F172A)
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
                                 text = currentTab.subtitle,
@@ -421,49 +428,77 @@ fun MainAppScaffold(
                             )
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color(0xFFEEF2FF),
-                            shadowElevation = 2.dp
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            // Nút chuyển nhanh Chế độ Sáng / Tối
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isDark) Color(0xFF1E293B) else Color(0xFFEEF2FF),
+                                shadowElevation = 2.dp
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable {
-                                        viewingProfileUserId = null
-                                        val idx = tabs.indexOfFirst { it.route == "profile" }
-                                        if (idx >= 0) selectedTabIndex = idx
-                                    }
-                                ) {
-                                    UserAvatarView(
-                                        avatarData = liveSelf.avatarUrl,
-                                        size = 26.dp,
-                                        emojiFontSize = 14.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = liveSelf.displayName,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = IndigoPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 90.dp)
-                                    )
-                                }
                                 IconButton(
-                                    onClick = onLogout,
-                                    modifier = Modifier.size(30.dp)
+                                    onClick = { ThemeModeManager.toggle(context) },
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
-                                        Icons.AutoMirrored.Filled.Logout,
-                                        contentDescription = "Đăng xuất",
-                                        tint = DangerRed,
-                                        modifier = Modifier.size(16.dp)
+                                        imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                        contentDescription = "Chế độ Sáng / Tối",
+                                        tint = if (isDark) Color(0xFFFBBF24) else IndigoPrimary,
+                                        modifier = Modifier.size(18.dp)
                                     )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isDark) Color(0xFF1E293B) else Color(0xFFEEF2FF),
+                                shadowElevation = 2.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.clickable {
+                                            viewingProfileUserId = null
+                                            val idx = tabs.indexOfFirst { it.route == "profile" }
+                                            if (idx >= 0) selectedTabIndex = idx
+                                        }
+                                    ) {
+                                        UserAvatarView(
+                                            avatarData = liveSelf.avatarUrl,
+                                            size = 26.dp,
+                                            emojiFontSize = 14.sp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = liveSelf.displayName,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) Color(0xFFA5B4FC) else IndigoPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 80.dp)
+                                        )
+                                        VerifiedBadgeIcon(
+                                            isVerified = userMetaMap[liveSelf.id]?.isVerified == true,
+                                            size = 13.dp
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onLogout,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = "Đăng xuất",
+                                            tint = DangerRed,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -586,6 +621,9 @@ fun MainAppScaffold(
                             badgeTick++
                             val idx = tabs.indexOfFirst { it.route == "chat" }
                             if (idx >= 0) selectedTabIndex = idx
+                        },
+                        onOpenOtherProfile = { uid ->
+                            viewingProfileUserId = uid
                         }
                     )
                 } else {
@@ -632,6 +670,17 @@ fun MainAppScaffold(
                             onOpenSettings = {
                                 val idx = tabs.indexOfFirst { it.route == "settings" }
                                 if (idx >= 0) selectedTabIndex = idx
+                            },
+                            onStartPrivateChat = { partner ->
+                                chatSubTabIndex = 1
+                                directPrivatePartnerId = partner.id
+                                notifHelper.markPrivateRead(partner.id)
+                                badgeTick++
+                                val idx = tabs.indexOfFirst { it.route == "chat" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            },
+                            onOpenOtherProfile = { uid ->
+                                viewingProfileUserId = uid
                             }
                         )
                         "donate" -> DonateScreen()
@@ -708,7 +757,7 @@ fun MainAppScaffold(
                             text = release.releaseTitle,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = Color(0xFF0F172A)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -716,13 +765,13 @@ fun MainAppScaffold(
                         Text(
                             text = release.releaseNotes,
                             fontSize = 13.sp,
-                            color = Color(0xFF334155)
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                         )
                     } else {
                         Text(
                             text = "Vui lòng cập nhật lên phiên bản mới để trải nghiệm đầy đủ tính năng và bản sửa lỗi mới nhất.",
                             fontSize = 13.sp,
-                            color = Color(0xFF334155)
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                         )
                     }
 
@@ -830,7 +879,7 @@ private fun FloatingPillBottomBar(
                 .fillMaxWidth()
                 .shadow(elevation = 14.dp, shape = RoundedCornerShape(28.dp)),
             shape = RoundedCornerShape(28.dp),
-            color = Color.White
+            color = MaterialTheme.colorScheme.surface
         ) {
             Row(
                 modifier = Modifier
