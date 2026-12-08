@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 
+typealias PostExtrasMap = Map<String, PostExtraData>
+typealias UserSocialMetaMap = Map<String, UserSocialMeta>
+
 object SocialRepository {
     private val db: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
 
@@ -98,7 +101,7 @@ object SocialRepository {
     // 2. DỮ LIỆU MỞ RỘNG BÀI VIẾT: 6 BIỂU CẢM, ALBUM ẢNH, QUYỀN RIÊNG TƯ, QUOTE, SỬA BÀI
     // =========================================================================
 
-    fun observeAllPostExtras(): Flow> = callbackFlow {
+    fun observeAllPostExtras(): Flow<PostExtrasMap> = callbackFlow {
         val reg = db.collection("post_extras")
             .limit(300)
             .addSnapshotListener { snap, error ->
@@ -199,7 +202,6 @@ object SocialRepository {
         newPrivacy: PostPrivacy
     ): Result<Unit> = runCatching {
         val clean = newContent.trim()
-        // Cập nhật đồng bộ bảng post_extras và cập nhật trực tiếp social_posts nếu trùng document
         db.collection("post_extras").document(postId)
             .set(
                 mapOf(
@@ -304,7 +306,7 @@ object SocialRepository {
     // 4. TÍCH XANH XÁC MINH & GHIM BÀI VIẾT TRANG CÁ NHÂN
     // =========================================================================
 
-    fun observeAllUserSocialMeta(): Flow> = callbackFlow {
+    fun observeAllUserSocialMeta(): Flow<UserSocialMetaMap> = callbackFlow {
         val reg = db.collection("user_social_meta")
             .limit(300)
             .addSnapshotListener { snap, error ->
