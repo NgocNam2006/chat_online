@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 3
-        versionName = "5.0"
+        versionName = "5.1"
 
         // Lấy key từ biến môi trường khi build trên GitHub Actions
         val firebaseApiKey = (System.getenv("FIREBASE_API_KEY") ?: "")
