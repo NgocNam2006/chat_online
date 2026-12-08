@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,17 +30,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.calendar.io.data.AppStorage
-import com.calendar.io.data.ForceUpdateState
 import com.calendar.io.data.GlobalAnnouncement
 import com.calendar.io.data.MaintenanceState
 import com.calendar.io.data.UpgradeRepository
-import com.calendar.io.data.isAppVersionBelowMinimum
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.UserAvatarView
@@ -89,11 +85,6 @@ class MainActivity : ComponentActivity() {
                 val notifHelper = remember { ChatNotificationHelper(context) }
                 var currentUser by remember { mutableStateOf(storage.getCurrentSession()) }
                 val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
-                val forceUpdateState by storage.observeForceUpdateState().collectAsState(initial = ForceUpdateState())
-                val installedVersion = remember { GithubUpdateChecker.getCurrentAppVersion(context) }
-                val isForceUpdateRequired = remember(installedVersion, forceUpdateState.minRequiredVersion) {
-                    isAppVersionBelowMinimum(installedVersion, forceUpdateState.minRequiredVersion)
-                }
 
                 var systemPopupTitle by remember { mutableStateOf<String?>(null) }
                 var systemPopupMessage by remember { mutableStateOf<String?>(null) }
@@ -134,12 +125,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (isForceUpdateRequired) {
-                    ForceUpdateBlockingScreen(
-                        installedVersion = installedVersion,
-                        forceUpdateState = forceUpdateState
-                    )
-                } else if (currentUser == null) {
+                if (currentUser == null) {
                     AuthScreen(
                         storage = storage,
                         onAuthSuccess = { user -> currentUser = user }
@@ -163,7 +149,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                if (!isForceUpdateRequired && systemPopupMessage != null) {
+                if (systemPopupMessage != null) {
                     AlertDialog(
                         onDismissRequest = {
                             systemPopupTitle = null
@@ -198,231 +184,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ForceUpdateBlockingScreen(
-    installedVersion: String,
-    forceUpdateState: ForceUpdateState
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val isDark = ThemeModeManager.isDarkTheme.value
-
-    var releaseInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
-    var isCheckingRelease by remember { mutableStateOf(false) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableIntStateOf(0) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    BackHandler(enabled = true) {}
-
-    LaunchedEffect(Unit) {
-        isCheckingRelease = true
-        GithubUpdateChecker.checkForUpdate(context)
-            .onSuccess { info -> releaseInfo = info }
-        isCheckingRelease = false
-    }
-
-    val requiredLabel = remember(forceUpdateState.minRequiredVersion) {
-        val clean = forceUpdateState.minRequiredVersion.trim().removePrefix("v").removePrefix("V")
-        if (clean.isNotBlank()) "v$clean" else "mới nhất"
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(if (isDark) DarkSoftBg else SoftBg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(22.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(6.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = IndigoPrimary.copy(alpha = 0.14f),
-                    modifier = Modifier.size(72.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.SystemUpdate,
-                            contentDescription = null,
-                            tint = IndigoPrimary,
-                            modifier = Modifier.size(38.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Yêu cầu cập nhật ứng dụng",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
-                )
-
-                Text(
-                    text = forceUpdateState.message,
-                    fontSize = 13.sp,
-                    color = Color(0xFF64748B),
-                    textAlign = TextAlign.Center
-                )
-
-                Surface(
-                    color = Color(0xFFE7F3FF),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Phiên bản hiện tại: v${installedVersion.removePrefix("v").removePrefix("V")}",
-                            fontSize = 12.sp,
-                            color = Color(0xFF475569)
-                        )
-                        Text(
-                            text = "Phiên bản yêu cầu tối thiểu: $requiredLabel",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = DangerRed
-                        )
-                        if (!releaseInfo?.latestVersion.isNullOrBlank()) {
-                            Text(
-                                text = "Phiên bản mới nhất trên máy chủ: ${releaseInfo!!.latestVersion}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldPrimary
-                            )
-                        }
-                    }
-                }
-
-                if (!releaseInfo?.releaseNotes.isNullOrBlank()) {
-                    Text(
-                        text = releaseInfo!!.releaseNotes,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                if (isDownloading) {
-                    LinearProgressIndicator(
-                        progress = { downloadProgress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(50)),
-                        color = IndigoPrimary
-                    )
-                    Text(
-                        text = "Đang tải gói cài đặt APK: $downloadProgress%",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = IndigoPrimary
-                    )
-                }
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Text(
-                        text = errorMessage!!,
-                        fontSize = 12.sp,
-                        color = DangerRed,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                Button(
-                    enabled = !isDownloading && !isCheckingRelease,
-                    onClick = {
-                        errorMessage = null
-                        val directApkUrl = forceUpdateState.apkUrl
-                            .takeIf { it.startsWith("http://") || it.startsWith("https://") }
-                            ?: releaseInfo?.apkDownloadUrl
-
-                        if (!directApkUrl.isNullOrBlank()) {
-                            isDownloading = true
-                            downloadProgress = 0
-                            scope.launch {
-                                InAppUpdater.downloadAndInstallApk(
-                                    context = context,
-                                    apkUrl = directApkUrl,
-                                    onProgress = { percent -> downloadProgress = percent },
-                                    onError = { errMsg ->
-                                        isDownloading = false
-                                        errorMessage = errMsg
-                                    }
-                                )
-                                isDownloading = false
-                            }
-                        } else {
-                            val fallbackUrl = releaseInfo?.htmlUrl?.takeIf { it.isNotBlank() }
-                                ?: GithubUpdateChecker.RELEASES_PAGE_URL
-                            GithubUpdateChecker.openBrowserUrl(context, fallbackUrl)
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    if (isDownloading || isCheckingRelease) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isDownloading) "Đang tải ($downloadProgress%)..." else "Đang tìm bản cập nhật...",
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Cập nhật ngay", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    }
-                }
-
-                OutlinedButton(
-                    enabled = !isDownloading && !isCheckingRelease,
-                    onClick = {
-                        errorMessage = null
-                        isCheckingRelease = true
-                        scope.launch {
-                            GithubUpdateChecker.checkForUpdate(context)
-                                .onSuccess { info -> releaseInfo = info }
-                                .onFailure { err -> errorMessage = err.message }
-                            isCheckingRelease = false
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Kiểm tra lại bản cập nhật", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -830,7 +591,7 @@ fun MainAppScaffold(
                     }
                 }
 
-                // Hàng 2: Thanh điều hướng Icon kiểu Facebook (không có bottom bar che màn hình)
+                // Hàng 2: Thanh điều hướng Icon kiểu Facebook
                 FacebookTopNavigationBar(
                     tabs = tabs,
                     selectedIndex = selectedTabIndex,
@@ -849,7 +610,6 @@ fun MainAppScaffold(
 
                 HorizontalDivider(color = dividerColor, thickness = 1.dp)
 
-                // Thông báo hệ thống chạy phía trên nếu Admin đang phát
                 if (announcement.isNotBlank() && announcement != dismissedBannerText) {
                     Surface(
                         color = Color(0xFFFEF3C7),
