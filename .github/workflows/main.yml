@@ -25,6 +25,8 @@ jobs:
         shell: bash
         env:
           FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
+          SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
         run: |
           set -o pipefail
 
@@ -79,5 +81,3 @@ jobs:
           name: ChatOnline-debug
           path: output_apk/ChatOnline.apk
           if-no-files-found: error
-
-          
