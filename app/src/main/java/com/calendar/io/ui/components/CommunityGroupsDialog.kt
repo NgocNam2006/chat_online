@@ -573,8 +573,10 @@ private fun FacebookStyleGroupDetailPage(
             else post.content.contains(q, ignoreCase = true) || post.authorName.contains(q, ignoreCase = true)
         }
         if (sortMostRelevant) {
-            base.sortedByDescending { (it.likedBy.size * 2 + it.commentCount * 3) to it.timestamp }
-                .sortedWith(compareByDescending<CommunityGroupPost> { it.likedBy.size * 2 + it.commentCount * 3 }.thenByDescending { it.timestamp })
+            base.sortedWith(
+                compareByDescending<CommunityGroupPost> { it.likedBy.size * 2 + it.commentCount * 3 }
+                    .thenByDescending { it.timestamp }
+            )
         } else {
             base.sortedByDescending { it.timestamp }
         }
@@ -1735,7 +1737,7 @@ private fun FacebookGroupPostCard(
                 )
             }
 
-            // Ảnh bài viết (1 ảnh tràn viền, 2 ảnh song song giống ảnh mẫu, 3-4 ảnh lưới)
+            // Ảnh bài viết (1 ảnh tràn viền, 2 ảnh song song, 3-4 ảnh lưới)
             if (allImages.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 MultiImageAlbumGrid(
