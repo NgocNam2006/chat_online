@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,7 @@ import com.calendar.io.model.PollOption
 import com.calendar.io.model.PrivateMessage
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.Base64ImageView
 import com.calendar.io.ui.components.ChatImageEditorDialog
 import com.calendar.io.ui.components.MessengerChatImageViewerDialog
 import com.calendar.io.ui.components.OnlineStatusPill
@@ -280,7 +282,6 @@ fun GlobalChatScreen(
     val myGroups by storage.observeMyGroups(currentUser.id).collectAsState(initial = emptyList())
     val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
 
-    // Chỉ cho phép Chat Riêng với tài khoản đã kết bạn (và không chặn lẫn nhau)
     val friendUsers = remember(allUsers, currentUser.friendIds, currentUser.blockedIds) {
         allUsers.filter { other ->
             other.id != currentUser.id &&
@@ -1088,8 +1089,10 @@ private fun GlobalMessageBubble(
                         }
 
                         if (message.imageUrl.isNotEmpty()) {
-                            PostImageView(
+                            Base64ImageView(
                                 imageData = message.imageUrl,
+                                contentDescription = "Hình ảnh",
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(max = 210.dp)
@@ -1589,8 +1592,10 @@ private fun PrivateRoomChatPane(
                                             }
 
                                             if (msg.imageUrl.isNotEmpty()) {
-                                                PostImageView(
+                                                Base64ImageView(
                                                     imageData = msg.imageUrl,
+                                                    contentDescription = "Hình ảnh",
+                                                    contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .heightIn(max = 210.dp)
@@ -2239,8 +2244,10 @@ private fun GroupRoomChatPane(
                                             }
 
                                             if (msg.imageUrl.isNotEmpty()) {
-                                                PostImageView(
+                                                Base64ImageView(
                                                     imageData = msg.imageUrl,
+                                                    contentDescription = "Hình ảnh",
+                                                    contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .heightIn(max = 210.dp)
@@ -2531,8 +2538,10 @@ private fun ChatComposerBar(
                     .padding(bottom = 6.dp)
                     .size(94.dp)
             ) {
-                PostImageView(
+                Base64ImageView(
                     imageData = selectedImageData,
+                    contentDescription = "Ảnh xem trước",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(12.dp))
@@ -2542,7 +2551,6 @@ private fun ChatComposerBar(
                             }
                         }
                 )
-                // Nút sửa ảnh trước khi gửi
                 Surface(
                     shape = CircleShape,
                     color = Color(0xFF2E89FF),
@@ -2565,7 +2573,6 @@ private fun ChatComposerBar(
                         )
                     }
                 }
-                // Nút gỡ ảnh
                 Surface(
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.7f),
