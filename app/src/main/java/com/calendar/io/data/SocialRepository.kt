@@ -175,7 +175,6 @@ object SocialRepository {
 
             val alreadyHasThis = currentMap[emoji]?.contains(userId) == true
 
-            // Xóa biểu cảm cũ của user (mỗi người chọn 1 biểu cảm như Facebook)
             currentMap.values.forEach { list -> list.remove(userId) }
 
             if (!alreadyHasThis) {
@@ -369,6 +368,8 @@ object SocialRepository {
                         name = doc.getString("name") ?: "Hội nhóm",
                         description = doc.getString("description").orEmpty(),
                         iconEmoji = doc.getString("iconEmoji")?.takeIf { it.isNotBlank() } ?: "🌐",
+                        coverUrl = doc.getString("coverUrl").orEmpty(),
+                        privacy = doc.getString("privacy") ?: "PUBLIC",
                         creatorId = doc.getString("creatorId").orEmpty(),
                         creatorName = doc.getString("creatorName").orEmpty(),
                         memberIds = members,
@@ -385,7 +386,9 @@ object SocialRepository {
         description: String,
         iconEmoji: String,
         creatorId: String,
-        creatorName: String
+        creatorName: String,
+        coverUrl: String = "",
+        privacy: String = "PUBLIC"
     ): Result<Unit> = runCatching {
         require(name.isNotBlank()) { "Tên hội nhóm không được để trống" }
         val ref = db.collection("community_groups").document()
@@ -395,12 +398,23 @@ object SocialRepository {
                 "name" to name.trim(),
                 "description" to description.trim(),
                 "iconEmoji" to iconEmoji.ifBlank { "🌐" },
+                "coverUrl" to coverUrl,
+                "privacy" to privacy,
                 "creatorId" to creatorId,
                 "creatorName" to creatorName,
                 "memberIds" to listOf(creatorId),
                 "createdAt" to System.currentTimeMillis()
             )
         ).await()
+    }
+
+    suspend fun updateCommunityGroupCover(
+        groupId: String,
+        coverUrl: String
+    ): Result<Unit> = runCatching {
+        db.collection("community_groups").document(groupId)
+            .update("coverUrl", coverUrl)
+            .await()
     }
 
     suspend fun toggleJoinCommunityGroup(
@@ -411,6 +425,15 @@ object SocialRepository {
         val op = if (currentlyJoined) FieldValue.arrayRemove(userId) else FieldValue.arrayUnion(userId)
         db.collection("community_groups").document(groupId)
             .update("memberIds", op)
+            .await()
+    }
+
+    suspend fun inviteUserToCommunityGroup(
+        groupId: String,
+        targetUserId: String
+    ): Result<Unit> = runCatching {
+        db.collection("community_groups").document(groupId)
+            .update("memberIds", FieldValue.arrayUnion(targetUserId))
             .await()
     }
 
@@ -430,6 +453,8 @@ object SocialRepository {
                 val list = snap.documents.map { doc ->
                     @Suppress("UNCHECKED_CAST")
                     val likes = (doc.get("likedBy") as? List<String>).orEmpty()
+                    @Suppress("UNCHECKED_CAST")
+                    val extras = (doc.get("extraImages") as? List<String>).orEmpty()
                     CommunityGroupPost(
                         id = doc.id,
                         groupId = doc.getString("groupId").orEmpty(),
@@ -438,7 +463,9 @@ object SocialRepository {
                         authorAvatar = doc.getString("authorAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
                         content = doc.getString("content").orEmpty(),
                         imageUrl = doc.getString("imageUrl").orEmpty(),
+                        extraImages = extras,
                         likedBy = likes,
+                        commentCount = (doc.getLong("commentCount") ?: 0L).toInt(),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
                 }.sortedByDescending { it.timestamp }
@@ -453,9 +480,12 @@ object SocialRepository {
         authorName: String,
         authorAvatar: String,
         content: String,
-        imageUrl: String = ""
+        imageUrl: String = "",
+        extraImages: List<String> = emptyList()
     ): Result<Unit> = runCatching {
-        require(content.isNotBlank() || imageUrl.isNotBlank()) { "Nhập nội dung hoặc chọn ảnh" }
+        require(content.isNotBlank() || imageUrl.isNotBlank() || extraImages.isNotEmpty()) {
+            "Nhập nội dung hoặc chọn ảnh"
+        }
         val ref = db.collection("community_group_posts").document()
         ref.set(
             mapOf(
@@ -466,7 +496,9 @@ object SocialRepository {
                 "authorAvatar" to authorAvatar,
                 "content" to content.trim(),
                 "imageUrl" to imageUrl,
+                "extraImages" to extraImages,
                 "likedBy" to emptyList<String>(),
+                "commentCount" to 0,
                 "timestamp" to System.currentTimeMillis()
             )
         ).await()
@@ -481,6 +513,19 @@ object SocialRepository {
         db.collection("community_group_posts").document(postId)
             .update("likedBy", op)
             .await()
+    }
+
+    suspend fun incrementGroupPostCommentCount(postId: String) {
+        if (postId.isBlank()) return
+        runCatching {
+            db.collection("community_group_posts").document(postId)
+                .update("commentCount", FieldValue.increment(1L))
+                .await()
+        }
+    }
+
+    suspend fun deleteCommunityGroupPost(postId: String): Result<Unit> = runCatching {
+        db.collection("community_group_posts").document(postId).delete().await()
     }
 
     // =========================================================================
