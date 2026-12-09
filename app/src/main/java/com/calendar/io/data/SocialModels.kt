@@ -57,6 +57,8 @@ data class CommunityGroup(
     val name: String = "",
     val description: String = "",
     val iconEmoji: String = "🌐",
+    val coverUrl: String = "",
+    val privacy: String = "PUBLIC", // "PUBLIC" | "PRIVATE"
     val creatorId: String = "",
     val creatorName: String = "",
     val memberIds: List<String> = emptyList(),
@@ -71,7 +73,9 @@ data class CommunityGroupPost(
     val authorAvatar: String = "😀",
     val content: String = "",
     val imageUrl: String = "",
+    val extraImages: List<String> = emptyList(),
     val likedBy: List<String> = emptyList(),
+    val commentCount: Int = 0,
     val timestamp: Long = System.currentTimeMillis()
 )
 
