@@ -29,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -48,9 +49,12 @@ import com.calendar.io.data.V7FeaturesRepository
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.FanpagesHubDialog
+import com.calendar.io.ui.components.GUEST_RESTRICTION_ALPHA
 import com.calendar.io.ui.components.OrdersAndPaymentsDialog
 import com.calendar.io.ui.components.RedeemVoucherDialog
 import com.calendar.io.ui.components.UserAvatarView
+import com.calendar.io.ui.components.isGuestAccount
+import com.calendar.io.ui.components.showGuestRestrictionToast
 import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
 import com.calendar.io.ui.screens.DonateScreen
@@ -77,6 +81,8 @@ import com.calendar.io.util.ChatNotificationHelper
 import com.calendar.io.util.GithubReleaseInfo
 import com.calendar.io.util.GithubUpdateChecker
 import com.calendar.io.util.InAppUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -119,13 +125,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                fun performLogout(user: UserAccount?) {
+                    storage.logout()
+                    currentUser = null
+                    if (user != null && user.role == UserRole.GUEST) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            storage.deleteGuestAccountComplete(user.id)
+                        }
+                    }
+                }
+
                 LaunchedEffect(maintenanceState.isEnabled, maintenanceState.message, currentUser) {
                     val user = currentUser
                     if (maintenanceState.isEnabled && user != null && user.role != UserRole.ADMIN) {
                         systemPopupTitle = "Thông báo bảo trì máy chủ"
                         systemPopupMessage = maintenanceState.message
-                        storage.logout()
-                        currentUser = null
+                        performLogout(user)
                     }
                 }
 
@@ -134,8 +149,7 @@ class MainActivity : ComponentActivity() {
                     if (user.isBanned) {
                         systemPopupTitle = "Tài khoản đã bị khóa"
                         systemPopupMessage = "Tài khoản của bạn đã bị Quản trị viên khóa. Vui lòng liên hệ Admin để được hỗ trợ!"
-                        storage.logout()
-                        currentUser = null
+                        performLogout(user)
                     }
                 }
 
@@ -145,20 +159,19 @@ class MainActivity : ComponentActivity() {
                         onAuthSuccess = { user -> currentUser = user }
                     )
                 } else {
+                    val activeUser = currentUser!!
                     MainAppScaffold(
                         storage = storage,
                         notifHelper = notifHelper,
-                        currentUser = currentUser!!,
+                        currentUser = activeUser,
                         onUserUpdated = { updated -> currentUser = updated },
                         onForceKicked = { title, reason ->
                             systemPopupTitle = title
                             systemPopupMessage = reason
-                            storage.logout()
-                            currentUser = null
+                            performLogout(activeUser)
                         },
                         onLogout = {
-                            storage.logout()
-                            currentUser = null
+                            performLogout(activeUser)
                         }
                     )
                 }
@@ -515,14 +528,21 @@ fun MainAppScaffold(
                                     showFanpagesDialog = true
                                 }
                             )
+                            val isGuest = liveSelf.isGuestAccount()
+                            val guestMenuAlpha = if (isGuest) GUEST_RESTRICTION_ALPHA else 1f
                             DropdownMenuItem(
                                 text = { Text("Đơn hàng và thanh toán", fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = {
                                     Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = EmeraldPrimary)
                                 },
+                                modifier = Modifier.alpha(guestMenuAlpha),
                                 onClick = {
                                     showHeaderMenu = false
-                                    showOrdersPaymentsDialog = true
+                                    if (isGuest) {
+                                        showGuestRestrictionToast(context)
+                                    } else {
+                                        showOrdersPaymentsDialog = true
+                                    }
                                 }
                             )
                             DropdownMenuItem(
@@ -530,9 +550,14 @@ fun MainAppScaffold(
                                 leadingIcon = {
                                     Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = Color(0xFF9333EA))
                                 },
+                                modifier = Modifier.alpha(guestMenuAlpha),
                                 onClick = {
                                     showHeaderMenu = false
-                                    showRedeemVoucherDialog = true
+                                    if (isGuest) {
+                                        showGuestRestrictionToast(context)
+                                    } else {
+                                        showRedeemVoucherDialog = true
+                                    }
                                 }
                             )
                             DropdownMenuItem(
@@ -540,12 +565,17 @@ fun MainAppScaffold(
                                 leadingIcon = {
                                     Icon(Icons.Default.Groups, contentDescription = null, tint = FacebookBlue)
                                 },
+                                modifier = Modifier.alpha(guestMenuAlpha),
                                 onClick = {
                                     showHeaderMenu = false
-                                    viewingProfileUserId = null
-                                    val feedIdx = tabs.indexOfFirst { it.route == "feed" }
-                                    if (feedIdx >= 0) selectedTabIndex = feedIdx
-                                    feedOpenGroupsSignal++
+                                    if (isGuest) {
+                                        showGuestRestrictionToast(context)
+                                    } else {
+                                        viewingProfileUserId = null
+                                        val feedIdx = tabs.indexOfFirst { it.route == "feed" }
+                                        if (feedIdx >= 0) selectedTabIndex = feedIdx
+                                        feedOpenGroupsSignal++
+                                    }
                                 }
                             )
                             DropdownMenuItem(
@@ -602,14 +632,21 @@ fun MainAppScaffold(
                     )
 
                     // Nút [+] tạo bài viết nhanh
+                    val isGuestTopBar = liveSelf.isGuestAccount()
                     IconButton(
                         onClick = {
-                            viewingProfileUserId = null
-                            val feedIdx = tabs.indexOfFirst { it.route == "feed" }
-                            if (feedIdx >= 0) selectedTabIndex = feedIdx
-                            feedCreatePostSignal++
+                            if (isGuestTopBar) {
+                                showGuestRestrictionToast(context)
+                            } else {
+                                viewingProfileUserId = null
+                                val feedIdx = tabs.indexOfFirst { it.route == "feed" }
+                                if (feedIdx >= 0) selectedTabIndex = feedIdx
+                                feedCreatePostSignal++
+                            }
                         },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier
+                            .size(40.dp)
+                            .alpha(if (isGuestTopBar) GUEST_RESTRICTION_ALPHA else 1f)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.AddBox,

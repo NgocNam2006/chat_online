@@ -152,7 +152,7 @@ object UpgradeRepository {
         if (userId.isBlank()) return
         runCatching {
             db.collection("users").document(userId)
-                .set(mapOf("lastActive" to System.currentTimeMillis()), SetOptions.merge())
+                .update("lastActive", System.currentTimeMillis())
                 .await()
         }
     }

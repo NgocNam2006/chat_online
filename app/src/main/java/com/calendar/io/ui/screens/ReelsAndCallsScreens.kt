@@ -34,6 +34,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -281,11 +282,17 @@ fun ReelsScreenDialog(
                         fontSize = 18.sp,
                         modifier = Modifier.weight(1f)
                     )
+                    val isGuestReels = currentUser.isGuestAccount()
                     Button(
-                        onClick = { showCreateReel = true },
+                        onClick = {
+                            if (isGuestReels) showGuestRestrictionToast(context)
+                            else showCreateReel = true
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier
+                            .height(34.dp)
+                            .alpha(if (isGuestReels) GUEST_RESTRICTION_ALPHA else 1f)
                     ) {
                         Icon(Icons.Default.VideoCall, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -570,13 +577,21 @@ private fun ReelVideoCard(
                 )
             }
 
+            val reelContext = LocalContext.current
+            val isGuestReel = currentUser.isGuestAccount()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                TextButton(onClick = onToggleLike) {
+                TextButton(
+                    onClick = {
+                        if (isGuestReel) showGuestRestrictionToast(reelContext)
+                        else onToggleLike()
+                    },
+                    modifier = Modifier.alpha(if (isGuestReel) GUEST_RESTRICTION_ALPHA else 1f)
+                ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         contentDescription = null,
@@ -586,12 +601,24 @@ private fun ReelVideoCard(
                     Spacer(Modifier.width(4.dp))
                     Text("${reel.likedBy.size}", color = Color.White, fontSize = 13.sp)
                 }
-                TextButton(onClick = onOpenComments) {
+                TextButton(
+                    onClick = {
+                        if (isGuestReel) showGuestRestrictionToast(reelContext)
+                        else onOpenComments()
+                    },
+                    modifier = Modifier.alpha(if (isGuestReel) GUEST_RESTRICTION_ALPHA else 1f)
+                ) {
                     Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Bình luận", color = Color.White, fontSize = 13.sp)
                 }
-                TextButton(onClick = onShareToFeed) {
+                TextButton(
+                    onClick = {
+                        if (isGuestReel) showGuestRestrictionToast(reelContext)
+                        else onShareToFeed()
+                    },
+                    modifier = Modifier.alpha(if (isGuestReel) GUEST_RESTRICTION_ALPHA else 1f)
+                ) {
                     Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Chia sẻ", color = Color.White, fontSize = 13.sp)

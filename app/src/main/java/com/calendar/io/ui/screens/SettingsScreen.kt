@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -32,9 +33,12 @@ import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UserSecurityMeta
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.GUEST_RESTRICTION_ALPHA
 import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.components.VerifiedBadgeIcon
 import com.calendar.io.ui.components.encodeUriToAvatarDataUrl
+import com.calendar.io.ui.components.isGuestAccount
+import com.calendar.io.ui.components.showGuestRestrictionToast
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
 import com.calendar.io.ui.theme.FacebookBlue
@@ -391,139 +395,171 @@ fun SettingsScreen(
         }
 
         // Thẻ chỉnh sửa Profile cá nhân
+        val isGuest = currentUser.isGuestAccount()
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(2.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.ManageAccounts, contentDescription = null, tint = IndigoPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Chỉnh sửa Profile cá nhân", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-
-                OutlinedButton(
-                    onClick = { avatarPicker.launch("image/*") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = IndigoPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Tải ảnh đại diện lên (JPG, PNG...)", fontWeight = FontWeight.Bold, color = IndigoPrimary)
-                }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ManageAccounts, contentDescription = null, tint = IndigoPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Chỉnh sửa Profile cá nhân", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        if (isGuest) {
+                            Icon(Icons.Default.Lock, contentDescription = "Yêu cầu đăng ký", tint = Color(0xFF64748B), modifier = Modifier.size(18.dp))
+                        }
+                    }
 
-                Text("Hoặc chọn nhanh biểu tượng:", fontSize = 12.sp, color = Color(0xFF64748B))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    quickEmojis.forEach { emo ->
-                        Surface(
-                            shape = CircleShape,
-                            color = if (avatarData == emo) IndigoPrimary.copy(alpha = 0.18f) else Color(0xFFF1F5F9),
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clickable { avatarData = emo }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(emo, fontSize = 18.sp)
+                    OutlinedButton(
+                        onClick = {
+                            if (isGuest) showGuestRestrictionToast(context)
+                            else avatarPicker.launch("image/*")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = IndigoPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Tải ảnh đại diện lên (JPG, PNG...)", fontWeight = FontWeight.Bold, color = IndigoPrimary)
+                    }
+
+                    Text("Hoặc chọn nhanh biểu tượng:", fontSize = 12.sp, color = Color(0xFF64748B))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        quickEmojis.forEach { emo ->
+                            Surface(
+                                shape = CircleShape,
+                                color = if (avatarData == emo) IndigoPrimary.copy(alpha = 0.18f) else Color(0xFFF1F5F9),
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clickable {
+                                        if (isGuest) showGuestRestrictionToast(context)
+                                        else avatarData = emo
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(emo, fontSize = 18.sp)
+                                }
                             }
                         }
                     }
-                }
 
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it },
-                    label = { Text("Tên hiển thị") },
-                    leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { if (!isGuest) displayName = it },
+                        readOnly = isGuest,
+                        label = { Text("Tên hiển thị") },
+                        leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                OutlinedTextField(
-                    value = bio,
-                    onValueChange = { if (it.length <= 150) bio = it },
-                    label = { Text("Tiểu sử (tối đa 150 ký tự)") },
-                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-                    minLines = 2,
-                    maxLines = 3,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    OutlinedTextField(
+                        value = bio,
+                        onValueChange = { if (!isGuest && it.length <= 150) bio = it },
+                        readOnly = isGuest,
+                        label = { Text("Tiểu sử (tối đa 150 ký tự)") },
+                        leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                        minLines = 2,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                Text("Giới tính:", fontSize = 12.sp, color = Color(0xFF64748B), fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    genderOptions.forEach { opt ->
-                        FilterChip(
-                            selected = gender == opt,
-                            onClick = { gender = opt },
-                            label = { Text(opt, fontWeight = FontWeight.SemiBold) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = birthday,
-                    onValueChange = { birthday = it },
-                    label = { Text("Ngày sinh nhật (vd: 15/08/2004)") },
-                    leadingIcon = { Icon(Icons.Default.Cake, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = linksText,
-                    onValueChange = { linksText = it },
-                    label = { Text("Liên kết mạng xã hội (mỗi dòng 1 link)") },
-                    placeholder = { Text("https://facebook.com/...\nhttps://zalo.me/...") },
-                    leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
-                    minLines = 2,
-                    maxLines = 4,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Button(
-                    onClick = {
-                        if (isSaving) return@Button
-                        isSaving = true
-                        val parsedLinks = linksText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                        scope.launch {
-                            val res = storage.updateUserProfileOnline(
-                                user = currentUser,
-                                displayName = displayName,
-                                avatarUrl = avatarData,
-                                bio = bio,
-                                gender = gender,
-                                birthday = birthday,
-                                socialLinks = parsedLinks
+                    Text("Giới tính:", fontSize = 12.sp, color = Color(0xFF64748B), fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        genderOptions.forEach { opt ->
+                            FilterChip(
+                                selected = gender == opt,
+                                onClick = {
+                                    if (isGuest) showGuestRestrictionToast(context)
+                                    else gender = opt
+                                },
+                                label = { Text(opt, fontWeight = FontWeight.SemiBold) }
                             )
-                            isSaving = false
-                            res.onSuccess { updated ->
-                                onUserUpdated(updated)
-                                Toast.makeText(context, "Đã lưu Profile lên Cloud!", Toast.LENGTH_SHORT).show()
-                            }.onFailure { err ->
-                                Toast.makeText(context, err.message ?: "Lỗi lưu Profile", Toast.LENGTH_SHORT).show()
-                            }
                         }
-                    },
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
-                ) {
-                    Icon(Icons.Default.Save, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (isSaving) "Đang lưu..." else "Lưu thay đổi Profile", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedTextField(
+                        value = birthday,
+                        onValueChange = { if (!isGuest) birthday = it },
+                        readOnly = isGuest,
+                        label = { Text("Ngày sinh nhật (vd: 15/08/2004)") },
+                        leadingIcon = { Icon(Icons.Default.Cake, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = linksText,
+                        onValueChange = { if (!isGuest) linksText = it },
+                        readOnly = isGuest,
+                        label = { Text("Liên kết mạng xã hội (mỗi dòng 1 link)") },
+                        placeholder = { Text("https://facebook.com/...\nhttps://zalo.me/...") },
+                        leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Button(
+                        onClick = {
+                            if (isGuest) {
+                                showGuestRestrictionToast(context)
+                                return@Button
+                            }
+                            if (isSaving) return@Button
+                            isSaving = true
+                            val parsedLinks = linksText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                            scope.launch {
+                                val res = storage.updateUserProfileOnline(
+                                    user = currentUser,
+                                    displayName = displayName,
+                                    avatarUrl = avatarData,
+                                    bio = bio,
+                                    gender = gender,
+                                    birthday = birthday,
+                                    socialLinks = parsedLinks
+                                )
+                                isSaving = false
+                                res.onSuccess { updated ->
+                                    onUserUpdated(updated)
+                                    Toast.makeText(context, "Đã lưu Profile lên Cloud!", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Lỗi lưu Profile", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        enabled = !isSaving,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+                    ) {
+                        Icon(Icons.Default.Save, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isSaving) "Đang lưu..." else "Lưu thay đổi Profile", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (isGuest) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clickable { showGuestRestrictionToast(context) }
+                    )
                 }
             }
         }

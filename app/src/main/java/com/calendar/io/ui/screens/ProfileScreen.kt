@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -110,6 +111,7 @@ fun ProfileScreen(
     }.collectAsState(initial = null)
 
     val isSelf = profileUser.id == liveSelf.id
+    val isGuest = liveSelf.isGuestAccount()
     val isFriend = liveSelf.friendIds.contains(profileUser.id)
     val isFollowing = profileUser.followerIds.contains(liveSelf.id)
     val totalFollowers = profileUser.followerIds.size + profileUser.boostedFollowers
@@ -340,7 +342,11 @@ fun ProfileScreen(
                                         .align(Alignment.BottomEnd)
                                         .padding(10.dp)
                                         .size(34.dp)
-                                        .clickable { coverPicker.launch("image/*") }
+                                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                                        .clickable {
+                                            if (isGuest) showGuestRestrictionToast(context)
+                                            else coverPicker.launch("image/*")
+                                        }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
@@ -364,7 +370,11 @@ fun ProfileScreen(
                                 shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .offset(y = 10.dp)
-                                    .clickable(enabled = isSelf) { showQuickEditDialog = true }
+                                    .alpha(if (isSelf && isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                                    .clickable(enabled = isSelf) {
+                                        if (isGuest) showGuestRestrictionToast(context)
+                                        else showQuickEditDialog = true
+                                    }
                             ) {
                                 Text(
                                     text = profileUser.thoughtNote.ifBlank {
@@ -405,7 +415,11 @@ fun ProfileScreen(
                                         shadowElevation = 2.dp,
                                         modifier = Modifier
                                             .size(32.dp)
-                                            .clickable { avatarPicker.launch("image/*") }
+                                            .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                                            .clickable {
+                                                if (isGuest) showGuestRestrictionToast(context)
+                                                else avatarPicker.launch("image/*")
+                                            }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -529,8 +543,13 @@ fun ProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Button(
-                                    onClick = { showQuickEditDialog = true },
-                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (isGuest) showGuestRestrictionToast(context)
+                                        else showQuickEditDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
@@ -540,8 +559,13 @@ fun ProfileScreen(
                                     Text("Sửa giới thiệu", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                                 }
                                 Button(
-                                    onClick = onOpenSettings,
-                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (isGuest) showGuestRestrictionToast(context)
+                                        else onOpenSettings()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -554,9 +578,14 @@ fun ProfileScreen(
                                     Text("Chỉnh sửa", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                                 }
                                 FilledTonalIconButton(
-                                    onClick = { showProfileModesDialog = true },
+                                    onClick = {
+                                        if (isGuest) showGuestRestrictionToast(context)
+                                        else showProfileModesDialog = true
+                                    },
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
                                 ) {
                                     Icon(Icons.Default.MoreHoriz, contentDescription = "Bảo vệ & Chế độ chuyên nghiệp")
                                 }
@@ -582,7 +611,10 @@ fun ProfileScreen(
                                     border = BorderStroke(1.dp, Color(0xFF1877F2).copy(alpha = 0.3f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { showProfileModesDialog = true }
+                                        .clickable {
+                                            if (isGuest) showGuestRestrictionToast(context)
+                                            else showProfileModesDialog = true
+                                        }
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -609,6 +641,10 @@ fun ProfileScreen(
                             if (!isBlockedByMe && !isBlockedByThem) {
                                 Button(
                                     onClick = {
+                                        if (isGuest) {
+                                            showGuestRestrictionToast(context)
+                                            return@Button
+                                        }
                                         scope.launch {
                                             storage.toggleFollowUserOnline(liveSelf, profileUser.id)
                                                 .onSuccess { nowFollowing ->
@@ -624,7 +660,9 @@ fun ProfileScreen(
                                                 }
                                         }
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f),
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isFollowing) Color(0xFFE2E8F0) else IndigoPrimary,
@@ -987,7 +1025,12 @@ fun ProfileScreen(
                                     color = Color(0xFF1877F2),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clickable { showQuickEditDialog = true }
+                                    modifier = Modifier
+                                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                                        .clickable {
+                                            if (isGuest) showGuestRestrictionToast(context)
+                                            else showQuickEditDialog = true
+                                        }
                                 )
                             }
                         }

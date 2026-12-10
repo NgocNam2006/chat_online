@@ -27,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -91,6 +92,7 @@ fun SocialFeedScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isDark = ThemeModeManager.isDarkTheme.value
+    val isGuest = currentUser.isGuestAccount()
     val feedSectionGapColor = if (isDark) FacebookDividerDark else FacebookDividerLight
 
     val posts by storage.observeSocialPosts().collectAsState(initial = emptyList())
@@ -144,13 +146,13 @@ fun SocialFeedScreen(
     }
 
     LaunchedEffect(externalCreatePostSignal) {
-        if (externalCreatePostSignal > 0) {
+        if (externalCreatePostSignal > 0 && !isGuest) {
             showCreatePostDialog = true
         }
     }
 
     LaunchedEffect(externalOpenGroupsSignal) {
-        if (externalOpenGroupsSignal > 0) {
+        if (externalOpenGroupsSignal > 0 && !isGuest) {
             showCommunityGroupsDialog = true
         }
     }
@@ -330,11 +332,15 @@ fun SocialFeedScreen(
                         }
                         item {
                             AssistChip(
-                                onClick = { showCommunityGroupsDialog = true },
+                                onClick = {
+                                    if (isGuest) showGuestRestrictionToast(context)
+                                    else showCommunityGroupsDialog = true
+                                },
                                 leadingIcon = {
                                     Icon(Icons.Default.Groups, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(17.dp))
                                 },
-                                label = { Text("Hội nhóm", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                label = { Text("Hội nhóm", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                modifier = Modifier.alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
                             )
                         }
                         if (!activeHashtag.isNullOrBlank()) {
@@ -457,7 +463,11 @@ fun SocialFeedScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(40.dp)
-                            .clickable { showCreatePostDialog = true }
+                            .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                            .clickable {
+                                if (isGuest) showGuestRestrictionToast(context)
+                                else showCreatePostDialog = true
+                            }
                     ) {
                         Box(
                             contentAlignment = Alignment.CenterStart,
@@ -473,8 +483,13 @@ fun SocialFeedScreen(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     IconButton(
-                        onClick = { showCreatePostDialog = true },
-                        modifier = Modifier.size(38.dp)
+                        onClick = {
+                            if (isGuest) showGuestRestrictionToast(context)
+                            else showCreatePostDialog = true
+                        },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Image,
@@ -1100,6 +1115,8 @@ fun SocialPostCard(
     onVoteFeedPoll: ((String) -> Unit)? = null,
     onOpenReactionsList: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val isGuest = currentUser.isGuestAccount()
     val isMine = post.authorId == currentUser.id
     val canDelete = isMine || currentUser.role == UserRole.ADMIN
     val privacy = PostPrivacy.fromCode(postExtra?.privacy)
@@ -1539,7 +1556,12 @@ fun SocialPostCard(
                                 text = "${post.commentCount} bình luận",
                                 fontSize = 12.sp,
                                 color = Color(0xFF65676B),
-                                modifier = Modifier.clickable { onOpenComments() }
+                                modifier = Modifier
+                                    .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                                    .clickable {
+                                        if (isGuest) showGuestRestrictionToast(context)
+                                        else onOpenComments()
+                                    }
                             )
                         }
                         if (post.shareCount > 0) {
@@ -1553,7 +1575,7 @@ fun SocialPostCard(
                 }
             }
 
-            if (showReactionPicker && onSelectReaction != null) {
+            if (showReactionPicker && onSelectReaction != null && !isGuest) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1587,9 +1609,12 @@ fun SocialPostCard(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
+                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
                         .combinedClickable(
                             onClick = {
-                                if (myExtraEmoji != null && onSelectReaction != null) {
+                                if (isGuest) {
+                                    showGuestRestrictionToast(context)
+                                } else if (myExtraEmoji != null && onSelectReaction != null) {
                                     onSelectReaction(myExtraEmoji)
                                     if (isLegacyLiked) onToggleLike()
                                 } else {
@@ -1597,7 +1622,9 @@ fun SocialPostCard(
                                 }
                             },
                             onLongClick = {
-                                if (onSelectReaction != null) {
+                                if (isGuest) {
+                                    showGuestRestrictionToast(context)
+                                } else if (onSelectReaction != null) {
                                     showReactionPicker = !showReactionPicker
                                 }
                             }
@@ -1624,8 +1651,13 @@ fun SocialPostCard(
                 }
 
                 TextButton(
-                    onClick = onOpenComments,
-                    modifier = Modifier.weight(1f)
+                    onClick = {
+                        if (isGuest) showGuestRestrictionToast(context)
+                        else onOpenComments()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ChatBubbleOutline,
@@ -1643,8 +1675,13 @@ fun SocialPostCard(
                 }
 
                 TextButton(
-                    onClick = onSharePost,
-                    modifier = Modifier.weight(1f)
+                    onClick = {
+                        if (isGuest) showGuestRestrictionToast(context)
+                        else onSharePost()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Share,

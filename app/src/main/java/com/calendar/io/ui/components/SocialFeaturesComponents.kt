@@ -31,6 +31,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -97,6 +98,8 @@ fun StoriesBarSection(
     onOpenStory: (StoryItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val isGuest = currentUser.isGuestAccount()
     val surfaceColor = MaterialTheme.colorScheme.surface
     val cardBorderColor = Color(0xFFE4E6EB)
 
@@ -115,7 +118,11 @@ fun StoriesBarSection(
                 modifier = Modifier
                     .width(114.dp)
                     .height(198.dp)
-                    .clickable { onCreateStoryClick() }
+                    .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                    .clickable {
+                        if (isGuest) showGuestRestrictionToast(context)
+                        else onCreateStoryClick()
+                    }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(

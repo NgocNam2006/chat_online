@@ -337,6 +337,9 @@ class AppStorage(private val context: Context) {
         birthday: String,
         socialLinks: List<String>
     ): Result<UserAccount> {
+        if (user.role == UserRole.GUEST) {
+            return Result.failure(Exception("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!"))
+        }
         val cleanName = displayName.trim()
         if (cleanName.length < 2) return Result.failure(Exception("Tên hiển thị tối thiểu 2 ký tự"))
         val cleanAvatar = avatarUrl.trim().ifEmpty { "😀" }
@@ -377,6 +380,9 @@ class AppStorage(private val context: Context) {
         birthday: String,
         socialLinks: List<String>
     ): Result<UserAccount> {
+        if (user.role == UserRole.GUEST) {
+            return Result.failure(Exception("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!"))
+        }
         val cleanName = displayName.trim()
         if (cleanName.length < 2) return Result.failure(Exception("Tên hiển thị tối thiểu 2 ký tự"))
         val cleanAvatar = avatarUrl.trim().ifEmpty { "😀" }
@@ -489,6 +495,9 @@ class AppStorage(private val context: Context) {
     // ==================== THEO DÕI (FOLLOW) ====================
 
     suspend fun toggleFollowUserOnline(actor: UserAccount, targetUserId: String): Result<Boolean> {
+        if (actor.role == UserRole.GUEST) {
+            return Result.failure(Exception("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!"))
+        }
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         if (actor.id == targetUserId) return Result.failure(Exception("Không thể tự theo dõi chính mình"))
 
@@ -1529,6 +1538,23 @@ class AppStorage(private val context: Context) {
 
     suspend fun deleteUserOnline(userId: String) {
         runCatching { db?.collection("users")?.document(userId)?.delete()?.await() }
+    }
+
+    suspend fun deleteGuestAccountComplete(userId: String) {
+        if (userId.isBlank()) return
+        val firestore = db ?: return
+        runCatching { firestore.collection("users").document(userId).delete().await() }
+        runCatching { firestore.collection("user_social_meta").document(userId).delete().await() }
+        runCatching { firestore.collection("user_security").document(userId).delete().await() }
+        runCatching { firestore.collection("user_wallets").document(userId).delete().await() }
+        runCatching {
+            val outgoing = firestore.collection("friend_requests").whereEqualTo("fromUserId", userId).get().await()
+            outgoing.documents.forEach { it.reference.delete().await() }
+        }
+        runCatching {
+            val incoming = firestore.collection("friend_requests").whereEqualTo("toUserId", userId).get().await()
+            incoming.documents.forEach { it.reference.delete().await() }
+        }
     }
 
     fun observeSystemAnnouncement(): Flow<String> = callbackFlow {

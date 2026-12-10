@@ -28,6 +28,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -211,14 +212,19 @@ fun FanpagesHubDialog(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
+                        val isGuest = currentUser.isGuestAccount()
                         FilledTonalButton(
-                            onClick = { showCreatePage = true },
+                            onClick = {
+                                if (isGuest) showGuestRestrictionToast(context)
+                                else showCreatePage = true
+                            },
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = FacebookBlue,
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
@@ -296,6 +302,7 @@ fun FanpagesHubDialog(
                         } else {
                             items(visiblePages, key = { it.id }) { p ->
                                 val isFollowing = p.followerIds.contains(currentUser.id)
+                                val isGuestItem = currentUser.isGuestAccount()
                                 Surface(
                                     color = MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
@@ -330,6 +337,10 @@ fun FanpagesHubDialog(
                                         Spacer(Modifier.width(8.dp))
                                         Button(
                                             onClick = {
+                                                if (isGuestItem) {
+                                                    showGuestRestrictionToast(context)
+                                                    return@Button
+                                                }
                                                 scope.launch {
                                                     FanpageRepository.toggleFollowPage(p.id, currentUser.id, isFollowing)
                                                     Toast.makeText(
@@ -345,7 +356,9 @@ fun FanpagesHubDialog(
                                             ),
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                            modifier = Modifier.height(34.dp)
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .alpha(if (isGuestItem) GUEST_RESTRICTION_ALPHA else 1f)
                                         ) {
                                             Text(
                                                 text = if (isFollowing) "Đang theo dõi" else "Theo dõi",
@@ -842,12 +855,17 @@ private fun FacebookStyleFanpageDetailPage(
                                     Spacer(Modifier.height(14.dp))
 
                                     // 2 nút ngang chuẩn Facebook: [Theo dõi] | [Nhắn tin]
+                                    val isGuestDetail = currentUser.isGuestAccount()
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Button(
                                             onClick = {
+                                                if (isGuestDetail) {
+                                                    showGuestRestrictionToast(context)
+                                                    return@Button
+                                                }
                                                 scope.launch {
                                                     FanpageRepository.toggleFollowPage(page.id, currentUser.id, isFollowing)
                                                     Toast.makeText(
@@ -865,6 +883,7 @@ private fun FacebookStyleFanpageDetailPage(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(40.dp)
+                                                .alpha(if (isGuestDetail) GUEST_RESTRICTION_ALPHA else 1f)
                                         ) {
                                             Icon(
                                                 imageVector = if (isFollowing) Icons.Default.Check else Icons.Default.LibraryAdd,
@@ -1986,6 +2005,8 @@ private fun FanpagePostCard(
     onDeletePost: () -> Unit,
     onOpenImages: (List<String>, Int) -> Unit
 ) {
+    val context = LocalContext.current
+    val isGuest = currentUser.isGuestAccount()
     val isLiked = post.likedBy.contains(currentUser.id)
     var showMenu by remember { mutableStateOf(false) }
     val allImages = remember(post.imageUrl, post.extraImages) {
@@ -2117,7 +2138,12 @@ private fun FanpagePostCard(
                         text = if (post.commentCount > 0) "${post.commentCount} bình luận" else "",
                         fontSize = 12.sp,
                         color = Color(0xFF65676B),
-                        modifier = Modifier.clickable { onOpenComments() }
+                        modifier = Modifier
+                            .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                            .clickable {
+                                if (isGuest) showGuestRestrictionToast(context)
+                                else onOpenComments()
+                            }
                     )
                 }
             }
@@ -2125,7 +2151,15 @@ private fun FanpagePostCard(
             HorizontalDivider(color = Color(0xFFE4E6EB), thickness = 0.8.dp, modifier = Modifier.padding(horizontal = 14.dp))
 
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
-                TextButton(onClick = onToggleLike, modifier = Modifier.weight(1f)) {
+                TextButton(
+                    onClick = {
+                        if (isGuest) showGuestRestrictionToast(context)
+                        else onToggleLike()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp,
                         contentDescription = null,
@@ -2135,12 +2169,28 @@ private fun FanpagePostCard(
                     Spacer(Modifier.width(5.dp))
                     Text(if (isLiked) "Đã thích" else "Thích", color = if (isLiked) FacebookBlue else Color(0xFF65676B), fontSize = 13.sp)
                 }
-                TextButton(onClick = onOpenComments, modifier = Modifier.weight(1f)) {
+                TextButton(
+                    onClick = {
+                        if (isGuest) showGuestRestrictionToast(context)
+                        else onOpenComments()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                ) {
                     Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, tint = Color(0xFF65676B), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text("Bình luận", color = Color(0xFF65676B), fontSize = 13.sp)
                 }
-                TextButton(onClick = onShareToFeed, modifier = Modifier.weight(1f)) {
+                TextButton(
+                    onClick = {
+                        if (isGuest) showGuestRestrictionToast(context)
+                        else onShareToFeed()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(if (isGuest) GUEST_RESTRICTION_ALPHA else 1f)
+                ) {
                     Icon(Icons.Outlined.Share, contentDescription = null, tint = Color(0xFF65676B), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text("Chia sẻ", color = Color(0xFF65676B), fontSize = 13.sp)
