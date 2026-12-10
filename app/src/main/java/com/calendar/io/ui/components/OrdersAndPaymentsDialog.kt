@@ -3,7 +3,6 @@ package com.calendar.io.ui.components
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -36,6 +35,7 @@ import com.calendar.io.data.FanpageItem
 import com.calendar.io.data.FanpagePostItem
 import com.calendar.io.data.FanpageRepository
 import com.calendar.io.data.UserWallet
+import com.calendar.io.data.VoucherDiscountPreview
 import com.calendar.io.data.WalletOrderItem
 import com.calendar.io.data.WalletRepository
 import com.calendar.io.data.WalletTransaction
@@ -50,6 +50,234 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * Hộp thoại "Nhập Voucher" riêng (từ menu 3 gạch ≡ hoặc tab Ví) để nhập mã Voucher CỘNG TIỀN vào ví.
+ */
+@Composable
+fun RedeemVoucherDialog(
+    currentUser: UserAccount,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var codeInput by remember { mutableStateOf("") }
+    var isBusy by remember { mutableStateOf(false) }
+    var statusMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        icon = {
+            Icon(
+                Icons.Default.ConfirmationNumber,
+                contentDescription = null,
+                tint = EmeraldPrimary,
+                modifier = Modifier.size(34.dp)
+            )
+        },
+        title = {
+            Text("Nhập Voucher cộng tiền", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Nhập mã Voucher cộng tiền từ Admin để nhận số dư ngay vào ví. (Lưu ý: Voucher giảm giá % hoặc giảm tiền được nhập trực tiếp tại bước thanh toán dịch vụ/quảng cáo).",
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF64748B)
+                )
+                OutlinedTextField(
+                    value = codeInput,
+                    onValueChange = { raw ->
+                        codeInput = raw.uppercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(24)
+                    },
+                    label = { Text("Mã Voucher") },
+                    placeholder = { Text("VD: NAP50K") },
+                    leadingIcon = { Icon(Icons.Default.ConfirmationNumber, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                statusMsg?.let { (isOk, msg) ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isOk) EmeraldPrimary.copy(alpha = 0.12f) else DangerRed.copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isOk) EmeraldPrimary else DangerRed,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isBusy && codeInput.trim().length >= 3,
+                onClick = {
+                    isBusy = true
+                    statusMsg = null
+                    scope.launch {
+                        WalletRepository.redeemCreditVoucher(currentUser, codeInput)
+                            .onSuccess { credited ->
+                                val okText = "Chúc mừng! Bạn vừa được cộng +${WalletRepository.formatVnd(credited)} vào ví!"
+                                statusMsg = true to okText
+                                codeInput = ""
+                                Toast.makeText(context, okText, Toast.LENGTH_LONG).show()
+                            }
+                            .onFailure { err ->
+                                statusMsg = false to (err.message ?: "Không thể áp dụng mã voucher")
+                            }
+                        isBusy = false
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+            ) {
+                Text(if (isBusy) "Đang kiểm tra..." else "Nhận thưởng", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isBusy, onClick = onDismiss) {
+                Text("Đóng")
+            }
+        }
+    )
+}
+
+/**
+ * Ô nhập mã Voucher giảm giá dùng chung tại TẤT CẢ các màn hình thanh toán
+ * (Mua Tick xanh, Mua Buff, Tạo Quảng cáo Trang).
+ */
+@Composable
+fun CheckoutVoucherBox(
+    userId: String,
+    originalAmountVnd: Long,
+    appliedPreview: VoucherDiscountPreview?,
+    onAppliedChanged: (VoucherDiscountPreview?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    var codeInput by remember { mutableStateOf(appliedPreview?.voucher?.code.orEmpty()) }
+    var isChecking by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    // Tự động tính lại mức giảm nếu người dùng đổi số lượng/ngân sách sau khi đã áp mã
+    LaunchedEffect(originalAmountVnd, appliedPreview?.voucher?.code) {
+        val cur = appliedPreview ?: return@LaunchedEffect
+        if (cur.originalAmountVnd != originalAmountVnd) {
+            val safeOrig = originalAmountVnd.coerceAtLeast(0L)
+            val discount = when (cur.voucher.type) {
+                "DISCOUNT_PERCENT" -> (safeOrig * cur.voucher.value / 100L).coerceIn(0L, safeOrig)
+                else -> cur.voucher.value.coerceIn(0L, safeOrig)
+            }
+            onAppliedChanged(
+                cur.copy(
+                    originalAmountVnd = safeOrig,
+                    discountAmountVnd = discount,
+                    finalAmountVnd = (safeOrig - discount).coerceAtLeast(0L)
+                )
+            )
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = codeInput,
+                onValueChange = { raw ->
+                    codeInput = raw.uppercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(24)
+                    errorMsg = null
+                },
+                label = { Text("Mã Voucher giảm giá (nếu có)", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Default.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f)
+            )
+            if (appliedPreview != null) {
+                OutlinedButton(
+                    onClick = {
+                        codeInput = ""
+                        errorMsg = null
+                        onAppliedChanged(null)
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)
+                ) {
+                    Text("Gỡ", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            } else {
+                Button(
+                    enabled = !isChecking && codeInput.trim().length >= 3,
+                    onClick = {
+                        isChecking = true
+                        errorMsg = null
+                        scope.launch {
+                            WalletRepository.validateDiscountVoucher(userId, codeInput, originalAmountVnd)
+                                .onSuccess { preview ->
+                                    onAppliedChanged(preview)
+                                    errorMsg = null
+                                }
+                                .onFailure { err ->
+                                    onAppliedChanged(null)
+                                    errorMsg = err.message ?: "Mã voucher không hợp lệ"
+                                }
+                            isChecking = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Text(if (isChecking) "..." else "Áp dụng", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (appliedPreview != null) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = EmeraldPrimary.copy(alpha = 0.12f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "✓ Mã ${appliedPreview.voucher.code} đã áp dụng",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldPrimary
+                    )
+                    Text(
+                        text = "-${WalletRepository.formatVnd(appliedPreview.discountAmountVnd)}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = EmeraldPrimary
+                    )
+                }
+            }
+        }
+
+        if (!errorMsg.isNullOrBlank()) {
+            Text(
+                text = errorMsg!!,
+                fontSize = 11.5.sp,
+                color = DangerRed,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
 
 @Composable
 fun OrdersAndPaymentsDialog(
@@ -83,6 +311,7 @@ fun OrdersAndPaymentsDialog(
     // 0: Ví & Nạp tiền | 1: Mua dịch vụ | 2: Lịch sử & Đơn hàng
     var activeTab by remember { mutableIntStateOf(0) }
     var showRepayDebtDialog by remember { mutableStateOf(false) }
+    var showRedeemVoucherDialog by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -135,6 +364,15 @@ fun OrdersAndPaymentsDialog(
                             color = EmeraldPrimary
                         )
                     }
+                    FilledTonalButton(
+                        onClick = { showRedeemVoucherDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Voucher", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
 
                 // Tab Bar
@@ -186,6 +424,7 @@ fun OrdersAndPaymentsDialog(
                             Toast.makeText(context, "Đã sao chép nội dung nạp tiền!", Toast.LENGTH_SHORT).show()
                         },
                         onOpenRepayDialog = { showRepayDebtDialog = true },
+                        onOpenRedeemVoucher = { showRedeemVoucherDialog = true },
                         onGoToServices = { activeTab = 1 }
                     )
 
@@ -211,9 +450,17 @@ fun OrdersAndPaymentsDialog(
         }
     }
 
+    if (showRedeemVoucherDialog) {
+        RedeemVoucherDialog(
+            currentUser = currentUser,
+            onDismiss = { showRedeemVoucherDialog = false }
+        )
+    }
+
     if (showRepayDebtDialog && wallet.debtVnd > 0L) {
+        val suggestedMonthly = if (wallet.debtMonthlyDueVnd > 0L) minOf(wallet.debtMonthlyDueVnd, wallet.debtVnd) else wallet.debtVnd
         var payInput by remember(wallet.debtVnd, wallet.balanceVnd) {
-            mutableStateOf(minOf(wallet.debtVnd, wallet.balanceVnd).coerceAtLeast(0L).toString())
+            mutableStateOf(minOf(suggestedMonthly, wallet.balanceVnd).coerceAtLeast(0L).toString())
         }
         var isPaying by remember { mutableStateOf(false) }
 
@@ -224,7 +471,13 @@ fun OrdersAndPaymentsDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Số dư ví hiện tại: ${WalletRepository.formatVnd(wallet.balanceVnd)}\nTổng nợ cần trả: ${WalletRepository.formatVnd(wallet.debtVnd)}",
+                        buildString {
+                            append("Số dư ví hiện tại: ${WalletRepository.formatVnd(wallet.balanceVnd)}\n")
+                            append("Tổng dư nợ còn lại: ${WalletRepository.formatVnd(wallet.debtVnd)}")
+                            if (wallet.debtMonthlyDueVnd > 0L && wallet.debtMonthsRemaining > 0) {
+                                append("\nCần trả kỳ này (còn ${wallet.debtMonthsRemaining} kỳ): ${WalletRepository.formatVnd(suggestedMonthly)}")
+                            }
+                        },
                         fontSize = 13.sp,
                         color = Color(0xFF475569)
                     )
@@ -236,7 +489,13 @@ fun OrdersAndPaymentsDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (wallet.debtMonthlyDueVnd > 0L && suggestedMonthly < wallet.debtVnd) {
+                            AssistChip(
+                                onClick = { payInput = suggestedMonthly.toString() },
+                                label = { Text("Trả 1 kỳ", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            )
+                        }
                         AssistChip(
                             onClick = { payInput = minOf(wallet.debtVnd, wallet.balanceVnd).toString() },
                             label = { Text("Trả tối đa", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
@@ -246,9 +505,16 @@ fun OrdersAndPaymentsDialog(
                             label = { Text("Trả đủ nợ", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                         )
                     }
-                    if (wallet.balanceVnd < wallet.debtVnd) {
+                    if (isRestricted) {
                         Text(
-                            "Nếu số dư chưa đủ trả hết nợ, hãy liên hệ Zalo Admin để nạp thêm tiền vào ví.",
+                            "Tài khoản đang trễ hạn quá 1 ngày: cần thanh toán đủ toàn bộ ${WalletRepository.formatVnd(wallet.debtVnd)} để gỡ hạn chế.",
+                            fontSize = 11.5.sp,
+                            color = DangerRed,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else if (wallet.balanceVnd < suggestedMonthly) {
+                        Text(
+                            "Nếu số dư chưa đủ, hãy liên hệ Zalo Admin để nạp thêm tiền vào ví.",
                             fontSize = 11.5.sp,
                             color = AmberAccent
                         )
@@ -300,6 +566,7 @@ private fun WalletTopUpTab(
     onOpenZalo: () -> Unit,
     onCopyTransferNote: (String) -> Unit,
     onOpenRepayDialog: () -> Unit,
+    onOpenRedeemVoucher: () -> Unit,
     onGoToServices: () -> Unit
 ) {
     val transferCode = "NAP ${currentUser.username.ifBlank { currentUser.id }}"
@@ -391,19 +658,30 @@ private fun WalletTopUpTab(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Default.AddCard, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Nạp tiền", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Nạp tiền", fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenRedeemVoucher,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Voucher", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                         OutlinedButton(
                             onClick = onGoToServices,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Default.ShoppingBag, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Dùng tiền", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Dịch vụ", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                     }
                 }
@@ -443,9 +721,18 @@ private fun WalletTopUpTab(
                                 color = DangerRed
                             )
                         }
+                        if (wallet.debtMonthsTotal > 0) {
+                            val rateText = WalletRepository.formatInterestRate(wallet.debtInterestRatePercent)
+                            Text(
+                                text = "Gói ${wallet.debtMonthsTotal} tháng (lãi $rateText) • Còn ${wallet.debtMonthsRemaining} kỳ • Dự kiến kỳ này: ${WalletRepository.formatVnd(minOf(wallet.debtMonthlyDueVnd, wallet.debtVnd))}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = IndigoPrimary
+                            )
+                        }
                         if (wallet.debtDueAt > 0L) {
                             Text(
-                                text = "Hạn thanh toán: ${dueFmt.format(Date(wallet.debtDueAt))}" +
+                                text = "Hạn thanh toán kỳ này: ${dueFmt.format(Date(wallet.debtDueAt))}" +
                                     if (isRestricted) " (Đã trễ hạn ${wallet.overdueDays()} ngày)" else "",
                                 fontSize = 12.sp,
                                 color = if (isRestricted) DangerRed else Color(0xFF64748B),
@@ -453,7 +740,7 @@ private fun WalletTopUpTab(
                             )
                         }
                         Text(
-                            text = "Lưu ý: Trễ hạn thanh toán quá 1 ngày sẽ tạm thời hạn chế các tính năng thanh toán, quảng cáo và mua dịch vụ cho đến khi trả đủ nợ.",
+                            text = "Hạn trả mỗi tháng tính từ ngày trả góp (tối đa 30 ngày/tháng). Trễ hạn quá 1 ngày sẽ tạm thời hạn chế các tính năng liên quan đến tiền cho đến khi thanh toán đủ nợ.",
                             fontSize = 11.5.sp,
                             color = Color(0xFF64748B)
                         )
@@ -561,8 +848,9 @@ private fun ServicesStoreTab(
 
     // --- Mua Tick xanh state ---
     var verifyForPage by remember { mutableStateOf(false) }
-    var selectedVerifyPageId by remember(myPages) { mutableStateOf(myPages.firstOrNull()?.id.orEmpty()) }
+    var selectedVerifyPageId by remember { mutableStateOf("") }
     var verifyReason by remember { mutableStateOf("") }
+    var verifyVoucherPreview by remember { mutableStateOf<VoucherDiscountPreview?>(null) }
     var isBuyingVerify by remember { mutableStateOf(false) }
 
     // --- Mua Buff state ---
@@ -571,16 +859,36 @@ private fun ServicesStoreTab(
     var buffQtyInput by remember { mutableStateOf("100") }
     var buffSearch by remember { mutableStateOf("") }
     var selectedTargetUserId by remember { mutableStateOf(currentUser.id) }
-    var selectedTargetPostId by remember(allSocialPosts) {
-        mutableStateOf(allSocialPosts.firstOrNull { it.authorId == currentUser.id }?.id ?: allSocialPosts.firstOrNull()?.id.orEmpty())
-    }
-    var selectedTargetPageId by remember(allPages) {
-        mutableStateOf(myPages.firstOrNull()?.id ?: allPages.firstOrNull()?.id.orEmpty())
-    }
-    var selectedTargetPagePostId by remember(allPagePosts) {
-        mutableStateOf(allPagePosts.firstOrNull()?.id.orEmpty())
-    }
+    var selectedTargetPostId by remember { mutableStateOf("") }
+    var selectedTargetPageId by remember { mutableStateOf("") }
+    var selectedTargetPagePostId by remember { mutableStateOf("") }
+    var buffVoucherPreview by remember { mutableStateOf<VoucherDiscountPreview?>(null) }
     var isBuyingBuff by remember { mutableStateOf(false) }
+
+    LaunchedEffect(myPages) {
+        if (selectedVerifyPageId.isBlank() && myPages.isNotEmpty()) {
+            selectedVerifyPageId = myPages.first().id
+        }
+    }
+    LaunchedEffect(allSocialPosts, currentUser.id) {
+        if (selectedTargetPostId.isBlank() && allSocialPosts.isNotEmpty()) {
+            selectedTargetPostId = allSocialPosts.firstOrNull { it.authorId == currentUser.id }?.id
+                ?: allSocialPosts.first().id
+        }
+    }
+    LaunchedEffect(allPages, myPages) {
+        if (selectedTargetPageId.isBlank() && allPages.isNotEmpty()) {
+            selectedTargetPageId = myPages.firstOrNull()?.id ?: allPages.first().id
+        }
+    }
+    LaunchedEffect(allPagePosts) {
+        if (selectedTargetPagePostId.isBlank() && allPagePosts.isNotEmpty()) {
+            selectedTargetPagePostId = allPagePosts.first().id
+        }
+    }
+
+    val verifyBasePrice = if (verifyForPage) WalletRepository.PRICE_VERIFY_PAGE_VND else WalletRepository.PRICE_VERIFY_USER_VND
+    val verifyFinalPrice = verifyVoucherPreview?.finalAmountVnd ?: verifyBasePrice
 
     val qty = (buffQtyInput.toIntOrNull() ?: 0).coerceAtLeast(0)
     val unitPrice = when (buffService) {
@@ -588,7 +896,8 @@ private fun ServicesStoreTab(
         "LIKE" -> WalletRepository.PRICE_PER_LIKE_VND
         else -> WalletRepository.PRICE_PER_SHARE_VND
     }
-    val buffTotalCost = qty.toLong() * unitPrice
+    val buffBaseCost = qty.toLong() * unitPrice
+    val buffFinalCost = buffVoucherPreview?.finalAmountVnd ?: buffBaseCost
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -673,13 +982,20 @@ private fun ServicesStoreTab(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    val verifyPrice = if (verifyForPage) WalletRepository.PRICE_VERIFY_PAGE_VND else WalletRepository.PRICE_VERIFY_USER_VND
+                    CheckoutVoucherBox(
+                        userId = currentUser.id,
+                        originalAmountVnd = verifyBasePrice,
+                        appliedPreview = verifyVoucherPreview,
+                        onAppliedChanged = { verifyVoucherPreview = it }
+                    )
+
                     Button(
                         enabled = !isRestricted && !isBuyingVerify && (!verifyForPage || selectedVerifyPageId.isNotBlank()),
                         onClick = {
                             isBuyingVerify = true
                             scope.launch {
                                 val targetPage = myPages.find { it.id == selectedVerifyPageId }
+                                val code = verifyVoucherPreview?.voucher?.code.orEmpty()
                                 val res = if (verifyForPage && targetPage != null) {
                                     WalletRepository.purchaseVerificationBadge(
                                         requester = currentUser,
@@ -688,7 +1004,8 @@ private fun ServicesStoreTab(
                                         targetName = targetPage.name,
                                         targetAvatar = targetPage.avatarUrl,
                                         category = targetPage.category,
-                                        reason = verifyReason
+                                        reason = verifyReason,
+                                        voucherCode = code
                                     )
                                 } else {
                                     WalletRepository.purchaseVerificationBadge(
@@ -698,11 +1015,13 @@ private fun ServicesStoreTab(
                                         targetName = currentUser.displayName,
                                         targetAvatar = currentUser.avatarUrl,
                                         category = "Tài khoản cá nhân",
-                                        reason = verifyReason
+                                        reason = verifyReason,
+                                        voucherCode = code
                                     )
                                 }
                                 res.onSuccess {
                                     verifyReason = ""
+                                    verifyVoucherPreview = null
                                     Toast.makeText(context, "Đã thanh toán & gửi yêu cầu mua Tick xanh tới Admin!", Toast.LENGTH_LONG).show()
                                 }.onFailure { err ->
                                     Toast.makeText(context, err.message ?: "Không thể thanh toán", Toast.LENGTH_LONG).show()
@@ -717,7 +1036,7 @@ private fun ServicesStoreTab(
                         Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            if (isBuyingVerify) "Đang xử lý..." else "Thanh toán ${WalletRepository.formatVnd(verifyPrice)} & Gửi yêu cầu",
+                            if (isBuyingVerify) "Đang xử lý..." else "Thanh toán ${WalletRepository.formatVnd(verifyFinalPrice)} & Gửi yêu cầu",
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -763,19 +1082,19 @@ private fun ServicesStoreTab(
                         FilterChip(
                             selected = buffService == "FOLLOW",
                             onClick = { buffService = "FOLLOW" },
-                            label = { Text("Follow (200đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("Follow (100đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
                             selected = buffService == "LIKE",
                             onClick = { buffService = "LIKE" },
-                            label = { Text("Like (100đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("Like (50đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
                             selected = buffService == "SHARE",
                             onClick = { buffService = "SHARE" },
-                            label = { Text("Share (150đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("Share (1đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -790,7 +1109,6 @@ private fun ServicesStoreTab(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // Target selector chips
                     val q = buffSearch.trim()
                     if (!buffForPage && buffService == "FOLLOW") {
                         val list = allUsers.filter { q.isBlank() || it.displayName.contains(q, true) || it.username.contains(q, true) }.take(20)
@@ -876,23 +1194,38 @@ private fun ServicesStoreTab(
                         }
                     }
 
+                    CheckoutVoucherBox(
+                        userId = currentUser.id,
+                        originalAmountVnd = buffBaseCost,
+                        appliedPreview = buffVoucherPreview,
+                        onAppliedChanged = { buffVoucherPreview = it }
+                    )
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = IndigoPrimary.copy(alpha = 0.08f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(12.dp)
-                        ) {
-                            Text("Tổng thanh toán:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text(
-                                WalletRepository.formatVnd(buffTotalCost),
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp,
-                                color = IndigoPrimary
-                            )
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (buffVoucherPreview != null) {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Giá gốc:", fontSize = 12.sp, color = Color(0xFF64748B))
+                                    Text(WalletRepository.formatVnd(buffBaseCost), fontSize = 12.sp, color = Color(0xFF64748B))
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Tổng thanh toán:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(
+                                    WalletRepository.formatVnd(buffFinalCost),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.sp,
+                                    color = IndigoPrimary
+                                )
+                            }
                         }
                     }
 
@@ -930,8 +1263,10 @@ private fun ServicesStoreTab(
                                     serviceType = buffService,
                                     targetId = tId,
                                     targetName = tName,
-                                    quantity = qty
+                                    quantity = qty,
+                                    voucherCode = buffVoucherPreview?.voucher?.code.orEmpty()
                                 ).onSuccess {
+                                    buffVoucherPreview = null
                                     Toast.makeText(context, "Thanh toán & Buff +$qty thành công!", Toast.LENGTH_LONG).show()
                                 }.onFailure { err ->
                                     Toast.makeText(context, err.message ?: "Lỗi thanh toán buff", Toast.LENGTH_LONG).show()
@@ -946,7 +1281,7 @@ private fun ServicesStoreTab(
                         Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            if (isBuyingBuff) "Đang xử lý..." else "Thanh toán ${WalletRepository.formatVnd(buffTotalCost)} & Buff ngay",
+                            if (isBuyingBuff) "Đang xử lý..." else "Thanh toán ${WalletRepository.formatVnd(buffFinalCost)} & Buff ngay",
                             fontWeight = FontWeight.Bold
                         )
                     }

@@ -35,6 +35,7 @@ import com.calendar.io.data.UserPresenceInfo
 import com.calendar.io.data.UserSocialMeta
 import com.calendar.io.data.UserWallet
 import com.calendar.io.data.VerificationRequestItem
+import com.calendar.io.data.VoucherItem
 import com.calendar.io.data.WalletRepository
 import com.calendar.io.model.BuffRequest
 import com.calendar.io.model.SocialPost
@@ -72,12 +73,13 @@ fun AdminDashboardScreen(
     val pagePosts by remember { FanpageRepository.observeAllPagePosts() }.collectAsState(initial = emptyList())
     val verifyRequests by remember { FanpageRepository.observeAllVerificationRequests() }.collectAsState(initial = emptyList())
     val walletsMap by remember { WalletRepository.observeAllWallets() }.collectAsState(initial = emptyMap())
+    val allVouchers by remember { WalletRepository.observeAllVouchers() }.collectAsState(initial = emptyList())
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
     val guestLoginEnabled by storage.observeGuestLoginEnabled().collectAsState(initial = true)
     val savedZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
-    // 0: Quản lý chung | 1: Buff Tương Tác (Admin + CTV) | 2: Kiểm duyệt Báo cáo (Admin) | 3: Tick xanh (Admin)
+    // 0: Hệ thống | 1: Buff | 2: Báo cáo | 3: Tick xanh | 4: Voucher
     var adminTabIndex by remember { mutableIntStateOf(0) }
     val pendingBuffCount = remember(buffRequests) { buffRequests.count { it.status == "PENDING" } }
     val pendingReportsCount = remember(reports) { reports.count { it.status == "PENDING" } }
@@ -119,6 +121,7 @@ fun AdminDashboardScreen(
                 pendingReportsCount = pendingReportsCount,
                 showVerifyTab = isFullAdmin,
                 pendingVerifyCount = pendingVerifyCount,
+                showVoucherTab = isFullAdmin,
                 onSelectTab = { adminTabIndex = it }
             )
             AdminBuffTabPane(
@@ -150,6 +153,7 @@ fun AdminDashboardScreen(
                 pendingReportsCount = pendingReportsCount,
                 showVerifyTab = true,
                 pendingVerifyCount = pendingVerifyCount,
+                showVoucherTab = true,
                 onSelectTab = { adminTabIndex = it }
             )
             AdminReportsTabPane(
@@ -177,6 +181,7 @@ fun AdminDashboardScreen(
                 pendingReportsCount = pendingReportsCount,
                 showVerifyTab = true,
                 pendingVerifyCount = pendingVerifyCount,
+                showVoucherTab = true,
                 onSelectTab = { adminTabIndex = it }
             )
             AdminVerificationTabPane(
@@ -184,6 +189,33 @@ fun AdminDashboardScreen(
                 userMetaMap = userMetaMap,
                 fanpages = fanpages,
                 verifyRequests = verifyRequests,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        }
+        return
+    }
+
+    if (isFullAdmin && adminTabIndex == 4) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+        ) {
+            AdminTabSwitcherRow(
+                selectedTab = adminTabIndex,
+                pendingBuffCount = pendingBuffCount,
+                showReportsTab = true,
+                pendingReportsCount = pendingReportsCount,
+                showVerifyTab = true,
+                pendingVerifyCount = pendingVerifyCount,
+                showVoucherTab = true,
+                onSelectTab = { adminTabIndex = it }
+            )
+            AdminVoucherTabPane(
+                currentUser = currentUser,
+                vouchers = allVouchers,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -208,6 +240,7 @@ fun AdminDashboardScreen(
                     pendingReportsCount = pendingReportsCount,
                     showVerifyTab = isFullAdmin,
                     pendingVerifyCount = pendingVerifyCount,
+                    showVoucherTab = isFullAdmin,
                     onSelectTab = { adminTabIndex = it },
                     useHorizontalPadding = false
                 )
@@ -1141,6 +1174,7 @@ private fun AdminTabSwitcherRow(
     pendingReportsCount: Int,
     showVerifyTab: Boolean = false,
     pendingVerifyCount: Int = 0,
+    showVoucherTab: Boolean = false,
     onSelectTab: (Int) -> Unit,
     useHorizontalPadding: Boolean = true
 ) {
@@ -1248,6 +1282,327 @@ private fun AdminTabSwitcherRow(
                         }
                     }
                 )
+            }
+        }
+        if (showVoucherTab) {
+            item {
+                FilterChip(
+                    selected = selectedTab == 4,
+                    onClick = { onSelectTab(4) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.ConfirmationNumber,
+                            contentDescription = null,
+                            tint = if (selectedTab == 4) Color(0xFF9333EA) else LocalContentColor.current,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text("Voucher", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminVoucherTabPane(
+    currentUser: UserAccount,
+    vouchers: List<VoucherItem>,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var codeInput by remember { mutableStateOf("") }
+    // CREDIT_WALLET | DISCOUNT_PERCENT | DISCOUNT_AMOUNT
+    var voucherType by remember { mutableStateOf("CREDIT_WALLET") }
+    var valueInput by remember { mutableStateOf("50000") }
+    var maxUsesInput by remember { mutableStateOf("100") }
+    var descInput by remember { mutableStateOf("") }
+    var isCreating by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = Color(0xFF9333EA), modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tạo Voucher mới", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF9333EA))
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = codeInput,
+                            onValueChange = { raw ->
+                                codeInput = raw.uppercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(24)
+                            },
+                            label = { Text("Mã Voucher (VD: NAP50K)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+                                val rnd = (1..8).map { chars.random() }.joinToString("")
+                                codeInput = "CO$rnd"
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)
+                        ) {
+                            Text("Ngẫu nhiên", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Text("Loại Voucher:", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            FilterChip(
+                                selected = voucherType == "CREDIT_WALLET",
+                                onClick = {
+                                    voucherType = "CREDIT_WALLET"
+                                    valueInput = "50000"
+                                },
+                                label = { Text("💰 Cộng tiền ví", fontWeight = FontWeight.Bold, fontSize = 11.5.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = voucherType == "DISCOUNT_PERCENT",
+                                onClick = {
+                                    voucherType = "DISCOUNT_PERCENT"
+                                    valueInput = "20"
+                                },
+                                label = { Text("🏷️ Giảm % thanh toán", fontWeight = FontWeight.Bold, fontSize = 11.5.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = voucherType == "DISCOUNT_AMOUNT",
+                                onClick = {
+                                    voucherType = "DISCOUNT_AMOUNT"
+                                    valueInput = "20000"
+                                },
+                                label = { Text("💸 Giảm tiền cụ thể", fontWeight = FontWeight.Bold, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = when (voucherType) {
+                            "CREDIT_WALLET" -> "Chỉ nhập tại mục riêng \"Nhập Voucher\" (Menu 3 gạch ≡) để cộng thẳng tiền vào ví."
+                            "DISCOUNT_PERCENT" -> "Nhập tại bước thanh toán (Tick xanh, Buff, Quảng cáo) để giảm theo % hóa đơn (1–100%)."
+                            else -> "Nhập tại bước thanh toán (Tick xanh, Buff, Quảng cáo) để trừ trực tiếp số tiền VNĐ cụ thể."
+                        },
+                        fontSize = 11.5.sp,
+                        color = Color(0xFF64748B)
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = valueInput,
+                            onValueChange = { raw -> valueInput = raw.filter { it.isDigit() }.take(10) },
+                            label = {
+                                Text(if (voucherType == "DISCOUNT_PERCENT") "Phần trăm (%)" else "Số tiền (VNĐ)")
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1.2f)
+                        )
+                        OutlinedTextField(
+                            value = maxUsesInput,
+                            onValueChange = { raw -> maxUsesInput = raw.filter { it.isDigit() }.take(6) },
+                            label = { Text("Số lượt (0=∞)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = descInput,
+                        onValueChange = { descInput = it },
+                        label = { Text("Mô tả ngắn (không bắt buộc)") },
+                        placeholder = { Text("VD: Quà tặng thành viên mới") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Button(
+                        enabled = !isCreating && codeInput.trim().length >= 3 && (valueInput.toLongOrNull() ?: 0L) > 0L,
+                        onClick = {
+                            val valNum = valueInput.toLongOrNull() ?: 0L
+                            val usesNum = maxUsesInput.toIntOrNull() ?: 100
+                            isCreating = true
+                            scope.launch {
+                                WalletRepository.createVoucher(
+                                    rawCode = codeInput,
+                                    type = voucherType,
+                                    value = valNum,
+                                    maxUses = usesNum,
+                                    description = descInput,
+                                    createdBy = currentUser.displayName
+                                ).onSuccess { created ->
+                                    codeInput = ""
+                                    descInput = ""
+                                    Toast.makeText(context, "Đã tạo Voucher ${created.code} thành công!", Toast.LENGTH_LONG).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Lỗi tạo voucher", Toast.LENGTH_LONG).show()
+                                }
+                                isCreating = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9333EA)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isCreating) "Đang tạo..." else "Tạo Voucher ngay", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "Danh sách Voucher đã tạo (${vouchers.size})",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+
+        if (vouchers.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text("Chưa có Voucher nào được tạo.", fontSize = 13.sp, color = Color(0xFF64748B))
+                    }
+                }
+            }
+        } else {
+            items(vouchers, key = { "adm_voucher_${it.code}" }) { v ->
+                val typeTag = when (v.type) {
+                    "CREDIT_WALLET" -> "CỘNG TIỀN VÍ"
+                    "DISCOUNT_PERCENT" -> "GIẢM % THANH TOÁN"
+                    else -> "GIẢM TIỀN THANH TOÁN"
+                }
+                val typeColor = when (v.type) {
+                    "CREDIT_WALLET" -> EmeraldPrimary
+                    "DISCOUNT_PERCENT" -> FacebookBlue
+                    else -> Color(0xFF9333EA)
+                }
+                val valueLabel = when (v.type) {
+                    "CREDIT_WALLET" -> "+${WalletRepository.formatVnd(v.value)}"
+                    "DISCOUNT_PERCENT" -> "-${v.value}%"
+                    else -> "-${WalletRepository.formatVnd(v.value)}"
+                }
+                val usageText = if (v.maxUses > 0) "${v.usedByUserIds.size}/${v.maxUses} lượt" else "${v.usedByUserIds.size} lượt (∞)"
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(1.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(v.code, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = typeColor)
+                                Surface(shape = RoundedCornerShape(6.dp), color = typeColor.copy(alpha = 0.14f)) {
+                                    Text(
+                                        text = typeTag,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = typeColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(valueLabel, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = typeColor)
+                        }
+
+                        Text(
+                            text = "Đã dùng: $usageText • Trạng thái: ${if (v.isActive) "Đang hoạt động" else "Đã tắt"}" +
+                                if (v.description.isNotBlank()) "\n${v.description}" else "",
+                            fontSize = 12.sp,
+                            color = Color(0xFF64748B)
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        WalletRepository.toggleVoucherActive(v.code, !v.isActive)
+                                            .onSuccess {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (!v.isActive) "Đã bật Voucher ${v.code}" else "Đã tạm tắt Voucher ${v.code}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (v.isActive) "Tạm tắt" else "Bật lại",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = if (v.isActive) AmberAccent else EmeraldPrimary
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        WalletRepository.deleteVoucher(v.code)
+                                            .onSuccess {
+                                                Toast.makeText(context, "Đã xóa Voucher ${v.code}", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, tint = DangerRed, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Xóa", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

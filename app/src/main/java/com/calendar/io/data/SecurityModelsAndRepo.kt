@@ -639,6 +639,77 @@ object SecurityRepository {
             ).await()
     }
 
+    data class PasswordResetLookup(
+        val userId: String,
+        val username: String,
+        val displayName: String,
+        val email: String
+    )
+
+    /**
+     * Tìm tài khoản theo Email hoặc Tên đăng nhập để gửi mã OTP khôi phục mật khẩu qua Email.
+     */
+    suspend fun findAccountForPasswordReset(identifierRaw: String): Result<PasswordResetLookup> = runCatching {
+        val raw = identifierRaw.trim()
+        require(raw.isNotBlank()) { "Vui lòng nhập Email hoặc Tên đăng nhập của bạn" }
+        val lower = raw.lowercase()
+
+        var foundUserId = ""
+        var foundEmail = ""
+
+        if (isValidEmail(lower)) {
+            val secSnap = db.collection("user_security_meta")
+                .whereEqualTo("email", lower)
+                .limit(1)
+                .get()
+                .await()
+            val secDoc = secSnap.documents.firstOrNull()
+            if (secDoc != null) {
+                foundUserId = secDoc.id
+                foundEmail = secDoc.getString("email").orEmpty().trim().lowercase()
+            } else {
+                val uSnap = db.collection("users")
+                    .whereEqualTo("email", lower)
+                    .limit(1)
+                    .get()
+                    .await()
+                val uDoc = uSnap.documents.firstOrNull()
+                if (uDoc != null) {
+                    foundUserId = uDoc.id
+                    foundEmail = uDoc.getString("email").orEmpty().trim().lowercase()
+                }
+            }
+            require(foundUserId.isNotBlank() && isValidEmail(foundEmail)) {
+                "Không tìm thấy tài khoản nào liên kết với Email \"$lower\""
+            }
+        } else {
+            val uSnap = db.collection("users")
+                .whereEqualTo("username", lower)
+                .limit(1)
+                .get()
+                .await()
+            val uDoc = uSnap.documents.firstOrNull()
+                ?: error("Không tìm thấy tài khoản có tên đăng nhập \"$raw\"")
+            foundUserId = uDoc.id
+            val secMeta = getUserSecurityMetaOnce(foundUserId)
+            foundEmail = secMeta.email.trim().lowercase().ifBlank {
+                uDoc.getString("email").orEmpty().trim().lowercase()
+            }
+            require(isValidEmail(foundEmail)) {
+                "Tài khoản \"$raw\" chưa liên kết Email xác minh nên không thể nhận mã khôi phục qua mail."
+            }
+        }
+
+        val userDoc = db.collection("users").document(foundUserId).get().await()
+        require(userDoc.exists()) { "Tài khoản không còn tồn tại trong hệ thống" }
+        PasswordResetLookup(
+            userId = foundUserId,
+            username = userDoc.getString("username").orEmpty(),
+            displayName = userDoc.getString("displayName").orEmpty().ifBlank { userDoc.getString("username").orEmpty() },
+            email = foundEmail
+        )
+    }
+
     suspend fun setSavedLoginEnabled(context: Context, userId: String, enabled: Boolean): Result<Unit> = runCatching {
         setLocalSavedLoginEnabled(context, enabled)
         db.collection("user_security_meta").document(userId)

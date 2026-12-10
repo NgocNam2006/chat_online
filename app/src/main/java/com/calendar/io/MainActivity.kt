@@ -47,6 +47,7 @@ import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.FanpagesHubDialog
 import com.calendar.io.ui.components.OrdersAndPaymentsDialog
+import com.calendar.io.ui.components.RedeemVoucherDialog
 import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
@@ -301,6 +302,7 @@ fun MainAppScaffold(
     var showReelsDialog by remember { mutableStateOf(false) }
     var showFanpagesDialog by remember { mutableStateOf(false) }
     var showOrdersPaymentsDialog by remember { mutableStateOf(false) }
+    var showRedeemVoucherDialog by remember { mutableStateOf(false) }
     var viewingPostId by remember { mutableStateOf<String?>(null) }
     var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = viewingProfileUserId != null) {
@@ -519,6 +521,16 @@ fun MainAppScaffold(
                                 onClick = {
                                     showHeaderMenu = false
                                     showOrdersPaymentsDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Nhập Voucher", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = Color(0xFF9333EA))
+                                },
+                                onClick = {
+                                    showHeaderMenu = false
+                                    showRedeemVoucherDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -976,6 +988,13 @@ fun MainAppScaffold(
             allUsers = allUsers,
             allSocialPosts = allSocialPosts,
             onDismiss = { showOrdersPaymentsDialog = false }
+        )
+    }
+
+    if (showRedeemVoucherDialog) {
+        RedeemVoucherDialog(
+            currentUser = liveSelf,
+            onDismiss = { showRedeemVoucherDialog = false }
         )
     }
 

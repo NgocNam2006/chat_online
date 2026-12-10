@@ -2277,7 +2277,8 @@ private fun CreatePageAdDialog(
     var dailyBudget by remember { mutableIntStateOf(50_000) }
     var durationDays by remember { mutableIntStateOf(5) }
     var useInstallment by remember { mutableStateOf(false) }
-    var installmentTermDays by remember { mutableIntStateOf(7) }
+    var installmentMonths by remember { mutableIntStateOf(1) }
+    var adVoucherPreview by remember { mutableStateOf<VoucherDiscountPreview?>(null) }
     var isLaunching by remember { mutableStateOf(false) }
 
     val adImgPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -2291,7 +2292,12 @@ private fun CreatePageAdDialog(
 
     val minReach = (dailyBudget / 45).coerceAtLeast(350)
     val maxReach = (dailyBudget / 18).coerceAtLeast(1100)
-    val totalCost = dailyBudget.toLong() * durationDays.toLong()
+    val baseTotalCost = dailyBudget.toLong() * durationDays.toLong()
+    val effectiveCost = adVoucherPreview?.finalAmountVnd ?: baseTotalCost
+    val installmentQuote = remember(effectiveCost, installmentMonths) {
+        WalletRepository.calculateInstallmentQuote(effectiveCost, installmentMonths)
+    }
+    val dueDateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2434,7 +2440,7 @@ private fun CreatePageAdDialog(
                         }
                     }
 
-                    // 4. Ngân sách & Thời lượng
+                    // 4. Ngân sách & Thanh toán
                     Text("4. Ngân sách & Thanh toán", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -2468,13 +2474,27 @@ private fun CreatePageAdDialog(
                                 fontSize = 12.5.sp,
                                 color = EmeraldPrimary
                             )
+
+                            CheckoutVoucherBox(
+                                userId = currentUser.id,
+                                originalAmountVnd = baseTotalCost,
+                                appliedPreview = adVoucherPreview,
+                                onAppliedChanged = { adVoucherPreview = it }
+                            )
+
+                            if (adVoucherPreview != null) {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Chi phí gốc:", fontSize = 12.sp, color = Color(0xFF65676B))
+                                    Text(WalletRepository.formatVnd(baseTotalCost), fontSize = 12.sp, color = Color(0xFF65676B))
+                                }
+                            }
                             Row(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Tổng chi phí:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Tiền cần thanh toán:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text(
-                                    WalletRepository.formatVnd(totalCost),
+                                    WalletRepository.formatVnd(effectiveCost),
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 15.sp,
                                     color = FacebookBlue
@@ -2489,7 +2509,7 @@ private fun CreatePageAdDialog(
                                     WalletRepository.formatVnd(wallet.balanceVnd),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.5.sp,
-                                    color = if (wallet.balanceVnd >= totalCost) EmeraldPrimary else DangerRed
+                                    color = if (wallet.balanceVnd >= effectiveCost) EmeraldPrimary else DangerRed
                                 )
                             }
                             if (wallet.debtVnd > 0L) {
@@ -2519,14 +2539,14 @@ private fun CreatePageAdDialog(
                             }
 
                             if (useInstallment) {
-                                Text("Chọn kỳ hạn trả góp:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                    listOf(3, 7, 14, 30).forEach { days ->
+                                Text("Chọn kỳ hạn trả góp (theo tháng + lãi suất):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(WalletRepository.INSTALLMENT_MONTH_OPTIONS) { months ->
+                                        val rateStr = WalletRepository.formatInterestRate(WalletRepository.interestRatePercentForMonths(months))
                                         FilterChip(
-                                            selected = installmentTermDays == days,
-                                            onClick = { installmentTermDays = days },
-                                            label = { Text("${days}d", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
-                                            modifier = Modifier.weight(1f)
+                                            selected = installmentMonths == months,
+                                            onClick = { installmentMonths = months },
+                                            label = { Text("${months}T ($rateStr)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                                         )
                                     }
                                 }
@@ -2535,14 +2555,28 @@ private fun CreatePageAdDialog(
                                     color = AmberAccent.copy(alpha = 0.14f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = "Khoản ${WalletRepository.formatVnd(totalCost)} sẽ được ghi nợ (kỳ hạn $installmentTermDays ngày). Nếu trễ thanh toán quá 1 ngày sau kỳ hạn, các tính năng liên quan đến tiền sẽ tạm thời bị hạn chế cho đến khi trả đủ nợ.",
-                                        fontSize = 11.5.sp,
-                                        color = Color(0xFF92400E),
-                                        modifier = Modifier.padding(10.dp)
-                                    )
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        val rateStr = WalletRepository.formatInterestRate(installmentQuote.interestRatePercent)
+                                        Text(
+                                            text = "Kỳ hạn ${installmentQuote.months} tháng • Lãi suất $rateStr (+${WalletRepository.formatVnd(installmentQuote.interestVnd)})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF92400E)
+                                        )
+                                        Text(
+                                            text = "• Tổng phải trả: ${WalletRepository.formatVnd(installmentQuote.totalWithInterestVnd)} (~${WalletRepository.formatVnd(installmentQuote.monthlyPaymentVnd)}/tháng)",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF92400E)
+                                        )
+                                        Text(
+                                            text = "• Hạn trả kỳ đầu: ${dueDateFmt.format(Date(installmentQuote.firstDueAt))} (mỗi tháng tính từ ngày trả góp, không quá 30 ngày). Trễ hạn quá 1 ngày sẽ tạm thời hạn chế các tính năng liên quan đến tiền.",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF92400E)
+                                        )
+                                    }
                                 }
-                            } else if (wallet.balanceVnd < totalCost) {
+                            } else if (wallet.balanceVnd < effectiveCost) {
                                 Text(
                                     text = "Số dư ví chưa đủ. Bạn có thể chọn \"Ghi nợ trả góp\" hoặc liên hệ Zalo Admin trong mục Đơn hàng và thanh toán để nạp thêm!",
                                     fontSize = 11.5.sp,
@@ -2581,9 +2615,10 @@ private fun CreatePageAdDialog(
                                 val chargeRes = WalletRepository.chargePageAdCampaign(
                                     user = currentUser,
                                     page = page,
-                                    totalCostVnd = totalCost,
+                                    totalCostVnd = baseTotalCost,
                                     useInstallment = useInstallment,
-                                    installmentTermDays = installmentTermDays
+                                    installmentMonths = installmentMonths,
+                                    voucherCode = adVoucherPreview?.voucher?.code.orEmpty()
                                 )
                                 if (chargeRes.isFailure) {
                                     isLaunching = false
@@ -2613,10 +2648,10 @@ private fun CreatePageAdDialog(
                                     isLaunching = false
                                     Toast.makeText(
                                         context,
-                                        if (useInstallment) {
-                                            "Đã ghi nợ ${WalletRepository.formatVnd(totalCost)} ($installmentTermDays ngày) & khởi chạy quảng cáo!"
+                                        if (useInstallment && effectiveCost > 0L) {
+                                            "Đã ghi nợ ${WalletRepository.formatVnd(installmentQuote.totalWithInterestVnd)} (${installmentQuote.months} tháng) & khởi chạy quảng cáo!"
                                         } else {
-                                            "Đã trừ ${WalletRepository.formatVnd(totalCost)} & khởi chạy quảng cáo!"
+                                            "Đã trừ ${WalletRepository.formatVnd(effectiveCost)} & khởi chạy quảng cáo!"
                                         },
                                         Toast.LENGTH_LONG
                                     ).show()
@@ -2639,8 +2674,8 @@ private fun CreatePageAdDialog(
                         Text(
                             text = when {
                                 isLaunching -> "Đang xử lý thanh toán..."
-                                useInstallment -> "Ghi nợ ${WalletRepository.formatVnd(totalCost)} & Quảng cáo ngay"
-                                else -> "Trừ ${WalletRepository.formatVnd(totalCost)} & Quảng cáo ngay"
+                                useInstallment && effectiveCost > 0L -> "Ghi nợ ${WalletRepository.formatVnd(installmentQuote.totalWithInterestVnd)} (${installmentQuote.months}T)"
+                                else -> "Trừ ${WalletRepository.formatVnd(effectiveCost)} & Quảng cáo ngay"
                             },
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 14.sp

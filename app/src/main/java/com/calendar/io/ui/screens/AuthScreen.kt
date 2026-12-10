@@ -66,6 +66,7 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
 
     var otpChallenge by remember { mutableStateOf<PendingOtpChallenge?>(null) }
+    var showForgotPasswordDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -412,31 +413,42 @@ fun AuthScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    storage.openAdminZalo(context, adminZaloPhone)
-                                }
+                                .clickable { showForgotPasswordDialog = true }
                                 .padding(top = 4.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                Icons.Default.SupportAgent,
+                                Icons.Default.MarkEmailUnread,
                                 contentDescription = null,
-                                tint = Color(0xFF0284C7),
+                                tint = IndigoPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Quên mật khẩu? Liên hệ Zalo Admin hỗ trợ",
-                                fontSize = 12.sp,
+                                text = "Quên mật khẩu? Gửi mã khôi phục qua Email",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF0284C7)
+                                color = IndigoPrimary
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showForgotPasswordDialog) {
+        ForgotPasswordEmailDialog(
+            storage = storage,
+            initialIdentifier = username,
+            onDismiss = { showForgotPasswordDialog = false },
+            onPasswordResetSuccess = { recoveredUsername ->
+                if (recoveredUsername.isNotBlank()) username = recoveredUsername
+                password = ""
+                showForgotPasswordDialog = false
+            }
+        )
     }
 
     val activeChallenge = otpChallenge
@@ -623,6 +635,220 @@ private fun AuthEmailOtpDialog(
         dismissButton = {
             TextButton(enabled = !isBusy, onClick = onDismiss) {
                 Text("Để sau")
+            }
+        }
+    )
+}
+
+@Composable
+private fun ForgotPasswordEmailDialog(
+    storage: AppStorage,
+    initialIdentifier: String,
+    onDismiss: () -> Unit,
+    onPasswordResetSuccess: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var identifier by remember { mutableStateOf(initialIdentifier) }
+    var lookup by remember { mutableStateOf<SecurityRepository.PasswordResetLookup?>(null) }
+    var otpCode by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var isBusy by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Default.MarkEmailUnread,
+                contentDescription = null,
+                tint = IndigoPrimary,
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = {
+            Text(
+                text = if (lookup == null) "Khôi phục mật khẩu qua Email" else "Nhập mã OTP & Mật khẩu mới",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val found = lookup
+                if (found == null) {
+                    Text(
+                        text = "Nhập Email đã liên kết hoặc Tên đăng nhập tài khoản. Hệ thống sẽ gửi mã xác nhận 6 số về Email của bạn để đặt lại mật khẩu.",
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF475569)
+                    )
+                    OutlinedTextField(
+                        value = identifier,
+                        onValueChange = {
+                            identifier = it
+                            errorMsg = null
+                        },
+                        label = { Text("Email hoặc Tên đăng nhập") },
+                        placeholder = { Text("VD: example@gmail.com") },
+                        leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        text = "Đã gửi mã 6 số tới ${found.email} (tài khoản @${found.username}). Nhập mã và mật khẩu mới bên dưới:",
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF475569)
+                    )
+                    OutlinedTextField(
+                        value = otpCode,
+                        onValueChange = { raw ->
+                            otpCode = raw.filter { it.isDigit() }.take(6)
+                            errorMsg = null
+                        },
+                        label = { Text("Mã xác nhận 6 số từ Email") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = {
+                            newPassword = it
+                            errorMsg = null
+                        },
+                        label = { Text("Mật khẩu mới (tối thiểu 6 ký tự)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = {
+                            confirmPassword = it
+                            errorMsg = null
+                        },
+                        label = { Text("Nhập lại mật khẩu mới") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            isBusy = true
+                            errorMsg = null
+                            scope.launch {
+                                SecurityRepository.sendEmailOtpCode(
+                                    userId = found.userId,
+                                    toEmail = found.email,
+                                    displayName = found.displayName,
+                                    purpose = "đặt lại mật khẩu"
+                                ).onSuccess {
+                                    Toast.makeText(context, "Đã gửi lại mã xác nhận tới ${found.email}!", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    errorMsg = err.message ?: "Không gửi lại được mã"
+                                }
+                                isBusy = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Gửi lại mã qua Email", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(
+                        text = errorMsg!!,
+                        fontSize = 12.sp,
+                        color = DangerRed,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            val found = lookup
+            if (found == null) {
+                Button(
+                    enabled = !isBusy && identifier.trim().isNotBlank(),
+                    onClick = {
+                        isBusy = true
+                        errorMsg = null
+                        scope.launch {
+                            val findRes = SecurityRepository.findAccountForPasswordReset(identifier)
+                            findRes.onSuccess { account ->
+                                val sendRes = SecurityRepository.sendEmailOtpCode(
+                                    userId = account.userId,
+                                    toEmail = account.email,
+                                    displayName = account.displayName,
+                                    purpose = "đặt lại mật khẩu"
+                                )
+                                sendRes.onSuccess {
+                                    lookup = account
+                                    Toast.makeText(context, "Đã gửi mã 6 số tới ${account.email}!", Toast.LENGTH_LONG).show()
+                                }.onFailure { err ->
+                                    errorMsg = err.message ?: "Không thể gửi mã qua Email"
+                                }
+                            }.onFailure { err ->
+                                errorMsg = err.message ?: "Không tìm thấy tài khoản"
+                            }
+                            isBusy = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+                ) {
+                    Text(if (isBusy) "Đang gửi mã..." else "Gửi mã qua Email", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Button(
+                    enabled = !isBusy && otpCode.length == 6 && newPassword.length >= 6 && confirmPassword.isNotBlank(),
+                    onClick = {
+                        if (newPassword != confirmPassword) {
+                            errorMsg = "Mật khẩu nhập lại không khớp!"
+                            return@Button
+                        }
+                        isBusy = true
+                        errorMsg = null
+                        scope.launch {
+                            val verifyRes = SecurityRepository.verifyEmailOtpCode(
+                                userId = found.userId,
+                                email = found.email,
+                                inputCode = otpCode
+                            )
+                            if (verifyRes.isFailure) {
+                                isBusy = false
+                                errorMsg = verifyRes.exceptionOrNull()?.message ?: "Mã xác nhận không đúng"
+                                return@launch
+                            }
+                            val resetRes = storage.resetUserPasswordByAdminOnline(found.userId, newPassword)
+                            resetRes.onSuccess {
+                                SecurityRepository.markPasswordChanged(found.userId)
+                                isBusy = false
+                                Toast.makeText(context, "Đặt lại mật khẩu thành công! Bạn có thể đăng nhập ngay.", Toast.LENGTH_LONG).show()
+                                onPasswordResetSuccess(found.username)
+                            }.onFailure { err ->
+                                isBusy = false
+                                errorMsg = err.message ?: "Không thể cập nhật mật khẩu mới"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                ) {
+                    Text(if (isBusy) "Đang cập nhật..." else "Xác nhận & Đổi mật khẩu", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isBusy, onClick = onDismiss) {
+                Text("Hủy")
             }
         }
     )
