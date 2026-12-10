@@ -26,14 +26,18 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.FanpageRepository
 import com.calendar.io.data.SecurityRepository
+import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UserSecurityMeta
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.UserAvatarView
+import com.calendar.io.ui.components.VerifiedBadgeIcon
 import com.calendar.io.ui.components.encodeUriToAvatarDataUrl
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
+import com.calendar.io.ui.theme.FacebookBlue
 import com.calendar.io.ui.theme.IndigoPrimary
 import com.calendar.io.util.GithubReleaseInfo
 import com.calendar.io.util.GithubUpdateChecker
@@ -75,6 +79,14 @@ fun SettingsScreen(
         SecurityRepository.observeUserSecurityMeta(currentUser.id)
     }.collectAsState(initial = UserSecurityMeta(userId = currentUser.id))
     val recommendedActions = securityMeta.recommendedActionsCount()
+
+    val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
+    val allVerifyReqs by remember { FanpageRepository.observeAllVerificationRequests() }.collectAsState(initial = emptyList())
+    val isUserVerified = userMetaMap[currentUser.id]?.isVerified == true
+    val myVerifyReq = remember(allVerifyReqs, currentUser.id) {
+        allVerifyReqs.find { it.targetType == "USER" && it.targetId == currentUser.id }
+    }
+    var showVerifyRequestDialog by remember { mutableStateOf(false) }
 
     var displayName by remember(currentUser.id, currentUser.displayName) { mutableStateOf(currentUser.displayName) }
     var avatarData by remember(currentUser.id, currentUser.avatarUrl) { mutableStateOf(currentUser.avatarUrl) }
@@ -240,6 +252,142 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            // Thẻ Yêu cầu cấp tick xanh cho tài khoản cá nhân
+            val isPendingVerify = myVerifyReq?.status == "PENDING"
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, if (isUserVerified) FacebookBlue.copy(alpha = 0.4f) else Color(0xFFE2E8F0)),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isUserVerified && !isPendingVerify) {
+                        showVerifyRequestDialog = true
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = FacebookBlue.copy(alpha = 0.14f),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = null,
+                                tint = FacebookBlue,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Xác minh tài khoản (Tick xanh)",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            VerifiedBadgeIcon(isVerified = isUserVerified, size = 15.dp)
+                        }
+                        Text(
+                            text = when {
+                                isUserVerified -> "Tài khoản của bạn đã được cấp tick xanh chính chủ"
+                                isPendingVerify -> "Đã gửi yêu cầu • Đang chờ Quản trị viên xét duyệt"
+                                myVerifyReq?.status == "REJECTED" -> "Yêu cầu trước chưa được duyệt • Bấm để gửi lại"
+                                else -> "Gửi yêu cầu cấp tick xanh chính chủ cho tài khoản cá nhân"
+                            },
+                            fontSize = 12.sp,
+                            color = when {
+                                isUserVerified -> FacebookBlue
+                                isPendingVerify -> Color(0xFFD97706)
+                                else -> Color(0xFF64748B)
+                            }
+                        )
+                    }
+                    if (!isUserVerified && !isPendingVerify) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = Color(0xFF64748B)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showVerifyRequestDialog) {
+            var reqCategory by remember { mutableStateOf("Người sáng tạo nội dung") }
+            var reqReason by remember { mutableStateOf("") }
+            var isSubmitting by remember { mutableStateOf(false) }
+
+            AlertDialog(
+                onDismissRequest = { if (!isSubmitting) showVerifyRequestDialog = false },
+                icon = { Icon(Icons.Default.Verified, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(32.dp)) },
+                title = { Text("Yêu cầu cấp tick xanh", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Gửi hồ sơ xác minh chính chủ cho tài khoản ${currentUser.displayName} (@${currentUser.username}) tới Quản trị viên.",
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF64748B)
+                        )
+                        OutlinedTextField(
+                            value = reqCategory,
+                            onValueChange = { reqCategory = it },
+                            label = { Text("Lĩnh vực / Danh mục") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = reqReason,
+                            onValueChange = { reqReason = it },
+                            label = { Text("Lý do & thông tin xác minh") },
+                            placeholder = { Text("Giới thiệu ngắn về bản thân hoặc lý do cần xác minh...") },
+                            minLines = 3,
+                            maxLines = 5,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isSubmitting && reqReason.trim().length >= 4,
+                        onClick = {
+                            isSubmitting = true
+                            scope.launch {
+                                FanpageRepository.submitVerificationRequest(
+                                    targetType = "USER",
+                                    targetId = currentUser.id,
+                                    targetName = currentUser.displayName,
+                                    targetAvatar = currentUser.avatarUrl,
+                                    requester = currentUser,
+                                    category = reqCategory,
+                                    reason = reqReason
+                                ).onSuccess {
+                                    isSubmitting = false
+                                    showVerifyRequestDialog = false
+                                    Toast.makeText(context, "Đã gửi yêu cầu cấp tick xanh tới Quản trị viên!", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    isSubmitting = false
+                                    Toast.makeText(context, err.message ?: "Lỗi gửi yêu cầu", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue)
+                    ) { Text(if (isSubmitting) "Đang gửi..." else "Gửi yêu cầu", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(enabled = !isSubmitting, onClick = { showVerifyRequestDialog = false }) { Text("Hủy") }
+                }
+            )
         }
 
         // Thẻ chỉnh sửa Profile cá nhân

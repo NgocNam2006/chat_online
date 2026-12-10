@@ -500,7 +500,7 @@ fun MainAppScaffold(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Trang (Fanpage)", fontWeight = FontWeight.SemiBold) },
+                                text = { Text("Trang", fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = {
                                     Icon(Icons.Default.Flag, contentDescription = null, tint = Color(0xFFF97316))
                                 },

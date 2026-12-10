@@ -85,6 +85,20 @@ data class FanpageAdCampaign(
     val expiresAt: Long = System.currentTimeMillis() + 5L * 24L * 60L * 60L * 1000L
 )
 
+data class VerificationRequestItem(
+    val id: String = "",
+    val targetType: String = "USER", // "USER" | "PAGE"
+    val targetId: String = "",
+    val targetName: String = "",
+    val targetAvatar: String = "😀",
+    val requesterId: String = "",
+    val requesterName: String = "",
+    val category: String = "",
+    val reason: String = "",
+    val status: String = "PENDING", // "PENDING" | "APPROVED" | "REJECTED"
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 object FanpageRepository {
     private val db: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
 
@@ -603,6 +617,129 @@ object FanpageRepository {
             db.collection("fanpage_ads").document(adId)
                 .update("clicks", FieldValue.increment(1L))
                 .await()
+        }
+    }
+
+    // =========================================================================
+    // 5. CẤP & DUYỆT YÊU CẦU TICK XANH (CHO NGƯỜI DÙNG & TRANG)
+    // =========================================================================
+
+    suspend fun setFanpageVerified(pageId: String, verified: Boolean): Result<Unit> = runCatching {
+        db.collection("fanpages").document(pageId)
+            .update("isVerified", verified)
+            .await()
+    }
+
+    fun observeAllVerificationRequests(): Flow<List<VerificationRequestItem>> = callbackFlow {
+        val reg = db.collection("verification_requests")
+            .limit(200)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap.documents.map { doc ->
+                    VerificationRequestItem(
+                        id = doc.id,
+                        targetType = doc.getString("targetType") ?: "USER",
+                        targetId = doc.getString("targetId").orEmpty(),
+                        targetName = doc.getString("targetName") ?: "Chưa rõ",
+                        targetAvatar = doc.getString("targetAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
+                        requesterId = doc.getString("requesterId").orEmpty(),
+                        requesterName = doc.getString("requesterName") ?: "Thành viên",
+                        category = doc.getString("category").orEmpty(),
+                        reason = doc.getString("reason").orEmpty(),
+                        status = doc.getString("status") ?: "PENDING",
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                }.sortedByDescending { it.timestamp }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun submitVerificationRequest(
+        targetType: String, // "USER" | "PAGE"
+        targetId: String,
+        targetName: String,
+        targetAvatar: String,
+        requester: UserAccount,
+        category: String,
+        reason: String
+    ): Result<Unit> = runCatching {
+        val cleanReason = reason.trim()
+        require(cleanReason.length >= 4) { "Vui lòng nhập lý do xác minh (tối thiểu 4 ký tự)" }
+        val docId = "${targetType}_${targetId}"
+        db.collection("verification_requests").document(docId)
+            .set(
+                mapOf(
+                    "id" to docId,
+                    "targetType" to targetType,
+                    "targetId" to targetId,
+                    "targetName" to targetName.trim(),
+                    "targetAvatar" to targetAvatar,
+                    "requesterId" to requester.id,
+                    "requesterName" to requester.displayName,
+                    "category" to category.trim(),
+                    "reason" to cleanReason,
+                    "status" to "PENDING",
+                    "timestamp" to System.currentTimeMillis()
+                )
+            ).await()
+    }
+
+    suspend fun approveVerificationRequest(req: VerificationRequestItem): Result<Unit> = runCatching {
+        if (req.targetType == "PAGE") {
+            setFanpageVerified(req.targetId, true).getOrThrow()
+        } else {
+            SocialRepository.setUserVerified(req.targetId, true).getOrThrow()
+        }
+        db.collection("verification_requests").document(req.id)
+            .update("status", "APPROVED")
+            .await()
+        if (req.requesterId.isNotBlank()) {
+            runCatching {
+                val nRef = db.collection("users").document(req.requesterId).collection("notifications").document()
+                val label = if (req.targetType == "PAGE") "Trang \"${req.targetName}\"" else "tài khoản ${req.targetName}"
+                nRef.set(
+                    mapOf(
+                        "id" to nRef.id,
+                        "type" to "SYSTEM",
+                        "fromUserId" to "admin",
+                        "fromUserName" to "Hệ thống xác minh",
+                        "fromUserAvatar" to "☑️",
+                        "message" to "Chúc mừng! Yêu cầu cấp tick xanh cho $label đã được phê duyệt.",
+                        "targetId" to req.targetId,
+                        "isRead" to false,
+                        "timestamp" to System.currentTimeMillis()
+                    )
+                ).await()
+            }
+        }
+    }
+
+    suspend fun rejectVerificationRequest(req: VerificationRequestItem): Result<Unit> = runCatching {
+        db.collection("verification_requests").document(req.id)
+            .update("status", "REJECTED")
+            .await()
+        if (req.requesterId.isNotBlank()) {
+            runCatching {
+                val nRef = db.collection("users").document(req.requesterId).collection("notifications").document()
+                val label = if (req.targetType == "PAGE") "Trang \"${req.targetName}\"" else "tài khoản ${req.targetName}"
+                nRef.set(
+                    mapOf(
+                        "id" to nRef.id,
+                        "type" to "SYSTEM",
+                        "fromUserId" to "admin",
+                        "fromUserName" to "Hệ thống xác minh",
+                        "fromUserAvatar" to "ℹ️",
+                        "message" to "Yêu cầu cấp tick xanh cho $label hiện chưa được duyệt. Bạn có thể gửi lại sau.",
+                        "targetId" to req.targetId,
+                        "isRead" to false,
+                        "timestamp" to System.currentTimeMillis()
+                    )
+                ).await()
+            }
         }
     }
 }

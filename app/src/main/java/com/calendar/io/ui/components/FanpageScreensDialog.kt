@@ -205,7 +205,7 @@ fun FanpagesHubDialog(
                             )
                         }
                         Text(
-                            text = "Trang (Fanpage)",
+                            text = "Trang",
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 21.sp,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -285,7 +285,7 @@ fun FanpagesHubDialog(
                                         Spacer(Modifier.height(8.dp))
                                         Text("Chưa có Trang nào", fontWeight = FontWeight.Bold, color = Color(0xFF65676B))
                                         Text(
-                                            "Bấm \"Tạo Trang\" ở góc phải để lập Fanpage và chạy quảng cáo ngay!",
+                                            "Bấm \"Tạo Trang\" ở góc phải để lập Trang và chạy quảng cáo ngay!",
                                             fontSize = 12.sp,
                                             color = Color(0xFF94A3B8),
                                             textAlign = TextAlign.Center
@@ -412,7 +412,7 @@ private fun CreateFanpageDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Tạo Trang (Fanpage) mới", fontWeight = FontWeight.Bold) },
+        title = { Text("Tạo Trang mới", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -546,6 +546,10 @@ private fun FacebookStyleFanpageDetailPage(
     val pagePosts by remember(page.id) { FanpageRepository.observePagePosts(page.id) }.collectAsState(initial = emptyList())
     val pageReviews by remember(page.id) { FanpageRepository.observePageReviews(page.id) }.collectAsState(initial = emptyList())
     val pageAds by remember(page.id) { FanpageRepository.observeAdsForPage(page.id) }.collectAsState(initial = emptyList())
+    val allVerifyReqs by remember { FanpageRepository.observeAllVerificationRequests() }.collectAsState(initial = emptyList())
+    val pageVerifyReq = remember(allVerifyReqs, page.id) {
+        allVerifyReqs.find { it.targetType == "PAGE" && it.targetId == page.id }
+    }
 
     val isFollowing = page.followerIds.contains(currentUser.id)
     val isBlocked = page.blockedByUserIds.contains(currentUser.id)
@@ -568,6 +572,7 @@ private fun FacebookStyleFanpageDetailPage(
     var showReportPageDialog by remember { mutableStateOf(false) }
     var showDeletePageConfirm by remember { mutableStateOf(false) }
     var showAdsManagerDialog by remember { mutableStateOf(false) }
+    var showPageVerifyDialog by remember { mutableStateOf(false) }
     var createAdInitialState by remember { mutableStateOf<Pair<String, FanpagePostItem?>?>(null) } // objective to optional boosted post
     var activeCommentPost by remember { mutableStateOf<FanpagePostItem?>(null) }
     var viewerImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
@@ -644,6 +649,7 @@ private fun FacebookStyleFanpageDetailPage(
             canManagePage = canManagePage,
             isBlocked = isBlocked,
             adsCount = pageAds.size,
+            isVerifyPending = pageVerifyReq?.status == "PENDING",
             onBack = { showMoreOptionsScreen = false },
             onSearchInPage = {
                 showMoreOptionsScreen = false
@@ -676,6 +682,13 @@ private fun FacebookStyleFanpageDetailPage(
             onOpenAdsManager = {
                 showMoreOptionsScreen = false
                 showAdsManagerDialog = true
+            },
+            onRequestVerifyPage = {
+                when {
+                    page.isVerified -> Toast.makeText(context, "Trang ${page.name} đã có tick xanh xác minh!", Toast.LENGTH_SHORT).show()
+                    pageVerifyReq?.status == "PENDING" -> Toast.makeText(context, "Yêu cầu cấp tick xanh của Trang đang chờ Admin duyệt!", Toast.LENGTH_SHORT).show()
+                    else -> showPageVerifyDialog = true
+                }
             },
             onEditPageInfo = { showEditPageDialog = true },
             onChangeAvatar = { avatarPicker.launch("image/*") },
@@ -1701,6 +1714,88 @@ private fun FacebookStyleFanpageDetailPage(
         )
     }
 
+    if (showPageVerifyDialog && canManagePage) {
+        var reqReason by remember { mutableStateOf("") }
+        var isSubmitting by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!isSubmitting) showPageVerifyDialog = false },
+            icon = {
+                Icon(Icons.Default.Verified, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(34.dp))
+            },
+            title = {
+                Text("Yêu cầu cấp tick xanh cho Trang", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Xác minh Trang \"${page.name}\" (${page.category}) là Trang chính thức để nhận huy hiệu tick xanh uy tín.",
+                        fontSize = 13.sp,
+                        color = Color(0xFF65676B)
+                    )
+                    if (pageVerifyReq?.status == "REJECTED") {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = DangerRed.copy(alpha = 0.1f)
+                        ) {
+                            Text(
+                                "Yêu cầu trước đó chưa được duyệt. Hãy bổ sung thông tin thuyết phục hơn để gửi lại.",
+                                fontSize = 12.sp,
+                                color = DangerRed,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reqReason,
+                        onValueChange = { reqReason = it },
+                        label = { Text("Lý do / Giới thiệu độ uy tín của Trang") },
+                        placeholder = { Text("VD: Trang thương hiệu chính thức, cộng đồng hoạt động tích cực...") },
+                        minLines = 3,
+                        maxLines = 5,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting && reqReason.trim().length >= 4,
+                    onClick = {
+                        isSubmitting = true
+                        scope.launch {
+                            FanpageRepository.submitVerificationRequest(
+                                targetType = "PAGE",
+                                targetId = page.id,
+                                targetName = page.name,
+                                targetAvatar = page.avatarUrl,
+                                requester = currentUser,
+                                category = page.category,
+                                reason = reqReason
+                            ).onSuccess {
+                                Toast.makeText(context, "Đã gửi yêu cầu cấp tick xanh cho Trang!", Toast.LENGTH_LONG).show()
+                                showPageVerifyDialog = false
+                            }.onFailure {
+                                Toast.makeText(context, it.message ?: "Không thể gửi yêu cầu", Toast.LENGTH_SHORT).show()
+                            }
+                            isSubmitting = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue)
+                ) {
+                    Text(if (isSubmitting) "Đang gửi..." else "Gửi yêu cầu", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = { showPageVerifyDialog = false }
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+
     if (viewerImages != null) {
         FullScreenZoomImageDialog(
             images = viewerImages!!.first,
@@ -1720,6 +1815,7 @@ private fun FacebookPageMoreOptionsScreen(
     canManagePage: Boolean,
     isBlocked: Boolean,
     adsCount: Int,
+    isVerifyPending: Boolean,
     onBack: () -> Unit,
     onSearchInPage: () -> Unit,
     onCopyPageLink: () -> Unit,
@@ -1729,6 +1825,7 @@ private fun FacebookPageMoreOptionsScreen(
     onHelpPage: () -> Unit,
     onToggleBlockPage: () -> Unit,
     onOpenAdsManager: () -> Unit,
+    onRequestVerifyPage: () -> Unit,
     onEditPageInfo: () -> Unit,
     onChangeAvatar: () -> Unit,
     onChangeCover: () -> Unit,
@@ -1811,6 +1908,16 @@ private fun FacebookPageMoreOptionsScreen(
                 Spacer(Modifier.height(8.dp))
                 Text("Quản lý Trang", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = FacebookBlue)
                 PageOptionRow(Icons.Default.Campaign, "Trình quản lý quảng cáo ($adsCount)", tint = FacebookBlue, onClick = onOpenAdsManager)
+                PageOptionRow(
+                    icon = Icons.Default.Verified,
+                    label = when {
+                        page.isVerified -> "Trang đã có tick xanh ✓"
+                        isVerifyPending -> "Đã gửi yêu cầu tick xanh (Chờ duyệt)"
+                        else -> "Yêu cầu cấp tick xanh cho Trang"
+                    },
+                    tint = if (page.isVerified || isVerifyPending) FacebookBlue else MaterialTheme.colorScheme.onSurface,
+                    onClick = onRequestVerifyPage
+                )
                 PageOptionRow(Icons.Default.Edit, "Chỉnh sửa thông tin Trang", onClick = onEditPageInfo)
                 PageOptionRow(Icons.Default.PhotoCamera, "Đổi ảnh đại diện Trang", onClick = onChangeAvatar)
                 PageOptionRow(Icons.Default.Image, "Đổi ảnh bìa Trang", onClick = onChangeCover)

@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,10 +25,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
 import com.calendar.io.data.ContentReport
+import com.calendar.io.data.FanpageItem
+import com.calendar.io.data.FanpageRepository
 import com.calendar.io.data.MaintenanceState
 import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.data.UserPresenceInfo
+import com.calendar.io.data.UserSocialMeta
+import com.calendar.io.data.VerificationRequestItem
 import com.calendar.io.model.BuffRequest
 import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
@@ -37,6 +43,7 @@ import com.calendar.io.ui.components.VerifiedBadgeIcon
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
+import com.calendar.io.ui.theme.FacebookBlue
 import com.calendar.io.ui.theme.IndigoPrimary
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -58,15 +65,18 @@ fun AdminDashboardScreen(
     val buffRequests by storage.observeBuffRequests().collectAsState(initial = emptyList())
     val reports by remember { SocialRepository.observeAllReports() }.collectAsState(initial = emptyList())
     val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
+    val fanpages by remember { FanpageRepository.observeAllPages() }.collectAsState(initial = emptyList())
+    val verifyRequests by remember { FanpageRepository.observeAllVerificationRequests() }.collectAsState(initial = emptyList())
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
     val guestLoginEnabled by storage.observeGuestLoginEnabled().collectAsState(initial = true)
     val savedZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
-    // 0: Quản lý chung | 1: Buff Tương Tác (Admin + CTV) | 2: Kiểm duyệt Báo cáo (Admin)
+    // 0: Quản lý chung | 1: Buff Tương Tác (Admin + CTV) | 2: Kiểm duyệt Báo cáo (Admin) | 3: Tick xanh (Admin)
     var adminTabIndex by remember { mutableIntStateOf(0) }
     val pendingBuffCount = remember(buffRequests) { buffRequests.count { it.status == "PENDING" } }
     val pendingReportsCount = remember(reports) { reports.count { it.status == "PENDING" } }
+    val pendingVerifyCount = remember(verifyRequests) { verifyRequests.count { it.status == "PENDING" } }
 
     var announcementInput by remember(announcement) { mutableStateOf(announcement) }
     var maintenanceMsgInput by remember(maintenanceState.message) { mutableStateOf(maintenanceState.message) }
@@ -97,6 +107,8 @@ fun AdminDashboardScreen(
                 pendingBuffCount = if (isFullAdmin) pendingBuffCount else 0,
                 showReportsTab = isFullAdmin,
                 pendingReportsCount = pendingReportsCount,
+                showVerifyTab = isFullAdmin,
+                pendingVerifyCount = pendingVerifyCount,
                 onSelectTab = { adminTabIndex = it }
             )
             AdminBuffTabPane(
@@ -124,12 +136,42 @@ fun AdminDashboardScreen(
                 pendingBuffCount = pendingBuffCount,
                 showReportsTab = true,
                 pendingReportsCount = pendingReportsCount,
+                showVerifyTab = true,
+                pendingVerifyCount = pendingVerifyCount,
                 onSelectTab = { adminTabIndex = it }
             )
             AdminReportsTabPane(
                 storage = storage,
                 users = users,
                 reports = reports,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        }
+        return
+    }
+
+    if (isFullAdmin && adminTabIndex == 3) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+        ) {
+            AdminTabSwitcherRow(
+                selectedTab = adminTabIndex,
+                pendingBuffCount = pendingBuffCount,
+                showReportsTab = true,
+                pendingReportsCount = pendingReportsCount,
+                showVerifyTab = true,
+                pendingVerifyCount = pendingVerifyCount,
+                onSelectTab = { adminTabIndex = it }
+            )
+            AdminVerificationTabPane(
+                users = users,
+                userMetaMap = userMetaMap,
+                fanpages = fanpages,
+                verifyRequests = verifyRequests,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -152,6 +194,8 @@ fun AdminDashboardScreen(
                     pendingBuffCount = if (isFullAdmin) pendingBuffCount else 0,
                     showReportsTab = isFullAdmin,
                     pendingReportsCount = pendingReportsCount,
+                    showVerifyTab = isFullAdmin,
+                    pendingVerifyCount = pendingVerifyCount,
                     onSelectTab = { adminTabIndex = it },
                     useHorizontalPadding = false
                 )
@@ -853,77 +897,594 @@ private fun AdminTabSwitcherRow(
     pendingBuffCount: Int,
     showReportsTab: Boolean,
     pendingReportsCount: Int,
+    showVerifyTab: Boolean = false,
+    pendingVerifyCount: Int = 0,
     onSelectTab: (Int) -> Unit,
     useHorizontalPadding: Boolean = true
 ) {
-    Row(
+    LazyRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = if (useHorizontalPadding) 14.dp else 0.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = if (useHorizontalPadding) 14.dp else 0.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        FilterChip(
-            selected = selectedTab == 0,
-            onClick = { onSelectTab(0) },
-            leadingIcon = {
-                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
-            },
-            label = {
-                Text("Hệ thống", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            },
-            modifier = Modifier.weight(1f)
-        )
-        FilterChip(
-            selected = selectedTab == 1,
-            onClick = { onSelectTab(1) },
-            leadingIcon = {
-                Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
-            },
-            label = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Buff", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (pendingBuffCount > 0) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Surface(shape = CircleShape, color = DangerRed) {
-                            Text(
-                                text = pendingBuffCount.toString(),
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            modifier = Modifier.weight(1f)
-        )
-        if (showReportsTab) {
+        item {
             FilterChip(
-                selected = selectedTab == 2,
-                onClick = { onSelectTab(2) },
+                selected = selectedTab == 0,
+                onClick = { onSelectTab(0) },
                 leadingIcon = {
-                    Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = {
+                    Text("Hệ thống", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                }
+            )
+        }
+        item {
+            FilterChip(
+                selected = selectedTab == 1,
+                onClick = { onSelectTab(1) },
+                leadingIcon = {
+                    Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
                 },
                 label = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Báo cáo", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (pendingReportsCount > 0) {
-                            Spacer(modifier = Modifier.width(4.dp))
+                        Text("Buff", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                        if (pendingBuffCount > 0) {
+                            Spacer(modifier = Modifier.width(5.dp))
                             Surface(shape = CircleShape, color = DangerRed) {
                                 Text(
-                                    text = pendingReportsCount.toString(),
+                                    text = pendingBuffCount.toString(),
                                     color = Color.White,
-                                    fontSize = 9.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                         }
                     }
-                },
-                modifier = Modifier.weight(1f)
+                }
             )
+        }
+        if (showReportsTab) {
+            item {
+                FilterChip(
+                    selected = selectedTab == 2,
+                    onClick = { onSelectTab(2) },
+                    leadingIcon = {
+                        Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Báo cáo", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                            if (pendingReportsCount > 0) {
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Surface(shape = CircleShape, color = DangerRed) {
+                                    Text(
+                                        text = pendingReportsCount.toString(),
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+        }
+        if (showVerifyTab) {
+            item {
+                FilterChip(
+                    selected = selectedTab == 3,
+                    onClick = { onSelectTab(3) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Verified,
+                            contentDescription = null,
+                            tint = if (selectedTab == 3) FacebookBlue else LocalContentColor.current,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Tick xanh", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                            if (pendingVerifyCount > 0) {
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Surface(shape = CircleShape, color = DangerRed) {
+                                    Text(
+                                        text = pendingVerifyCount.toString(),
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminVerificationTabPane(
+    users: List<UserAccount>,
+    userMetaMap: Map<String, UserSocialMeta>,
+    fanpages: List<FanpageItem>,
+    verifyRequests: List<VerificationRequestItem>,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val timeFmt = remember { SimpleDateFormat("HH:mm dd/MM", Locale.getDefault()) }
+
+    // 0: Yêu cầu chờ duyệt | 1: Người dùng | 2: Trang
+    var subTab by remember { mutableIntStateOf(0) }
+    var onlyPending by remember { mutableStateOf(true) }
+    var userQuery by remember { mutableStateOf("") }
+    var pageQuery by remember { mutableStateOf("") }
+
+    val pendingCount = remember(verifyRequests) { verifyRequests.count { it.status == "PENDING" } }
+    val verifiedUsersCount = remember(users, userMetaMap) {
+        users.count { userMetaMap[it.id]?.isVerified == true }
+    }
+    val verifiedPagesCount = remember(fanpages) { fanpages.count { it.isVerified } }
+
+    val visibleRequests = remember(verifyRequests, onlyPending) {
+        if (onlyPending) verifyRequests.filter { it.status == "PENDING" } else verifyRequests
+    }
+
+    val filteredUsers = remember(users, userQuery) {
+        val q = userQuery.trim()
+        if (q.isBlank()) users
+        else users.filter {
+            it.displayName.contains(q, ignoreCase = true) ||
+                it.username.contains(q, ignoreCase = true)
+        }
+    }
+
+    val filteredPages = remember(fanpages, pageQuery) {
+        val q = pageQuery.trim()
+        if (q.isBlank()) fanpages
+        else fanpages.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                it.category.contains(q, ignoreCase = true)
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Verified, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Quản lý & Duyệt Tick xanh",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = FacebookBlue
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        AdminStatBox("Chờ duyệt", pendingCount.toString(), AmberAccent, Modifier.weight(1f))
+                        AdminStatBox("User tích xanh", verifiedUsersCount.toString(), FacebookBlue, Modifier.weight(1f))
+                        AdminStatBox("Trang tích xanh", verifiedPagesCount.toString(), EmeraldPrimary, Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = subTab == 0,
+                                onClick = { subTab = 0 },
+                                label = { Text("Yêu cầu ($pendingCount)", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = subTab == 1,
+                                onClick = { subTab = 1 },
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                label = { Text("Người dùng (${users.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = subTab == 2,
+                                onClick = { subTab = 2 },
+                                leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                label = { Text("Trang (${fanpages.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        when (subTab) {
+            0 -> {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = onlyPending,
+                            onClick = { onlyPending = true },
+                            label = { Text("Chờ duyệt ($pendingCount)", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        )
+                        FilterChip(
+                            selected = !onlyPending,
+                            onClick = { onlyPending = false },
+                            label = { Text("Tất cả (${verifyRequests.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        )
+                    }
+                }
+
+                if (visibleRequests.isEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(Icons.Default.Verified, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(40.dp))
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    if (onlyPending) "Không có yêu cầu cấp tick xanh nào đang chờ duyệt."
+                                    else "Chưa có yêu cầu cấp tick xanh nào.",
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(visibleRequests, key = { it.id }) { req ->
+                        var isBusy by remember(req.id) { mutableStateOf(false) }
+                        val isPageReq = req.targetType == "PAGE"
+                        val statusColor = when (req.status) {
+                            "APPROVED" -> EmeraldPrimary
+                            "REJECTED" -> DangerRed
+                            else -> AmberAccent
+                        }
+                        val statusLabel = when (req.status) {
+                            "APPROVED" -> "ĐÃ DUYỆT"
+                            "REJECTED" -> "TỪ CHỐI"
+                            else -> "CHỜ DUYỆT"
+                        }
+
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(2.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    UserAvatarView(avatarData = req.targetAvatar, size = 44.dp, emojiFontSize = 20.sp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (isPageReq) FacebookBlue.copy(alpha = 0.14f) else IndigoPrimary.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = if (isPageReq) "TRANG" else "NGƯỜI DÙNG",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (isPageReq) FacebookBlue else IndigoPrimary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = statusColor.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = statusLabel,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = statusColor,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = req.targetName,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Người gửi: ${req.requesterName} • ${if (req.timestamp > 0L) timeFmt.format(Date(req.timestamp)) else ""}",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF64748B)
+                                        )
+                                    }
+                                }
+
+                                if (req.category.isNotBlank()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = "Danh mục: ${req.category}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = FacebookBlue
+                                    )
+                                }
+
+                                if (req.reason.isNotBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Lý do: ${req.reason}",
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+
+                                if (req.status == "PENDING") {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Button(
+                                            enabled = !isBusy,
+                                            onClick = {
+                                                isBusy = true
+                                                scope.launch {
+                                                    FanpageRepository.approveVerificationRequest(req)
+                                                        .onSuccess {
+                                                            Toast.makeText(context, "Đã cấp tick xanh cho ${req.targetName}!", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        .onFailure {
+                                                            Toast.makeText(context, it.message ?: "Lỗi duyệt tick xanh", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    isBusy = false
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(if (isBusy) "Đang duyệt..." else "Duyệt & Cấp", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
+                                        OutlinedButton(
+                                            enabled = !isBusy,
+                                            onClick = {
+                                                isBusy = true
+                                                scope.launch {
+                                                    FanpageRepository.rejectVerificationRequest(req)
+                                                        .onSuccess {
+                                                            Toast.makeText(context, "Đã từ chối yêu cầu của ${req.targetName}", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    isBusy = false
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.Cancel, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Từ chối", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                item {
+                    OutlinedTextField(
+                        value = userQuery,
+                        onValueChange = { userQuery = it },
+                        placeholder = { Text("Tìm người dùng theo tên hoặc @username...", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                items(filteredUsers, key = { "verify_user_${it.id}" }) { u ->
+                    val isVerified = userMetaMap[u.id]?.isVerified == true
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(1.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            UserAvatarView(avatarData = u.avatarUrl, size = 42.dp, emojiFontSize = 19.sp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = u.displayName,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    VerifiedBadgeIcon(isVerified = isVerified, size = 14.dp)
+                                }
+                                Text("@${u.username}", fontSize = 11.sp, color = Color(0xFF64748B))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (isVerified) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            SocialRepository.setUserVerified(u.id, false)
+                                                .onSuccess {
+                                                    Toast.makeText(context, "Đã gỡ tick xanh của ${u.displayName}", Toast.LENGTH_SHORT).show()
+                                                }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Gỡ tick", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            SocialRepository.setUserVerified(u.id, true)
+                                                .onSuccess {
+                                                    Toast.makeText(context, "Đã cấp tick xanh cho ${u.displayName}!", Toast.LENGTH_SHORT).show()
+                                                }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Cấp tick", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                item {
+                    OutlinedTextField(
+                        value = pageQuery,
+                        onValueChange = { pageQuery = it },
+                        placeholder = { Text("Tìm Trang theo tên hoặc danh mục...", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (filteredPages.isEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Chưa có Trang nào phù hợp.", fontSize = 13.sp, color = Color(0xFF64748B))
+                            }
+                        }
+                    }
+                } else {
+                    items(filteredPages, key = { "verify_page_${it.id}" }) { p ->
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(1.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                UserAvatarView(avatarData = p.avatarUrl, size = 44.dp, emojiFontSize = 20.sp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = p.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        VerifiedBadgeIcon(isVerified = p.isVerified, size = 14.dp)
+                                    }
+                                    Text(
+                                        text = "${p.category} • ${p.followerIds.size} người theo dõi",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF64748B),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                if (p.isVerified) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                FanpageRepository.setFanpageVerified(p.id, false)
+                                                    .onSuccess {
+                                                        Toast.makeText(context, "Đã gỡ tick xanh của Trang ${p.name}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Gỡ tick", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                FanpageRepository.setFanpageVerified(p.id, true)
+                                                    .onSuccess {
+                                                        Toast.makeText(context, "Đã cấp tick xanh cho Trang ${p.name}!", Toast.LENGTH_SHORT).show()
+                                                    }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Cấp tick", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
