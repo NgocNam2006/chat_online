@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.CallSessionItem
 import com.calendar.io.data.GlobalAnnouncement
 import com.calendar.io.data.MaintenanceState
 import com.calendar.io.data.SocialRepository
@@ -49,6 +50,7 @@ import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
 import com.calendar.io.ui.screens.DonateScreen
 import com.calendar.io.ui.screens.GlobalChatScreen
+import com.calendar.io.ui.screens.InAppCallScreenDialog
 import com.calendar.io.ui.screens.IncomingCallOverlayDialog
 import com.calendar.io.ui.screens.NotificationsScreen
 import com.calendar.io.ui.screens.PostDetailDialog
@@ -56,7 +58,6 @@ import com.calendar.io.ui.screens.ProfileScreen
 import com.calendar.io.ui.screens.ReelsScreenDialog
 import com.calendar.io.ui.screens.SettingsScreen
 import com.calendar.io.ui.screens.SocialFeedScreen
-import com.calendar.io.ui.screens.launchWebRtcCallRoom
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.DarkSoftBg
 import com.calendar.io.ui.theme.EmeraldPrimary
@@ -314,6 +315,7 @@ fun MainAppScaffold(
     val incomingCall by remember(liveSelf.id) {
         V7FeaturesRepository.observeIncomingCalls(liveSelf.id)
     }.collectAsState(initial = null)
+    var activeInAppCall by remember { mutableStateOf<CallSessionItem?>(null) }
     val incomingPokes by remember(liveSelf.id) {
         V7FeaturesRepository.observeIncomingPokes(liveSelf.id)
     }.collectAsState(initial = emptyList())
@@ -935,13 +937,13 @@ fun MainAppScaffold(
     }
 
     val ringingCall = incomingCall
-    if (ringingCall != null) {
+    if (ringingCall != null && activeInAppCall == null) {
         IncomingCallOverlayDialog(
             call = ringingCall,
             onAccept = {
+                activeInAppCall = ringingCall
                 scope.launch {
                     V7FeaturesRepository.updateCallStatus(ringingCall.id, "ACCEPTED")
-                    launchWebRtcCallRoom(context, ringingCall.roomCode, ringingCall.callType == "VIDEO")
                 }
             },
             onDecline = {
@@ -949,6 +951,17 @@ fun MainAppScaffold(
                     V7FeaturesRepository.updateCallStatus(ringingCall.id, "DECLINED")
                 }
             }
+        )
+    }
+
+    val currentCall = activeInAppCall
+    if (currentCall != null) {
+        InAppCallScreenDialog(
+            call = currentCall,
+            isCaller = false,
+            partnerName = currentCall.callerName,
+            partnerAvatar = currentCall.callerAvatar,
+            onEnded = { activeInAppCall = null }
         )
     }
 

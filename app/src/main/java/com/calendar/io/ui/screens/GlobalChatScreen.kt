@@ -1646,14 +1646,12 @@ private fun PrivateRoomChatPane(
                 }
                 if (outgoingCall != null) {
                     val activeCall = outgoingCall!!
-                    OutgoingCallDialog(
+                    InAppCallScreenDialog(
                         call = activeCall,
+                        isCaller = true,
+                        partnerName = partner.displayName,
                         partnerAvatar = partner.avatarUrl,
-                        onCancel = {
-                            outgoingCall = null
-                            scope.launch { V7FeaturesRepository.updateCallStatus(activeCall.id, "ENDED") }
-                        },
-                        onJoinedRoom = { outgoingCall = null }
+                        onEnded = { outgoingCall = null }
                     )
                 }
             }

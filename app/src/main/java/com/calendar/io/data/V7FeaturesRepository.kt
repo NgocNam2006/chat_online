@@ -96,7 +96,17 @@ data class CallSessionItem(
     val calleeName: String = "",
     val callType: String = "VOICE", // VOICE | VIDEO
     val status: String = "RINGING", // RINGING | ACCEPTED | DECLINED | ENDED
+    val offerSdp: String = "",
+    val answerSdp: String = "",
     val timestamp: Long = System.currentTimeMillis()
+)
+
+data class CallIceCandidate(
+    val id: String = "",
+    val fromRole: String = "", // "caller" | "callee"
+    val candidate: String = "",
+    val sdpMid: String = "",
+    val sdpMLineIndex: Int = 0
 )
 
 val V7_STICKER_PACK = listOf(
@@ -602,7 +612,7 @@ object V7FeaturesRepository {
     }
 
     // -------------------------------------------------------------------------
-    // 8. GỌI THOẠI & GỌI VIDEO (SIGNALING FIRESTORE + WEBRTC JITSI ROOM)
+    // 8. GỌI THOẠI & GỌI VIDEO TRỰC TIẾP TRONG APP (P2P WEBRTC + FIRESTORE SIGNALING)
     // -------------------------------------------------------------------------
 
     suspend fun startCallSession(
@@ -622,6 +632,8 @@ object V7FeaturesRepository {
             calleeName = callee.displayName,
             callType = callType,
             status = "RINGING",
+            offerSdp = "",
+            answerSdp = "",
             timestamp = System.currentTimeMillis()
         )
         db.collection("call_sessions").document(callId)
@@ -636,6 +648,8 @@ object V7FeaturesRepository {
                     "calleeName" to item.calleeName,
                     "callType" to item.callType,
                     "status" to item.status,
+                    "offerSdp" to "",
+                    "answerSdp" to "",
                     "timestamp" to item.timestamp
                 )
             ).await()
@@ -667,6 +681,8 @@ object V7FeaturesRepository {
                         calleeName = doc.getString("calleeName").orEmpty(),
                         callType = doc.getString("callType") ?: "VOICE",
                         status = doc.getString("status") ?: "ENDED",
+                        offerSdp = doc.getString("offerSdp").orEmpty(),
+                        answerSdp = doc.getString("answerSdp").orEmpty(),
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
                 }.filter { it.status == "RINGING" && (now - it.timestamp) <= 65_000L }
@@ -696,10 +712,81 @@ object V7FeaturesRepository {
                             calleeName = doc.getString("calleeName").orEmpty(),
                             callType = doc.getString("callType") ?: "VOICE",
                             status = doc.getString("status") ?: "ENDED",
+                            offerSdp = doc.getString("offerSdp").orEmpty(),
+                            answerSdp = doc.getString("answerSdp").orEmpty(),
                             timestamp = doc.getLong("timestamp") ?: 0L
                         )
                     )
                 } else trySend(null)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun saveCallOfferSdp(callId: String, sdp: String) {
+        if (callId.isBlank() || sdp.isBlank()) return
+        runCatching {
+            db.collection("call_sessions").document(callId)
+                .set(mapOf("offerSdp" to sdp), SetOptions.merge())
+                .await()
+        }
+    }
+
+    suspend fun saveCallAnswerSdp(callId: String, sdp: String) {
+        if (callId.isBlank() || sdp.isBlank()) return
+        runCatching {
+            db.collection("call_sessions").document(callId)
+                .set(mapOf("answerSdp" to sdp, "status" to "ACCEPTED"), SetOptions.merge())
+                .await()
+        }
+    }
+
+    suspend fun addCallIceCandidate(
+        callId: String,
+        fromRole: String,
+        candidate: String,
+        sdpMid: String,
+        sdpMLineIndex: Int
+    ) {
+        if (callId.isBlank() || candidate.isBlank()) return
+        runCatching {
+            db.collection("call_sessions").document(callId)
+                .collection("candidates")
+                .add(
+                    mapOf(
+                        "fromRole" to fromRole,
+                        "candidate" to candidate,
+                        "sdpMid" to sdpMid,
+                        "sdpMLineIndex" to sdpMLineIndex,
+                        "timestamp" to System.currentTimeMillis()
+                    )
+                ).await()
+        }
+    }
+
+    fun observeRemoteIceCandidates(callId: String, remoteRole: String): Flow<List<CallIceCandidate>> = callbackFlow {
+        if (callId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = db.collection("call_sessions").document(callId)
+            .collection("candidates")
+            .whereEqualTo("fromRole", remoteRole)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap.documents.map { doc ->
+                    CallIceCandidate(
+                        id = doc.id,
+                        fromRole = doc.getString("fromRole").orEmpty(),
+                        candidate = doc.getString("candidate").orEmpty(),
+                        sdpMid = doc.getString("sdpMid").orEmpty(),
+                        sdpMLineIndex = (doc.getLong("sdpMLineIndex") ?: 0L).toInt()
+                    )
+                }.filter { it.candidate.isNotBlank() }
+                trySend(list)
             }
         awaitClose { reg.remove() }
     }
