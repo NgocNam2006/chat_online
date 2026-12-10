@@ -25,6 +25,7 @@ data class FanpageItem(
     val creatorName: String = "",
     val adminIds: List<String> = emptyList(),
     val followerIds: List<String> = emptyList(),
+    val boostedFollowers: Int = 0,
     val followingCount: Int = 0,
     val website: String = "",
     val phone: String = "",
@@ -45,6 +46,7 @@ data class FanpagePostItem(
     val extraImages: List<String> = emptyList(),
     val isSystemAvatarUpdate: Boolean = false,
     val likedBy: List<String> = emptyList(),
+    val boostedLikes: Int = 0,
     val commentCount: Int = 0,
     val shareCount: Int = 0,
     val isBoosted: Boolean = false,
@@ -132,6 +134,7 @@ object FanpageRepository {
                         creatorName = doc.getString("creatorName").orEmpty(),
                         adminIds = admins,
                         followerIds = followers,
+                        boostedFollowers = (doc.getLong("boostedFollowers") ?: 0L).toInt(),
                         followingCount = (doc.getLong("followingCount") ?: 0L).toInt(),
                         website = doc.getString("website").orEmpty(),
                         phone = doc.getString("phone").orEmpty(),
@@ -323,6 +326,7 @@ object FanpageRepository {
                         extraImages = extras,
                         isSystemAvatarUpdate = doc.getBoolean("isSystemAvatarUpdate") ?: false,
                         likedBy = likes,
+                        boostedLikes = (doc.getLong("boostedLikes") ?: 0L).toInt(),
                         commentCount = (doc.getLong("commentCount") ?: 0L).toInt(),
                         shareCount = (doc.getLong("shareCount") ?: 0L).toInt(),
                         isBoosted = doc.getBoolean("isBoosted") ?: false,
@@ -332,6 +336,74 @@ object FanpageRepository {
                 trySend(list)
             }
         awaitClose { reg.remove() }
+    }
+
+    fun observeAllPagePosts(): Flow<List<FanpagePostItem>> = callbackFlow {
+        val reg = db.collection("fanpage_posts")
+            .limit(160)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap.documents.map { doc ->
+                    @Suppress("UNCHECKED_CAST")
+                    val likes = (doc.get("likedBy") as? List<String>).orEmpty()
+                    @Suppress("UNCHECKED_CAST")
+                    val extras = (doc.get("extraImages") as? List<String>).orEmpty()
+                    FanpagePostItem(
+                        id = doc.id,
+                        pageId = doc.getString("pageId").orEmpty(),
+                        pageName = doc.getString("pageName") ?: "Trang",
+                        pageAvatar = doc.getString("pageAvatar")?.takeIf { it.isNotBlank() } ?: "🚩",
+                        authorId = doc.getString("authorId").orEmpty(),
+                        content = doc.getString("content").orEmpty(),
+                        imageUrl = doc.getString("imageUrl").orEmpty(),
+                        extraImages = extras,
+                        isSystemAvatarUpdate = doc.getBoolean("isSystemAvatarUpdate") ?: false,
+                        likedBy = likes,
+                        boostedLikes = (doc.getLong("boostedLikes") ?: 0L).toInt(),
+                        commentCount = (doc.getLong("commentCount") ?: 0L).toInt(),
+                        shareCount = (doc.getLong("shareCount") ?: 0L).toInt(),
+                        isBoosted = doc.getBoolean("isBoosted") ?: false,
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                }.sortedByDescending { it.timestamp }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun buffPageFollowers(pageId: String, amount: Int, isSetExact: Boolean): Result<Unit> = runCatching {
+        require(pageId.isNotBlank()) { "Chưa chọn Trang" }
+        require(amount >= 0) { "Số lượng không hợp lệ" }
+        val ref = db.collection("fanpages").document(pageId)
+        val snap = ref.get().await()
+        val realCount = ((snap.get("followerIds") as? List<*>)?.size ?: 0)
+        val currentBoost = (snap.getLong("boostedFollowers") ?: 0L).toInt()
+        val newBoost = if (isSetExact) (amount - realCount).coerceAtLeast(0) else (currentBoost + amount).coerceAtLeast(0)
+        ref.update("boostedFollowers", newBoost).await()
+    }
+
+    suspend fun buffPagePostLikes(postId: String, amount: Int, isSetExact: Boolean): Result<Unit> = runCatching {
+        require(postId.isNotBlank()) { "Chưa chọn bài viết của Trang" }
+        require(amount >= 0) { "Số lượng không hợp lệ" }
+        val ref = db.collection("fanpage_posts").document(postId)
+        val snap = ref.get().await()
+        val realLikes = ((snap.get("likedBy") as? List<*>)?.size ?: 0)
+        val currentBoost = (snap.getLong("boostedLikes") ?: 0L).toInt()
+        val newBoost = if (isSetExact) (amount - realLikes).coerceAtLeast(0) else (currentBoost + amount).coerceAtLeast(0)
+        ref.update("boostedLikes", newBoost).await()
+    }
+
+    suspend fun buffPagePostShares(postId: String, amount: Int, isSetExact: Boolean): Result<Unit> = runCatching {
+        require(postId.isNotBlank()) { "Chưa chọn bài viết của Trang" }
+        require(amount >= 0) { "Số lượng không hợp lệ" }
+        val ref = db.collection("fanpage_posts").document(postId)
+        val snap = ref.get().await()
+        val currentShares = (snap.getLong("shareCount") ?: 0L).toInt()
+        val newShares = if (isSetExact) amount else (currentShares + amount).coerceAtLeast(0)
+        ref.update("shareCount", newShares).await()
     }
 
     suspend fun createPagePost(

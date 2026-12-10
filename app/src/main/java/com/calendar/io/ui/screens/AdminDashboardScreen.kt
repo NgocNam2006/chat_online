@@ -26,13 +26,16 @@ import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
 import com.calendar.io.data.ContentReport
 import com.calendar.io.data.FanpageItem
+import com.calendar.io.data.FanpagePostItem
 import com.calendar.io.data.FanpageRepository
 import com.calendar.io.data.MaintenanceState
 import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.data.UserPresenceInfo
 import com.calendar.io.data.UserSocialMeta
+import com.calendar.io.data.UserWallet
 import com.calendar.io.data.VerificationRequestItem
+import com.calendar.io.data.WalletRepository
 import com.calendar.io.model.BuffRequest
 import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
@@ -66,7 +69,9 @@ fun AdminDashboardScreen(
     val reports by remember { SocialRepository.observeAllReports() }.collectAsState(initial = emptyList())
     val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
     val fanpages by remember { FanpageRepository.observeAllPages() }.collectAsState(initial = emptyList())
+    val pagePosts by remember { FanpageRepository.observeAllPagePosts() }.collectAsState(initial = emptyList())
     val verifyRequests by remember { FanpageRepository.observeAllVerificationRequests() }.collectAsState(initial = emptyList())
+    val walletsMap by remember { WalletRepository.observeAllWallets() }.collectAsState(initial = emptyMap())
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     val maintenanceState by storage.observeMaintenanceState().collectAsState(initial = MaintenanceState())
     val guestLoginEnabled by storage.observeGuestLoginEnabled().collectAsState(initial = true)
@@ -77,22 +82,27 @@ fun AdminDashboardScreen(
     val pendingBuffCount = remember(buffRequests) { buffRequests.count { it.status == "PENDING" } }
     val pendingReportsCount = remember(reports) { reports.count { it.status == "PENDING" } }
     val pendingVerifyCount = remember(verifyRequests) { verifyRequests.count { it.status == "PENDING" } }
+    val badDebtUserCount = remember(walletsMap) { walletsMap.values.count { it.isOverdueBadDebt() } }
 
     var announcementInput by remember(announcement) { mutableStateOf(announcement) }
     var maintenanceMsgInput by remember(maintenanceState.message) { mutableStateOf(maintenanceState.message) }
     var zaloInput by remember(savedZaloPhone) { mutableStateOf(savedZaloPhone) }
     var userSearchQuery by remember { mutableStateOf("") }
+    var onlyBadDebtFilter by remember { mutableStateOf(false) }
 
     var resetPasswordTarget by remember { mutableStateOf<UserAccount?>(null) }
     var newPasswordText by remember { mutableStateOf("") }
     var deleteUserTarget by remember { mutableStateOf<UserAccount?>(null) }
+    var walletManageTarget by remember { mutableStateOf<UserAccount?>(null) }
     var showClearChatConfirm by remember { mutableStateOf(false) }
 
-    val filteredUsers = remember(users, userSearchQuery) {
-        if (userSearchQuery.isBlank()) users
-        else users.filter {
-            it.displayName.contains(userSearchQuery, ignoreCase = true) ||
-                it.username.contains(userSearchQuery, ignoreCase = true)
+    val filteredUsers = remember(users, userSearchQuery, onlyBadDebtFilter, walletsMap) {
+        users.filter { u ->
+            val matchQuery = userSearchQuery.isBlank() ||
+                u.displayName.contains(userSearchQuery, ignoreCase = true) ||
+                u.username.contains(userSearchQuery, ignoreCase = true)
+            val matchDebt = !onlyBadDebtFilter || (walletsMap[u.id]?.isOverdueBadDebt() == true)
+            matchQuery && matchDebt
         }
     }
 
@@ -116,6 +126,8 @@ fun AdminDashboardScreen(
                 currentUser = currentUser,
                 users = users,
                 posts = posts,
+                fanpages = fanpages,
+                pagePosts = pagePosts,
                 buffRequests = buffRequests,
                 modifier = Modifier
                     .weight(1f)
@@ -547,6 +559,31 @@ fun AdminDashboardScreen(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (canAccessBuffTab) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !onlyBadDebtFilter,
+                            onClick = { onlyBadDebtFilter = false },
+                            label = { Text("Tất cả (${users.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                        )
+                        FilterChip(
+                            selected = onlyBadDebtFilter,
+                            onClick = { onlyBadDebtFilter = true },
+                            leadingIcon = {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = DangerRed, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    "Nợ xấu ($badDebtUserCount)",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (badDebtUserCount > 0) DangerRed else LocalContentColor.current
+                                )
+                            }
+                        )
+                    }
+                }
             }
         }
 
@@ -558,6 +595,8 @@ fun AdminDashboardScreen(
             val isMe = user.id == currentUser.id
             val totalFol = user.followerIds.size + user.boostedFollowers
             val isVerified = userMetaMap[user.id]?.isVerified == true
+            val userWallet = walletsMap[user.id] ?: UserWallet(userId = user.id)
+            val isBadDebt = userWallet.isOverdueBadDebt()
             val presence = remember(user.id, user.lastActive, user.isBanned) {
                 UserPresenceInfo(
                     userId = user.id,
@@ -629,43 +668,92 @@ fun AdminDashboardScreen(
                                 fontSize = 12.sp,
                                 color = if (user.isBanned || user.isChatBanned) DangerRed else Color(0xFF64748B)
                             )
+                            // Thông tin ví & cảnh báo Nợ xấu (CHỈ hiển thị trong Control Panel cho Admin & CTV)
+                            Text(
+                                text = "💰 Ví: ${WalletRepository.formatVnd(userWallet.balanceVnd)}" +
+                                    if (userWallet.debtVnd > 0L) " • Nợ: ${WalletRepository.formatVnd(userWallet.debtVnd)}" else "",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (userWallet.debtVnd > 0L) AmberAccent else EmeraldPrimary
+                            )
+                            if (isBadDebt && canAccessBuffTab) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = DangerRed.copy(alpha = 0.15f)
+                                ) {
+                                    Text(
+                                        text = "⚠️ NỢ XẤU • Trễ hạn ${userWallet.overdueDays()} ngày • Nợ ${WalletRepository.formatVnd(userWallet.debtVnd)}",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = DangerRed,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                             OnlineStatusPill(presence = presence)
                         }
                     }
 
                     if (isFullAdmin) {
-                        OutlinedButton(
-                            onClick = {
-                                val nextVerified = !isVerified
-                                scope.launch {
-                                    SocialRepository.setUserVerified(user.id, nextVerified)
-                                        .onSuccess {
-                                            Toast.makeText(
-                                                context,
-                                                if (nextVerified) "Đã cấp Tích xanh cho ${user.displayName}!"
-                                                else "Đã gỡ Tích xanh của ${user.displayName}",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = null,
-                                tint = if (isVerified) Color(0xFF64748B) else Color(0xFF1D9BF0),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isVerified) "Gỡ Tích xanh xác minh" else "Cấp Tích xanh xác minh",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isVerified) Color(0xFF64748B) else Color(0xFF1D9BF0)
-                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val nextVerified = !isVerified
+                                    scope.launch {
+                                        SocialRepository.setUserVerified(user.id, nextVerified)
+                                            .onSuccess {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (nextVerified) "Đã cấp Tích xanh cho ${user.displayName}!"
+                                                    else "Đã gỡ Tích xanh của ${user.displayName}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Verified,
+                                    contentDescription = null,
+                                    tint = if (isVerified) Color(0xFF64748B) else Color(0xFF1D9BF0),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isVerified) "Gỡ tick xanh" else "Cấp tick xanh",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isVerified) Color(0xFF64748B) else Color(0xFF1D9BF0)
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { walletManageTarget = user },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = EmeraldPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Ví tiền (+/-)",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldPrimary
+                                )
+                            }
                         }
                     }
 
@@ -886,6 +974,160 @@ fun AdminDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearChatConfirm = false }) { Text("Hủy") }
+            }
+        )
+    }
+
+    val walletTarget = walletManageTarget
+    if (isFullAdmin && walletTarget != null) {
+        val targetWallet = walletsMap[walletTarget.id] ?: UserWallet(userId = walletTarget.id)
+        var isCreditMode by remember(walletTarget.id) { mutableStateOf(true) }
+        var amountText by remember(walletTarget.id) { mutableStateOf("100000") }
+        var noteText by remember(walletTarget.id) { mutableStateOf("Nạp tiền qua Zalo Admin") }
+        var isWorking by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isWorking) walletManageTarget = null },
+            icon = {
+                Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(30.dp))
+            },
+            title = {
+                Text("Quản lý ví: ${walletTarget.displayName}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                "Số dư hiện tại: ${WalletRepository.formatVnd(targetWallet.balanceVnd)}",
+                                fontWeight = FontWeight.ExtraBold,
+                                color = EmeraldPrimary,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                "Dư nợ trả góp: ${WalletRepository.formatVnd(targetWallet.debtVnd)}" +
+                                    if (targetWallet.isOverdueBadDebt()) " (⚠️ NỢ XẤU - Trễ ${targetWallet.overdueDays()} ngày)" else "",
+                                fontWeight = FontWeight.Bold,
+                                color = if (targetWallet.debtVnd > 0L) DangerRed else Color(0xFF64748B),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilterChip(
+                            selected = isCreditMode,
+                            onClick = {
+                                isCreditMode = true
+                                noteText = "Nạp tiền qua Zalo Admin"
+                            },
+                            label = { Text("➕ Cộng tiền", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = !isCreditMode,
+                            onClick = {
+                                isCreditMode = false
+                                noteText = "Admin điều chỉnh trừ tiền"
+                            },
+                            label = { Text("➖ Trừ tiền", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { raw -> amountText = raw.filter { it.isDigit() }.take(10) },
+                        label = { Text("Số tiền (VNĐ)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("50000", "100000", "200000", "500000").forEach { preset ->
+                            AssistChip(
+                                onClick = { amountText = preset },
+                                label = { Text("${preset.toInt() / 1000}k", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        label = { Text("Ghi chú giao dịch") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (targetWallet.debtVnd > 0L) {
+                        OutlinedButton(
+                            enabled = !isWorking,
+                            onClick = {
+                                isWorking = true
+                                scope.launch {
+                                    WalletRepository.adminClearUserDebt(
+                                        targetUserId = walletTarget.id,
+                                        adminName = currentUser.displayName
+                                    ).onSuccess {
+                                        Toast.makeText(context, "Đã tất toán nợ & gỡ trạng thái Nợ xấu cho ${walletTarget.displayName}!", Toast.LENGTH_LONG).show()
+                                        walletManageTarget = null
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Lỗi xóa nợ", Toast.LENGTH_SHORT).show()
+                                    }
+                                    isWorking = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Xác nhận tất toán nợ & Gỡ nợ xấu", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FacebookBlue)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isWorking && (amountText.toLongOrNull() ?: 0L) > 0L,
+                    onClick = {
+                        val amt = amountText.toLongOrNull() ?: 0L
+                        val delta = if (isCreditMode) amt else -amt
+                        isWorking = true
+                        scope.launch {
+                            WalletRepository.adminAdjustBalance(
+                                targetUserId = walletTarget.id,
+                                deltaVnd = delta,
+                                note = noteText,
+                                adminName = currentUser.displayName
+                            ).onSuccess {
+                                Toast.makeText(
+                                    context,
+                                    if (isCreditMode) "Đã cộng +${WalletRepository.formatVnd(amt)} cho ${walletTarget.displayName}!"
+                                    else "Đã trừ -${WalletRepository.formatVnd(amt)} của ${walletTarget.displayName}!",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                walletManageTarget = null
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Lỗi điều chỉnh ví", Toast.LENGTH_SHORT).show()
+                            }
+                            isWorking = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isCreditMode) EmeraldPrimary else DangerRed)
+                ) {
+                    Text(if (isWorking) "Đang lưu..." else if (isCreditMode) "Cộng tiền" else "Trừ tiền", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isWorking, onClick = { walletManageTarget = null }) { Text("Đóng") }
             }
         )
     }
@@ -1438,7 +1680,7 @@ private fun AdminVerificationTabPane(
                                         VerifiedBadgeIcon(isVerified = p.isVerified, size = 14.dp)
                                     }
                                     Text(
-                                        text = "${p.category} • ${p.followerIds.size} người theo dõi",
+                                        text = "${p.category} • ${p.followerIds.size + p.boostedFollowers} người theo dõi",
                                         fontSize = 11.sp,
                                         color = Color(0xFF64748B),
                                         maxLines = 1,
@@ -1741,6 +1983,8 @@ private fun AdminBuffTabPane(
     currentUser: UserAccount,
     users: List<UserAccount>,
     posts: List<SocialPost>,
+    fanpages: List<FanpageItem>,
+    pagePosts: List<FanpagePostItem>,
     buffRequests: List<BuffRequest>,
     modifier: Modifier = Modifier
 ) {
@@ -1756,11 +2000,18 @@ private fun AdminBuffTabPane(
         else buffRequests.filter { it.requesterId == currentUser.id }
     }
 
-    var buffType by remember { mutableIntStateOf(0) }
+    // 0: Người dùng | 1: Trang
+    var targetScope by remember { mutableIntStateOf(0) }
+    // 0: Follow | 1: Like bài | 2: Share bài (khi targetScope == 1 sẽ map sang buffType 3, 4, 5)
+    var buffActionIndex by remember { mutableIntStateOf(0) }
+    val effectiveBuffType = if (targetScope == 0) buffActionIndex else (buffActionIndex + 3)
+
     var isSetExact by remember { mutableStateOf(false) }
     var amountInput by remember { mutableStateOf("100") }
     var selectedUserId by remember { mutableStateOf("") }
     var selectedPostId by remember { mutableStateOf("") }
+    var selectedPageId by remember { mutableStateOf("") }
+    var selectedPagePostId by remember { mutableStateOf("") }
     var searchFilter by remember { mutableStateOf("") }
     var isProcessing by remember { mutableStateOf(false) }
 
@@ -1776,6 +2027,18 @@ private fun AdminBuffTabPane(
         }
     }
 
+    LaunchedEffect(fanpages) {
+        if (selectedPageId.isBlank() && fanpages.isNotEmpty()) {
+            selectedPageId = fanpages.first().id
+        }
+    }
+
+    LaunchedEffect(pagePosts) {
+        if (selectedPagePostId.isBlank() && pagePosts.isNotEmpty()) {
+            selectedPagePostId = pagePosts.first().id
+        }
+    }
+
     val filteredUsers = remember(users, searchFilter) {
         if (searchFilter.isBlank()) users
         else users.filter {
@@ -1788,6 +2051,22 @@ private fun AdminBuffTabPane(
         if (searchFilter.isBlank()) posts
         else posts.filter {
             it.authorName.contains(searchFilter, ignoreCase = true) ||
+                it.content.contains(searchFilter, ignoreCase = true)
+        }
+    }
+
+    val filteredPages = remember(fanpages, searchFilter) {
+        if (searchFilter.isBlank()) fanpages
+        else fanpages.filter {
+            it.name.contains(searchFilter, ignoreCase = true) ||
+                it.category.contains(searchFilter, ignoreCase = true)
+        }
+    }
+
+    val filteredPagePosts = remember(pagePosts, searchFilter) {
+        if (searchFilter.isBlank()) pagePosts
+        else pagePosts.filter {
+            it.pageName.contains(searchFilter, ignoreCase = true) ||
                 it.content.contains(searchFilter, ignoreCase = true)
         }
     }
@@ -1940,26 +2219,47 @@ private fun AdminBuffTabPane(
                             }
                         }
 
+                        // Chọn đối tượng Buff: Người dùng hoặc Trang
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = targetScope == 0,
+                                onClick = { targetScope = 0 },
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Cho Người dùng", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = targetScope == 1,
+                                onClick = { targetScope = 1 },
+                                leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Cho Trang (${fanpages.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             FilterChip(
-                                selected = buffType == 0,
-                                onClick = { buffType = 0 },
-                                label = { Text("Theo dõi", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                selected = buffActionIndex == 0,
+                                onClick = { buffActionIndex = 0 },
+                                label = { Text(if (targetScope == 1) "Follow Trang" else "Theo dõi", fontWeight = FontWeight.Bold, fontSize = 11.5.sp) },
                                 modifier = Modifier.weight(1f)
                             )
                             FilterChip(
-                                selected = buffType == 1,
-                                onClick = { buffType = 1 },
-                                label = { Text("Like bài", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                selected = buffActionIndex == 1,
+                                onClick = { buffActionIndex = 1 },
+                                label = { Text("Like bài", fontWeight = FontWeight.Bold, fontSize = 11.5.sp) },
                                 modifier = Modifier.weight(1f)
                             )
                             FilterChip(
-                                selected = buffType == 2,
-                                onClick = { buffType = 2 },
-                                label = { Text("Share bài", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                selected = buffActionIndex == 2,
+                                onClick = { buffActionIndex = 2 },
+                                label = { Text("Share bài", fontWeight = FontWeight.Bold, fontSize = 11.5.sp) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -2021,22 +2321,33 @@ private fun AdminBuffTabPane(
                                     Toast.makeText(context, "Vui lòng nhập số hợp lệ!", Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
-                                if (buffType == 0 && selectedUserId.isBlank()) {
-                                    Toast.makeText(context, "Chưa chọn tài khoản!", Toast.LENGTH_SHORT).show()
-                                    return@Button
+                                val targetId = when (effectiveBuffType) {
+                                    0 -> selectedUserId
+                                    1, 2 -> selectedPostId
+                                    3 -> selectedPageId
+                                    else -> selectedPagePostId
                                 }
-                                if (buffType != 0 && selectedPostId.isBlank()) {
-                                    Toast.makeText(context, "Chưa chọn bài viết!", Toast.LENGTH_SHORT).show()
+                                if (targetId.isBlank()) {
+                                    val missingMsg = when (effectiveBuffType) {
+                                        0 -> "Chưa chọn tài khoản!"
+                                        1, 2 -> "Chưa chọn bài viết người dùng!"
+                                        3 -> "Chưa chọn Trang!"
+                                        else -> "Chưa chọn bài viết của Trang!"
+                                    }
+                                    Toast.makeText(context, missingMsg, Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
 
                                 isProcessing = true
                                 scope.launch {
                                     if (isFullAdmin) {
-                                        val res = when (buffType) {
-                                            0 -> storage.adminBuffFollowersOnline(selectedUserId, num, isSetExact)
-                                            1 -> storage.adminBuffPostLikesOnline(selectedPostId, num, isSetExact)
-                                            else -> storage.adminBuffPostSharesOnline(selectedPostId, num, isSetExact)
+                                        val res = when (effectiveBuffType) {
+                                            0 -> storage.adminBuffFollowersOnline(targetId, num, isSetExact)
+                                            1 -> storage.adminBuffPostLikesOnline(targetId, num, isSetExact)
+                                            2 -> storage.adminBuffPostSharesOnline(targetId, num, isSetExact)
+                                            3 -> FanpageRepository.buffPageFollowers(targetId, num, isSetExact)
+                                            4 -> FanpageRepository.buffPagePostLikes(targetId, num, isSetExact)
+                                            else -> FanpageRepository.buffPagePostShares(targetId, num, isSetExact)
                                         }
                                         isProcessing = false
                                         res.onSuccess {
@@ -2045,21 +2356,34 @@ private fun AdminBuffTabPane(
                                             Toast.makeText(context, err.message ?: "Lỗi thực hiện buff", Toast.LENGTH_SHORT).show()
                                         }
                                     } else {
-                                        val targetId = if (buffType == 0) selectedUserId else selectedPostId
-                                        val targetLabel = if (buffType == 0) {
-                                            val u = users.find { it.id == selectedUserId }
-                                            if (u != null) "${u.displayName} (@${u.username})" else selectedUserId
-                                        } else {
-                                            val p = posts.find { it.id == selectedPostId }
-                                            if (p != null) {
-                                                val preview = p.content.ifBlank { "[Bài viết hình ảnh]" }.take(35)
-                                                "Bài của ${p.authorName}: $preview"
-                                            } else selectedPostId
+                                        val targetLabel = when (effectiveBuffType) {
+                                            0 -> {
+                                                val u = users.find { it.id == targetId }
+                                                if (u != null) "${u.displayName} (@${u.username})" else targetId
+                                            }
+                                            1, 2 -> {
+                                                val p = posts.find { it.id == targetId }
+                                                if (p != null) {
+                                                    val preview = p.content.ifBlank { "[Bài viết hình ảnh]" }.take(35)
+                                                    "Bài của ${p.authorName}: $preview"
+                                                } else targetId
+                                            }
+                                            3 -> {
+                                                val pg = fanpages.find { it.id == targetId }
+                                                if (pg != null) "Trang ${pg.name}" else targetId
+                                            }
+                                            else -> {
+                                                val pp = pagePosts.find { it.id == targetId }
+                                                if (pp != null) {
+                                                    val preview = pp.content.ifBlank { "[Bài viết Trang]" }.take(35)
+                                                    "Bài Trang ${pp.pageName}: $preview"
+                                                } else targetId
+                                            }
                                         }
 
                                         val res = storage.submitBuffRequestByCtvOnline(
                                             requester = currentUser,
-                                            buffType = buffType,
+                                            buffType = effectiveBuffType,
                                             isSetExact = isSetExact,
                                             amount = num,
                                             targetId = targetId,
@@ -2112,8 +2436,12 @@ private fun AdminBuffTabPane(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (buffType == 0) "Chọn tài khoản nhận Theo dõi (${filteredUsers.size})"
-                            else "Chọn bài viết nhận Buff (${filteredPosts.size})",
+                            text = when (effectiveBuffType) {
+                                0 -> "Chọn tài khoản nhận Theo dõi (${filteredUsers.size})"
+                                1, 2 -> "Chọn bài viết Người dùng nhận Buff (${filteredPosts.size})"
+                                3 -> "Chọn Trang nhận Theo dõi (${filteredPages.size})"
+                                else -> "Chọn bài viết của Trang nhận Buff (${filteredPagePosts.size})"
+                            },
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface
@@ -2123,7 +2451,14 @@ private fun AdminBuffTabPane(
                             value = searchFilter,
                             onValueChange = { searchFilter = it },
                             placeholder = {
-                                Text(if (buffType == 0) "Tìm tên hoặc @username..." else "Tìm tác giả hoặc nội dung bài...")
+                                Text(
+                                    when (effectiveBuffType) {
+                                        0 -> "Tìm tên hoặc @username..."
+                                        1, 2 -> "Tìm tác giả hoặc nội dung bài..."
+                                        3 -> "Tìm tên Trang hoặc danh mục..."
+                                        else -> "Tìm tên Trang hoặc nội dung bài..."
+                                    }
+                                )
                             },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             singleLine = true,
@@ -2134,79 +2469,166 @@ private fun AdminBuffTabPane(
                 }
             }
 
-            if (buffType == 0) {
-                items(
-                    count = filteredUsers.size,
-                    key = { idx -> "buff_u_${idx}_${filteredUsers[idx].id}" }
-                ) { idx ->
-                    val u = filteredUsers[idx]
-                    val totalFol = u.followerIds.size + u.boostedFollowers
-                    val isChosen = u.id == selectedUserId
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
-                        shadowElevation = 1.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedUserId = u.id }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+            when (effectiveBuffType) {
+                0 -> {
+                    items(
+                        count = filteredUsers.size,
+                        key = { idx -> "buff_u_${idx}_${filteredUsers[idx].id}" }
+                    ) { idx ->
+                        val u = filteredUsers[idx]
+                        val totalFol = u.followerIds.size + u.boostedFollowers
+                        val isChosen = u.id == selectedUserId
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedUserId = u.id }
                         ) {
-                            UserAvatarView(avatarData = u.avatarUrl, size = 38.dp, emojiFontSize = 16.sp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text("@${u.username}", fontSize = 12.sp, color = Color(0xFF64748B))
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                UserAvatarView(avatarData = u.avatarUrl, size = 38.dp, emojiFontSize = 16.sp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text("@${u.username}", fontSize = 12.sp, color = Color(0xFF64748B))
+                                }
+                                Text(
+                                    text = "$totalFol theo dõi",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IndigoPrimary
+                                )
                             }
-                            Text(
-                                text = "$totalFol theo dõi",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = IndigoPrimary
-                            )
                         }
                     }
                 }
-            } else {
-                items(
-                    count = filteredPosts.size,
-                    key = { idx -> "buff_p_${idx}_${filteredPosts[idx].id}" }
-                ) { idx ->
-                    val p = filteredPosts[idx]
-                    val totalLikes = p.likedBy.size + p.boostedLikes
-                    val isChosen = p.id == selectedPostId
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
-                        shadowElevation = 1.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedPostId = p.id }
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(p.authorName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+
+                1, 2 -> {
+                    items(
+                        count = filteredPosts.size,
+                        key = { idx -> "buff_p_${idx}_${filteredPosts[idx].id}" }
+                    ) { idx ->
+                        val p = filteredPosts[idx]
+                        val totalLikes = p.likedBy.size + p.boostedLikes
+                        val isChosen = p.id == selectedPostId
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isChosen) IndigoPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedPostId = p.id }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(p.authorName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(
+                                        text = "👍 $totalLikes • 🔁 ${p.shareCount}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldPrimary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "👍 $totalLikes • 🔁 ${p.shareCount}",
+                                    text = p.content.ifBlank { "[Bài viết hình ảnh]" },
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EmeraldPrimary
+                                    color = Color(0xFF475569),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = p.content.ifBlank { "[Bài viết hình ảnh]" },
-                                fontSize = 12.sp,
-                                color = Color(0xFF475569),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        }
+                    }
+                }
+
+                3 -> {
+                    items(
+                        count = filteredPages.size,
+                        key = { idx -> "buff_pg_${idx}_${filteredPages[idx].id}" }
+                    ) { idx ->
+                        val pg = filteredPages[idx]
+                        val totalFol = pg.followerIds.size + pg.boostedFollowers
+                        val isChosen = pg.id == selectedPageId
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isChosen) FacebookBlue.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedPageId = pg.id }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                UserAvatarView(avatarData = pg.avatarUrl, size = 40.dp, emojiFontSize = 18.sp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(pg.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        VerifiedBadgeIcon(isVerified = pg.isVerified, size = 14.dp)
+                                    }
+                                    Text(pg.category, fontSize = 12.sp, color = Color(0xFF64748B))
+                                }
+                                Text(
+                                    text = "$totalFol theo dõi",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = FacebookBlue
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    items(
+                        count = filteredPagePosts.size,
+                        key = { idx -> "buff_pp_${idx}_${filteredPagePosts[idx].id}" }
+                    ) { idx ->
+                        val pp = filteredPagePosts[idx]
+                        val totalLikes = pp.likedBy.size + pp.boostedLikes
+                        val isChosen = pp.id == selectedPagePostId
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isChosen) FacebookBlue.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedPagePostId = pp.id }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Trang: ${pp.pageName}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(
+                                        text = "👍 $totalLikes • 🔁 ${pp.shareCount}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldPrimary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = pp.content.ifBlank { "[Bài viết hình ảnh Trang]" },
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF475569),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -2226,8 +2648,12 @@ private fun BuffRequestItemCard(
     var isBusy by remember { mutableStateOf(false) }
 
     val typeName = when (req.buffType) {
-        0 -> "Theo dõi"
-        1 -> "Like bài viết"
+        0 -> "Theo dõi (User)"
+        1 -> "Like bài viết (User)"
+        2 -> "Share bài viết (User)"
+        3 -> "Theo dõi (Trang)"
+        4 -> "Like bài viết (Trang)"
+        5 -> "Share bài viết (Trang)"
         else -> "Share bài viết"
     }
     val modePrefix = if (req.isSetExact) "Đặt trực tiếp =" else "Cộng thêm +"

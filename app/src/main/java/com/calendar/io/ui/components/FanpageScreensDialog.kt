@@ -321,7 +321,7 @@ fun FanpagesHubDialog(
                                             }
                                             Text(p.category, fontSize = 12.sp, color = Color(0xFF65676B))
                                             Text(
-                                                "${p.followerIds.size} người theo dõi",
+                                                "${p.followerIds.size + p.boostedFollowers} người theo dõi",
                                                 fontSize = 11.sp,
                                                 color = Color(0xFF65676B),
                                                 fontWeight = FontWeight.Medium
@@ -827,7 +827,7 @@ private fun FacebookStyleFanpageDetailPage(
                                     Text(
                                         text = buildAnnotatedString {
                                             withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)) {
-                                                append("${page.followerIds.size}")
+                                                append("${page.followerIds.size + page.boostedFollowers}")
                                             }
                                             append(" người theo dõi  ·  ")
                                             withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)) {
@@ -1521,7 +1521,7 @@ private fun FacebookStyleFanpageDetailPage(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("• Hạng mục: ${page.category}", fontSize = 13.sp)
-                    Text("• Người theo dõi: ${page.followerIds.size}", fontSize = 13.sp)
+                    Text("• Người theo dõi: ${page.followerIds.size + page.boostedFollowers}", fontSize = 13.sp)
                     Text(
                         text = if (pageReviews.isEmpty()) "• Đánh giá: Chưa đánh giá (0 lượt)" else String.format(Locale.US, "• Đánh giá: %.1f ★ (%d lượt)", avgRating, pageReviews.size),
                         fontSize = 13.sp
@@ -2107,8 +2107,9 @@ private fun FanpagePostCard(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
+                    val totalLikes = post.likedBy.size + post.boostedLikes
                     Text(
-                        text = if (post.likedBy.isNotEmpty()) "👍 ${post.likedBy.size}" else "",
+                        text = if (totalLikes > 0) "👍 $totalLikes" else "",
                         fontSize = 12.sp,
                         color = Color(0xFF65676B)
                     )
@@ -2253,6 +2254,9 @@ private fun CreatePageAdDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val wallet by remember(currentUser.id) { WalletRepository.observeWallet(currentUser.id) }
+        .collectAsState(initial = UserWallet(userId = currentUser.id))
+    val isMoneyRestricted = wallet.isMoneyRestricted()
 
     var objective by remember { mutableStateOf(initialObjective) }
     var headline by remember { mutableStateOf(boostPost?.pageName?.let { "Khám phá $it ngay hôm nay!" } ?: "Ghé thăm ${page.name}") }
@@ -2272,6 +2276,8 @@ private fun CreatePageAdDialog(
     var targetGender by remember { mutableStateOf("Tất cả") }
     var dailyBudget by remember { mutableIntStateOf(50_000) }
     var durationDays by remember { mutableIntStateOf(5) }
+    var useInstallment by remember { mutableStateOf(false) }
+    var installmentTermDays by remember { mutableIntStateOf(7) }
     var isLaunching by remember { mutableStateOf(false) }
 
     val adImgPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -2285,7 +2291,7 @@ private fun CreatePageAdDialog(
 
     val minReach = (dailyBudget / 45).coerceAtLeast(350)
     val maxReach = (dailyBudget / 18).coerceAtLeast(1100)
-    val totalCost = dailyBudget * durationDays
+    val totalCost = dailyBudget.toLong() * durationDays.toLong()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2324,6 +2330,26 @@ private fun CreatePageAdDialog(
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp)
                 ) {
+                    if (isMoneyRestricted) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DangerRed.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = DangerRed, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Tài khoản đang bị tạm thời hạn chế tạo quảng cáo do trễ hạn thanh toán trả góp quá 1 ngày. Vui lòng vào Menu (≡) → Đơn hàng và thanh toán để trả đủ ${WalletRepository.formatVnd(wallet.debtVnd)}.",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DangerRed
+                                )
+                            }
+                        }
+                    }
+
                     // 1. Mục tiêu
                     Text("1. Mục tiêu quảng cáo", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                     val objectives = listOf(
@@ -2409,7 +2435,7 @@ private fun CreatePageAdDialog(
                     }
 
                     // 4. Ngân sách & Thời lượng
-                    Text("4. Ngân sách & Thời gian chạy", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                    Text("4. Ngân sách & Thanh toán", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -2442,11 +2468,87 @@ private fun CreatePageAdDialog(
                                 fontSize = 12.5.sp,
                                 color = EmeraldPrimary
                             )
-                            Text(
-                                text = "Tổng ngân sách dự kiến: ${formatVndDot(totalCost)} (chế độ quảng cáo nội bộ miễn phí)",
-                                fontSize = 11.5.sp,
-                                color = Color(0xFF65676B)
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Tổng chi phí:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(
+                                    WalletRepository.formatVnd(totalCost),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 15.sp,
+                                    color = FacebookBlue
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Số dư ví hiện tại:", fontSize = 12.sp, color = Color(0xFF65676B))
+                                Text(
+                                    WalletRepository.formatVnd(wallet.balanceVnd),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = if (wallet.balanceVnd >= totalCost) EmeraldPrimary else DangerRed
+                                )
+                            }
+                            if (wallet.debtVnd > 0L) {
+                                Text(
+                                    text = "Dư nợ trả góp hiện tại: ${WalletRepository.formatVnd(wallet.debtVnd)}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AmberAccent
+                                )
+                            }
+
+                            HorizontalDivider()
+                            Text("Phương thức thanh toán:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                FilterChip(
+                                    selected = !useInstallment,
+                                    onClick = { useInstallment = false },
+                                    label = { Text("Trừ trực tiếp ví", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilterChip(
+                                    selected = useInstallment,
+                                    onClick = { useInstallment = true },
+                                    label = { Text("Ghi nợ trả góp", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            if (useInstallment) {
+                                Text("Chọn kỳ hạn trả góp:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf(3, 7, 14, 30).forEach { days ->
+                                        FilterChip(
+                                            selected = installmentTermDays == days,
+                                            onClick = { installmentTermDays = days },
+                                            label = { Text("${days}d", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = AmberAccent.copy(alpha = 0.14f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Khoản ${WalletRepository.formatVnd(totalCost)} sẽ được ghi nợ (kỳ hạn $installmentTermDays ngày). Nếu trễ thanh toán quá 1 ngày sau kỳ hạn, các tính năng liên quan đến tiền sẽ tạm thời bị hạn chế cho đến khi trả đủ nợ.",
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF92400E),
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            } else if (wallet.balanceVnd < totalCost) {
+                                Text(
+                                    text = "Số dư ví chưa đủ. Bạn có thể chọn \"Ghi nợ trả góp\" hoặc liên hệ Zalo Admin trong mục Đơn hàng và thanh toán để nạp thêm!",
+                                    fontSize = 11.5.sp,
+                                    color = DangerRed
+                                )
+                            }
                         }
                     }
 
@@ -2472,10 +2574,27 @@ private fun CreatePageAdDialog(
 
                 Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
                     Button(
-                        enabled = !isLaunching && (headline.isNotBlank() || bodyText.isNotBlank()),
+                        enabled = !isMoneyRestricted && !isLaunching && (headline.isNotBlank() || bodyText.isNotBlank()),
                         onClick = {
                             isLaunching = true
                             scope.launch {
+                                val chargeRes = WalletRepository.chargePageAdCampaign(
+                                    user = currentUser,
+                                    page = page,
+                                    totalCostVnd = totalCost,
+                                    useInstallment = useInstallment,
+                                    installmentTermDays = installmentTermDays
+                                )
+                                if (chargeRes.isFailure) {
+                                    isLaunching = false
+                                    Toast.makeText(
+                                        context,
+                                        chargeRes.exceptionOrNull()?.message ?: "Không thể thanh toán quảng cáo",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    return@launch
+                                }
+
                                 FanpageRepository.createPageAd(
                                     page = page,
                                     creatorId = currentUser.id,
@@ -2492,6 +2611,15 @@ private fun CreatePageAdDialog(
                                     boostedPostId = boostPost?.id.orEmpty()
                                 ).onSuccess {
                                     isLaunching = false
+                                    Toast.makeText(
+                                        context,
+                                        if (useInstallment) {
+                                            "Đã ghi nợ ${WalletRepository.formatVnd(totalCost)} ($installmentTermDays ngày) & khởi chạy quảng cáo!"
+                                        } else {
+                                            "Đã trừ ${WalletRepository.formatVnd(totalCost)} & khởi chạy quảng cáo!"
+                                        },
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                     onCreated()
                                 }.onFailure { err ->
                                     isLaunching = false
@@ -2499,7 +2627,7 @@ private fun CreatePageAdDialog(
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
+                        colors = ButtonDefaults.buttonColors(containerColor = if (useInstallment) IndigoPrimary else FacebookBlue),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2508,7 +2636,15 @@ private fun CreatePageAdDialog(
                     ) {
                         Icon(Icons.Default.Campaign, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isLaunching) "Đang khởi chạy..." else "Quảng cáo ngay", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        Text(
+                            text = when {
+                                isLaunching -> "Đang xử lý thanh toán..."
+                                useInstallment -> "Ghi nợ ${WalletRepository.formatVnd(totalCost)} & Quảng cáo ngay"
+                                else -> "Trừ ${WalletRepository.formatVnd(totalCost)} & Quảng cáo ngay"
+                            },
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp
+                        )
                     }
                 }
             }

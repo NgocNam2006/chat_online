@@ -46,6 +46,7 @@ import com.calendar.io.data.V7FeaturesRepository
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.FanpagesHubDialog
+import com.calendar.io.ui.components.OrdersAndPaymentsDialog
 import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
@@ -299,6 +300,7 @@ fun MainAppScaffold(
 
     var showReelsDialog by remember { mutableStateOf(false) }
     var showFanpagesDialog by remember { mutableStateOf(false) }
+    var showOrdersPaymentsDialog by remember { mutableStateOf(false) }
     var viewingPostId by remember { mutableStateOf<String?>(null) }
     var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = viewingProfileUserId != null) {
@@ -507,6 +509,16 @@ fun MainAppScaffold(
                                 onClick = {
                                     showHeaderMenu = false
                                     showFanpagesDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Đơn hàng và thanh toán", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = EmeraldPrimary)
+                                },
+                                onClick = {
+                                    showHeaderMenu = false
+                                    showOrdersPaymentsDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -954,6 +966,16 @@ fun MainAppScaffold(
                 if (idx >= 0) selectedTabIndex = idx
             },
             onDismiss = { showFanpagesDialog = false }
+        )
+    }
+
+    if (showOrdersPaymentsDialog) {
+        OrdersAndPaymentsDialog(
+            storage = storage,
+            currentUser = liveSelf,
+            allUsers = allUsers,
+            allSocialPosts = allSocialPosts,
+            onDismiss = { showOrdersPaymentsDialog = false }
         )
     }
 

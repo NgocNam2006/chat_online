@@ -1,5 +1,7 @@
 package com.calendar.io.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -20,7 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,6 +38,7 @@ import com.calendar.io.data.UserSecurityMeta
 import com.calendar.io.model.UserAccount
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.IndigoPrimary
+import com.calendar.io.util.TotpHelper
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -199,7 +204,12 @@ fun SecurityCenterScreen(
 
                     SecurityMenuItemRow(
                         title = "Xác thực 2 yếu tố",
-                        subtitle = if (securityMeta.twoFactorEnabled) "Đang bật • Gửi mã qua Gmail" else "Đang tắt",
+                        subtitle = when {
+                            securityMeta.authenticatorEnabled && securityMeta.twoFactorEnabled -> "Đang bật • Google Authenticator & Gmail"
+                            securityMeta.authenticatorEnabled -> "Đang bật • Ứng dụng Google Authenticator"
+                            securityMeta.twoFactorEnabled -> "Đang bật • Gửi mã qua Gmail"
+                            else -> "Đang tắt"
+                        },
                         onClick = { showTwoFactorDialog = true }
                     )
                     HorizontalDivider(color = SecurityCardBorder, thickness = 0.8.dp)
@@ -272,8 +282,8 @@ fun SecurityCenterScreen(
                         }
                     )
                     CheckupStatusRow(
-                        label = "Xác thực 2 yếu tố qua Gmail",
-                        done = securityMeta.twoFactorEnabled,
+                        label = "Xác thực 2 yếu tố (Google Authenticator / Gmail)",
+                        done = securityMeta.hasAnyTwoFactor(),
                         onAction = {
                             showSecurityCheckupDialog = false
                             showTwoFactorDialog = true
@@ -312,16 +322,208 @@ fun SecurityCenterScreen(
     }
 
     if (showTwoFactorDialog) {
+        val clipboardManager = LocalClipboardManager.current
+        var isSettingUpAuthApp by remember { mutableStateOf(false) }
+        var pendingTotpSecret by remember { mutableStateOf("") }
+        var totpVerifyCode by remember { mutableStateOf("") }
+        var isSavingTotp by remember { mutableStateOf(false) }
+
         AlertDialog(
-            onDismissRequest = { showTwoFactorDialog = false },
+            onDismissRequest = { if (!isSavingTotp) showTwoFactorDialog = false },
             title = { Text("Xác thực 2 yếu tố (2FA)", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     Text(
-                        text = "Khi bật, mỗi lần đăng nhập hệ thống sẽ gửi mã OTP 6 số về Gmail đã xác minh của bạn.",
-                        fontSize = 13.sp,
+                        text = "Tăng cường bảo mật đăng nhập bằng ứng dụng Google Authenticator hoặc mã OTP gửi qua Gmail.",
+                        fontSize = 12.5.sp,
                         color = SecuritySubtleText
                     )
+
+                    // 1. ỨNG DỤNG XÁC THỰC (GOOGLE AUTHENTICATOR)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, if (securityMeta.authenticatorEnabled) Color(0xFF16A34A).copy(alpha = 0.45f) else SecurityCardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.PhonelinkLock,
+                                    contentDescription = null,
+                                    tint = if (securityMeta.authenticatorEnabled) Color(0xFF16A34A) else SecurityBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Ứng dụng Google Authenticator", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(
+                                        text = if (securityMeta.authenticatorEnabled) "Đang bật • Mã 6 số đổi mỗi 30 giây"
+                                        else "Khuyên dùng • Hoạt động cả khi không có mạng",
+                                        fontSize = 11.5.sp,
+                                        color = if (securityMeta.authenticatorEnabled) Color(0xFF16A34A) else SecuritySubtleText
+                                    )
+                                }
+                            }
+
+                            if (securityMeta.authenticatorEnabled) {
+                                OutlinedButton(
+                                    enabled = !isSavingTotp,
+                                    onClick = {
+                                        isSavingTotp = true
+                                        scope.launch {
+                                            SecurityRepository.disableAuthenticator2fa(currentUser.id)
+                                                .onSuccess {
+                                                    Toast.makeText(context, "Đã TẮT xác minh Google Authenticator", Toast.LENGTH_SHORT).show()
+                                                }
+                                            isSavingTotp = false
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Tắt Google Authenticator", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            } else if (!isSettingUpAuthApp) {
+                                Button(
+                                    onClick = {
+                                        pendingTotpSecret = TotpHelper.generateSecret()
+                                        totpVerifyCode = ""
+                                        isSettingUpAuthApp = true
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SecurityBlue),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Thiết lập Google Authenticator", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                }
+                            } else {
+                                Text(
+                                    text = "Bước 1: Mở Google Authenticator trên máy hoặc bấm nút bên dưới để thêm tài khoản Chat Online.",
+                                    fontSize = 11.5.sp,
+                                    color = SecuritySubtleText
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, SecurityBlue.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Khóa thiết lập (Setup Key):", fontSize = 11.sp, color = SecuritySubtleText)
+                                        Text(
+                                            text = TotpHelper.formatSecretForDisplay(pendingTotpSecret),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp,
+                                            color = SecurityBlue
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(pendingTotpSecret))
+                                            Toast.makeText(context, "Đã sao chép khóa bí mật!", Toast.LENGTH_SHORT).show()
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Sao chép", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val uri = TotpHelper.buildOtpAuthUri(
+                                                accountName = currentUser.username.ifBlank { currentUser.displayName },
+                                                secret = pendingTotpSecret
+                                            )
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                                            }.onFailure {
+                                                clipboardManager.setText(AnnotatedString(pendingTotpSecret))
+                                                Toast.makeText(
+                                                    context,
+                                                    "Không tìm thấy app Google Authenticator. Đã sao chép khóa — hãy mở app và nhập thủ công!",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SecurityBlue),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1.2f)
+                                    ) {
+                                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Mở Authenticator", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(
+                                    text = "Bước 2: Nhập mã 6 số hiện trên Google Authenticator để xác nhận kích hoạt:",
+                                    fontSize = 11.5.sp,
+                                    color = SecuritySubtleText
+                                )
+                                OutlinedTextField(
+                                    value = totpVerifyCode,
+                                    onValueChange = { raw -> totpVerifyCode = raw.filter { it.isDigit() }.take(6) },
+                                    label = { Text("Mã 6 số từ Google Authenticator") },
+                                    placeholder = { Text("VD: 123456") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        enabled = !isSavingTotp,
+                                        onClick = { isSettingUpAuthApp = false },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Hủy", fontSize = 12.sp)
+                                    }
+                                    Button(
+                                        enabled = !isSavingTotp && totpVerifyCode.length == 6,
+                                        onClick = {
+                                            isSavingTotp = true
+                                            scope.launch {
+                                                SecurityRepository.enableAuthenticator2fa(
+                                                    userId = currentUser.id,
+                                                    secret = pendingTotpSecret,
+                                                    inputCode = totpVerifyCode
+                                                ).onSuccess {
+                                                    isSettingUpAuthApp = false
+                                                    Toast.makeText(context, "Đã BẬT 2FA qua Google Authenticator!", Toast.LENGTH_LONG).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Mã xác nhận không đúng", Toast.LENGTH_SHORT).show()
+                                                }
+                                                isSavingTotp = false
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1.4f)
+                                    ) {
+                                        Text(if (isSavingTotp) "Đang kiểm tra..." else "Xác nhận & Bật", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = SecurityCardBorder)
+
+                    // 2. NHẬN MÃ OTP QUA GMAIL
                     if (securityMeta.email.isBlank() || !securityMeta.emailVerified) {
                         Surface(
                             color = Color(0xFFFEF3C7),
@@ -329,7 +531,7 @@ fun SecurityCenterScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Bạn cần liên kết và xác minh Email trong mục Thông tin liên hệ trước khi bật 2FA.",
+                                text = "Để bật thêm 2FA qua Gmail, hãy liên kết và xác minh Email trong mục Thông tin liên hệ.",
                                 fontSize = 12.sp,
                                 color = Color(0xFF92400E),
                                 modifier = Modifier.padding(10.dp)
@@ -353,7 +555,7 @@ fun SecurityCenterScreen(
                                             .onSuccess {
                                                 Toast.makeText(
                                                     context,
-                                                    if (enabled) "Đã BẬT xác thực 2 yếu tố qua Gmail" else "Đã TẮT xác thực 2 yếu tố",
+                                                    if (enabled) "Đã BẬT xác thực 2 yếu tố qua Gmail" else "Đã TẮT 2FA qua Gmail",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             }
@@ -365,7 +567,7 @@ fun SecurityCenterScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showTwoFactorDialog = false }) { Text("Đóng") }
+                TextButton(enabled = !isSavingTotp, onClick = { showTwoFactorDialog = false }) { Text("Đóng") }
             }
         )
     }

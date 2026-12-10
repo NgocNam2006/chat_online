@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Base64
 import com.calendar.io.BuildConfig
+import com.calendar.io.util.TotpHelper
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.Dispatchers
@@ -35,14 +36,18 @@ data class UserSecurityMeta(
     val email: String = "",
     val emailVerified: Boolean = false,
     val twoFactorEnabled: Boolean = false,
+    val authenticatorEnabled: Boolean = false,
+    val authenticatorSecret: String = "",
     val savedLoginEnabled: Boolean = true,
     val lastPasswordChangeAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
+    fun hasAnyTwoFactor(): Boolean = twoFactorEnabled || (authenticatorEnabled && authenticatorSecret.isNotBlank())
+
     fun recommendedActionsCount(): Int {
         var count = 0
         if (email.isBlank() || !emailVerified) count++
-        if (!twoFactorEnabled) count++
+        if (!hasAnyTwoFactor()) count++
         return count
     }
 }
@@ -514,6 +519,8 @@ object SecurityRepository {
                             email = doc.getString("email").orEmpty(),
                             emailVerified = doc.getBoolean("emailVerified") ?: false,
                             twoFactorEnabled = doc.getBoolean("twoFactorEnabled") ?: false,
+                            authenticatorEnabled = doc.getBoolean("authenticatorEnabled") ?: false,
+                            authenticatorSecret = doc.getString("authenticatorSecret").orEmpty(),
                             savedLoginEnabled = doc.getBoolean("savedLoginEnabled") ?: true,
                             lastPasswordChangeAt = doc.getLong("lastPasswordChangeAt") ?: 0L,
                             updatedAt = doc.getLong("updatedAt") ?: 0L
@@ -536,6 +543,8 @@ object SecurityRepository {
                 email = doc.getString("email").orEmpty(),
                 emailVerified = doc.getBoolean("emailVerified") ?: false,
                 twoFactorEnabled = doc.getBoolean("twoFactorEnabled") ?: false,
+                authenticatorEnabled = doc.getBoolean("authenticatorEnabled") ?: false,
+                authenticatorSecret = doc.getString("authenticatorSecret").orEmpty(),
                 savedLoginEnabled = doc.getBoolean("savedLoginEnabled") ?: true,
                 lastPasswordChangeAt = doc.getLong("lastPasswordChangeAt") ?: 0L,
                 updatedAt = doc.getLong("updatedAt") ?: 0L
@@ -590,6 +599,40 @@ object SecurityRepository {
                 mapOf(
                     "userId" to userId,
                     "twoFactorEnabled" to enabled,
+                    "updatedAt" to System.currentTimeMillis()
+                ),
+                SetOptions.merge()
+            ).await()
+    }
+
+    suspend fun enableAuthenticator2fa(
+        userId: String,
+        secret: String,
+        inputCode: String
+    ): Result<Unit> = runCatching {
+        require(secret.isNotBlank()) { "Thiếu khóa bí mật Authenticator" }
+        require(TotpHelper.verifyCode(secret, inputCode)) {
+            "Mã 6 số từ Google Authenticator không đúng hoặc đã hết hạn. Vui lòng thử lại!"
+        }
+        db.collection("user_security_meta").document(userId)
+            .set(
+                mapOf(
+                    "userId" to userId,
+                    "authenticatorEnabled" to true,
+                    "authenticatorSecret" to secret.trim().uppercase(),
+                    "updatedAt" to System.currentTimeMillis()
+                ),
+                SetOptions.merge()
+            ).await()
+    }
+
+    suspend fun disableAuthenticator2fa(userId: String): Result<Unit> = runCatching {
+        db.collection("user_security_meta").document(userId)
+            .set(
+                mapOf(
+                    "userId" to userId,
+                    "authenticatorEnabled" to false,
+                    "authenticatorSecret" to "",
                     "updatedAt" to System.currentTimeMillis()
                 ),
                 SetOptions.merge()

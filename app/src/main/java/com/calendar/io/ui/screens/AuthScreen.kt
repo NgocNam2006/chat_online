@@ -31,6 +31,7 @@ import com.calendar.io.model.UserAccount
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
 import com.calendar.io.ui.theme.IndigoPrimary
+import com.calendar.io.util.TotpHelper
 import kotlinx.coroutines.launch
 
 private data class PendingOtpChallenge(
@@ -39,7 +40,10 @@ private data class PendingOtpChallenge(
     val isRegistrationVerify: Boolean,
     val title: String,
     val description: String,
-    val initialError: String? = null
+    val initialError: String? = null,
+    val isAuthenticator2fa: Boolean = false,
+    val authenticatorSecret: String = "",
+    val hasEmailFallback: Boolean = false
 )
 
 @Composable
@@ -279,6 +283,19 @@ fun AuthScreen(
                                                     initialError = sendRes.exceptionOrNull()?.message
                                                 )
                                             }
+                                            secMeta.authenticatorEnabled && secMeta.authenticatorSecret.isNotBlank() -> {
+                                                isLoading = false
+                                                otpChallenge = PendingOtpChallenge(
+                                                    user = user,
+                                                    email = secMeta.email,
+                                                    isRegistrationVerify = false,
+                                                    title = "Xác thực Google Authenticator (2FA)",
+                                                    description = "Mở ứng dụng Google Authenticator và nhập mã 6 số đang hiển thị để hoàn tất đăng nhập.",
+                                                    isAuthenticator2fa = true,
+                                                    authenticatorSecret = secMeta.authenticatorSecret,
+                                                    hasEmailFallback = secMeta.twoFactorEnabled && secMeta.emailVerified && secMeta.email.isNotBlank()
+                                                )
+                                            }
                                             secMeta.twoFactorEnabled && secMeta.emailVerified && secMeta.email.isNotBlank() -> {
                                                 val sendRes = SecurityRepository.sendEmailOtpCode(
                                                     userId = user.id,
@@ -450,7 +467,8 @@ private fun AuthEmailOtpDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var otpCode by remember(challenge.user.id, challenge.email) { mutableStateOf("") }
+    var otpCode by remember(challenge.user.id, challenge.email, challenge.isAuthenticator2fa) { mutableStateOf("") }
+    var useAuthApp by remember(challenge.user.id, challenge.isAuthenticator2fa) { mutableStateOf(challenge.isAuthenticator2fa) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMsg by remember(challenge.initialError) { mutableStateOf(challenge.initialError) }
 
@@ -458,7 +476,7 @@ private fun AuthEmailOtpDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
         icon = {
             Icon(
-                imageVector = Icons.Default.MarkEmailRead,
+                imageVector = if (useAuthApp) Icons.Default.PhonelinkLock else Icons.Default.MarkEmailRead,
                 contentDescription = null,
                 tint = IndigoPrimary,
                 modifier = Modifier.size(32.dp)
@@ -466,7 +484,7 @@ private fun AuthEmailOtpDialog(
         },
         title = {
             Text(
-                text = challenge.title,
+                text = if (useAuthApp) "Xác thực Google Authenticator (2FA)" else challenge.title,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 17.sp
             )
@@ -474,7 +492,12 @@ private fun AuthEmailOtpDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = challenge.description,
+                    text = if (useAuthApp) {
+                        "Mở ứng dụng Google Authenticator và nhập mã 6 số của tài khoản Chat Online."
+                    } else {
+                        if (challenge.isAuthenticator2fa) "Nhập mã 6 số vừa gửi tới ${challenge.email} để hoàn tất đăng nhập."
+                        else challenge.description
+                    },
                     fontSize = 13.sp,
                     color = Color(0xFF475569)
                 )
@@ -482,34 +505,62 @@ private fun AuthEmailOtpDialog(
                     value = otpCode,
                     onValueChange = { raw -> otpCode = raw.filter { it.isDigit() }.take(6) },
                     label = { Text("Mã xác nhận 6 số") },
-                    placeholder = { Text("Nhập 6 chữ số từ Gmail") },
+                    placeholder = { Text(if (useAuthApp) "Nhập 6 số từ Google Authenticator" else "Nhập 6 chữ số từ Gmail") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedButton(
-                    enabled = !isBusy,
-                    onClick = {
-                        isBusy = true
-                        errorMsg = null
-                        scope.launch {
-                            SecurityRepository.sendEmailOtpCode(
-                                userId = challenge.user.id,
-                                toEmail = challenge.email,
-                                displayName = challenge.user.displayName,
-                                purpose = if (challenge.isRegistrationVerify) "xác minh đăng ký tài khoản" else "xác thực 2 yếu tố"
-                            ).onSuccess {
-                                Toast.makeText(context, "Đã gửi lại mã xác nhận tới ${challenge.email}!", Toast.LENGTH_SHORT).show()
-                            }.onFailure { err ->
-                                errorMsg = err.message ?: "Không gửi lại được mã"
+                if (!useAuthApp) {
+                    OutlinedButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            isBusy = true
+                            errorMsg = null
+                            scope.launch {
+                                SecurityRepository.sendEmailOtpCode(
+                                    userId = challenge.user.id,
+                                    toEmail = challenge.email,
+                                    displayName = challenge.user.displayName,
+                                    purpose = if (challenge.isRegistrationVerify) "xác minh đăng ký tài khoản" else "xác thực 2 yếu tố"
+                                ).onSuccess {
+                                    Toast.makeText(context, "Đã gửi lại mã xác nhận tới ${challenge.email}!", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    errorMsg = err.message ?: "Không gửi lại được mã"
+                                }
+                                isBusy = false
                             }
-                            isBusy = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Gửi lại mã xác nhận", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Gửi lại mã xác nhận qua Gmail", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else if (challenge.hasEmailFallback) {
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            isBusy = true
+                            errorMsg = null
+                            scope.launch {
+                                SecurityRepository.sendEmailOtpCode(
+                                    userId = challenge.user.id,
+                                    toEmail = challenge.email,
+                                    displayName = challenge.user.displayName,
+                                    purpose = "xác thực 2 yếu tố khi đăng nhập"
+                                ).onSuccess {
+                                    useAuthApp = false
+                                    otpCode = ""
+                                    Toast.makeText(context, "Đã gửi mã dự phòng tới ${challenge.email}", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    errorMsg = err.message ?: "Không thể gửi mã qua Gmail"
+                                }
+                                isBusy = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Hoặc nhận mã qua Gmail dự phòng", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
 
                 if (!errorMsg.isNullOrBlank()) {
@@ -529,28 +580,38 @@ private fun AuthEmailOtpDialog(
                     isBusy = true
                     errorMsg = null
                     scope.launch {
-                        val verifyRes = SecurityRepository.verifyEmailOtpCode(
-                            userId = challenge.user.id,
-                            email = challenge.email,
-                            inputCode = otpCode
-                        )
-                        if (verifyRes.isSuccess) {
-                            if (challenge.isRegistrationVerify) {
-                                val bindRes = SecurityRepository.bindUserEmail(
-                                    userId = challenge.user.id,
-                                    email = challenge.email,
-                                    verified = true
-                                )
-                                if (bindRes.isFailure) {
-                                    isBusy = false
-                                    errorMsg = bindRes.exceptionOrNull()?.message ?: "Không thể lưu trạng thái xác minh email"
-                                    return@launch
-                                }
+                        if (useAuthApp) {
+                            val ok = TotpHelper.verifyCode(challenge.authenticatorSecret, otpCode)
+                            if (ok) {
+                                onVerified(challenge.user)
+                            } else {
+                                isBusy = false
+                                errorMsg = "Mã Google Authenticator không đúng hoặc đã hết hạn (30 giây)."
                             }
-                            onVerified(challenge.user)
                         } else {
-                            isBusy = false
-                            errorMsg = verifyRes.exceptionOrNull()?.message ?: "Mã xác nhận không đúng"
+                            val verifyRes = SecurityRepository.verifyEmailOtpCode(
+                                userId = challenge.user.id,
+                                email = challenge.email,
+                                inputCode = otpCode
+                            )
+                            if (verifyRes.isSuccess) {
+                                if (challenge.isRegistrationVerify) {
+                                    val bindRes = SecurityRepository.bindUserEmail(
+                                        userId = challenge.user.id,
+                                        email = challenge.email,
+                                        verified = true
+                                    )
+                                    if (bindRes.isFailure) {
+                                        isBusy = false
+                                        errorMsg = bindRes.exceptionOrNull()?.message ?: "Không thể lưu trạng thái xác minh email"
+                                        return@launch
+                                    }
+                                }
+                                onVerified(challenge.user)
+                            } else {
+                                isBusy = false
+                                errorMsg = verifyRes.exceptionOrNull()?.message ?: "Mã xác nhận không đúng"
+                            }
                         }
                     }
                 },

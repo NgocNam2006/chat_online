@@ -1477,6 +1477,10 @@ class AppStorage(private val context: Context) {
             val buffRes = when (req.buffType) {
                 0 -> adminBuffFollowersOnline(req.targetId, req.amount, req.isSetExact)
                 1 -> adminBuffPostLikesOnline(req.targetId, req.amount, req.isSetExact)
+                2 -> adminBuffPostSharesOnline(req.targetId, req.amount, req.isSetExact)
+                3 -> FanpageRepository.buffPageFollowers(req.targetId, req.amount, req.isSetExact)
+                4 -> FanpageRepository.buffPagePostLikes(req.targetId, req.amount, req.isSetExact)
+                5 -> FanpageRepository.buffPagePostShares(req.targetId, req.amount, req.isSetExact)
                 else -> adminBuffPostSharesOnline(req.targetId, req.amount, req.isSetExact)
             }
             buffRes.getOrThrow()
