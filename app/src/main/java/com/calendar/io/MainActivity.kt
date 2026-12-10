@@ -10,6 +10,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -809,95 +811,101 @@ fun MainAppScaffold(
                     }
                 )
             } else {
-                when (currentTab.route) {
-                    "feed" -> SocialFeedScreen(
-                        storage = storage,
-                        currentUser = liveSelf,
-                        onOpenUserProfile = { uid -> viewingProfileUserId = uid },
-                        onStartMessageUser = { owner ->
-                            viewingProfileUserId = null
-                            chatSubTabIndex = 1
-                            directPrivatePartnerId = owner.id
-                            notifHelper.markPrivateRead(owner.id)
-                            badgeTick++
-                            val idx = tabs.indexOfFirst { it.route == "chat" }
-                            if (idx >= 0) selectedTabIndex = idx
-                        },
-                        externalSearchVisible = feedSearchExpanded,
-                        onExternalSearchVisibleChange = { feedSearchExpanded = it },
-                        externalCreatePostSignal = feedCreatePostSignal,
-                        externalOpenGroupsSignal = feedOpenGroupsSignal,
-                        externalToggleBookmarkedSignal = feedToggleBookmarkedSignal
-                    )
-                    "chat" -> GlobalChatScreen(
-                        storage = storage,
-                        notifHelper = notifHelper,
-                        currentUser = liveSelf,
-                        initialSubTab = chatSubTabIndex,
-                        initialPartnerId = directPrivatePartnerId,
-                        unreadGlobalCount = unreadGlobalCount,
-                        unreadPrivateMap = unreadPrivateBySender,
-                        onOpenUserProfile = { uid -> viewingProfileUserId = uid },
-                        onSubTabChanged = { chatSubTabIndex = it },
-                        onActivePrivatePartnerChange = { activePrivatePartnerId = it },
-                        onReadStateChanged = { badgeTick++ }
-                    )
-                    "notifications" -> NotificationsScreen(
-                        storage = storage,
-                        currentUser = liveSelf,
-                        onOpenUserProfile = { uid -> viewingProfileUserId = uid },
-                        onOpenPrivateChat = { partnerId ->
-                            chatSubTabIndex = 1
-                            directPrivatePartnerId = partnerId
-                            notifHelper.markPrivateRead(partnerId)
-                            badgeTick++
-                            val idx = tabs.indexOfFirst { it.route == "chat" }
-                            if (idx >= 0) selectedTabIndex = idx
-                        },
-                        onOpenFeed = {
-                            val idx = tabs.indexOfFirst { it.route == "feed" }
-                            if (idx >= 0) selectedTabIndex = idx
-                        },
-                        onOpenPost = { postId ->
-                            if (allSocialPosts.any { it.id == postId }) {
-                                viewingPostId = postId
-                            } else {
+                Crossfade(
+                    targetState = currentTab.route,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "main_tab_crossfade"
+                ) { activeRoute ->
+                    when (activeRoute) {
+                        "feed" -> SocialFeedScreen(
+                            storage = storage,
+                            currentUser = liveSelf,
+                            onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+                            onStartMessageUser = { owner ->
+                                viewingProfileUserId = null
+                                chatSubTabIndex = 1
+                                directPrivatePartnerId = owner.id
+                                notifHelper.markPrivateRead(owner.id)
+                                badgeTick++
+                                val idx = tabs.indexOfFirst { it.route == "chat" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            },
+                            externalSearchVisible = feedSearchExpanded,
+                            onExternalSearchVisibleChange = { feedSearchExpanded = it },
+                            externalCreatePostSignal = feedCreatePostSignal,
+                            externalOpenGroupsSignal = feedOpenGroupsSignal,
+                            externalToggleBookmarkedSignal = feedToggleBookmarkedSignal
+                        )
+                        "chat" -> GlobalChatScreen(
+                            storage = storage,
+                            notifHelper = notifHelper,
+                            currentUser = liveSelf,
+                            initialSubTab = chatSubTabIndex,
+                            initialPartnerId = directPrivatePartnerId,
+                            unreadGlobalCount = unreadGlobalCount,
+                            unreadPrivateMap = unreadPrivateBySender,
+                            onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+                            onSubTabChanged = { chatSubTabIndex = it },
+                            onActivePrivatePartnerChange = { activePrivatePartnerId = it },
+                            onReadStateChanged = { badgeTick++ }
+                        )
+                        "notifications" -> NotificationsScreen(
+                            storage = storage,
+                            currentUser = liveSelf,
+                            onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+                            onOpenPrivateChat = { partnerId ->
+                                chatSubTabIndex = 1
+                                directPrivatePartnerId = partnerId
+                                notifHelper.markPrivateRead(partnerId)
+                                badgeTick++
+                                val idx = tabs.indexOfFirst { it.route == "chat" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            },
+                            onOpenFeed = {
                                 val idx = tabs.indexOfFirst { it.route == "feed" }
                                 if (idx >= 0) selectedTabIndex = idx
+                            },
+                            onOpenPost = { postId ->
+                                if (allSocialPosts.any { it.id == postId }) {
+                                    viewingPostId = postId
+                                } else {
+                                    val idx = tabs.indexOfFirst { it.route == "feed" }
+                                    if (idx >= 0) selectedTabIndex = idx
+                                }
                             }
+                        )
+                        "profile" -> ProfileScreen(
+                            storage = storage,
+                            currentUser = liveSelf,
+                            targetUserId = liveSelf.id,
+                            onOpenSettings = {
+                                val idx = tabs.indexOfFirst { it.route == "settings" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            },
+                            onStartPrivateChat = { partner ->
+                                chatSubTabIndex = 1
+                                directPrivatePartnerId = partner.id
+                                notifHelper.markPrivateRead(partner.id)
+                                badgeTick++
+                                val idx = tabs.indexOfFirst { it.route == "chat" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            },
+                            onOpenOtherProfile = { uid ->
+                                viewingProfileUserId = uid
+                            }
+                        )
+                        "donate" -> DonateScreen()
+                        "settings" -> SettingsScreen(
+                            storage = storage,
+                            currentUser = liveSelf,
+                            initialUpdateInfo = availableUpdate,
+                            onUpdateStatusChanged = { availableUpdate = it },
+                            onUserUpdated = onUserUpdated,
+                            onLogout = onLogout
+                        )
+                        "admin" -> if (canAccessControlPanel) {
+                            AdminDashboardScreen(storage = storage, currentUser = liveSelf)
                         }
-                    )
-                    "profile" -> ProfileScreen(
-                        storage = storage,
-                        currentUser = liveSelf,
-                        targetUserId = liveSelf.id,
-                        onOpenSettings = {
-                            val idx = tabs.indexOfFirst { it.route == "settings" }
-                            if (idx >= 0) selectedTabIndex = idx
-                        },
-                        onStartPrivateChat = { partner ->
-                            chatSubTabIndex = 1
-                            directPrivatePartnerId = partner.id
-                            notifHelper.markPrivateRead(partner.id)
-                            badgeTick++
-                            val idx = tabs.indexOfFirst { it.route == "chat" }
-                            if (idx >= 0) selectedTabIndex = idx
-                        },
-                        onOpenOtherProfile = { uid ->
-                            viewingProfileUserId = uid
-                        }
-                    )
-                    "donate" -> DonateScreen()
-                    "settings" -> SettingsScreen(
-                        storage = storage,
-                        currentUser = liveSelf,
-                        initialUpdateInfo = availableUpdate,
-                        onUpdateStatusChanged = { availableUpdate = it },
-                        onUserUpdated = onUserUpdated,
-                        onLogout = onLogout
-                    )
-                    "admin" -> if (canAccessControlPanel) {
-                        AdminDashboardScreen(storage = storage, currentUser = liveSelf)
                     }
                 }
             }
@@ -987,6 +995,7 @@ fun MainAppScaffold(
             currentUser = liveSelf,
             allUsers = allUsers,
             allSocialPosts = allSocialPosts,
+            verifiedMap = allUserMeta,
             onDismiss = { showOrdersPaymentsDialog = false }
         )
     }

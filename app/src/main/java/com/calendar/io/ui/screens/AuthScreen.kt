@@ -55,7 +55,6 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
 
     val isGuestEnabled by storage.observeGuestLoginEnabled().collectAsState(initial = true)
-    val adminZaloPhone by storage.observeAdminZaloPhone().collectAsState(initial = "")
 
     var isRegisterMode by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }

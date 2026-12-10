@@ -57,6 +57,10 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
+private val feedDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+}
+
 private fun formatFacebookRelativeTime(timestamp: Long): String {
     if (timestamp <= 0L) return ""
     val diffMs = (System.currentTimeMillis() - timestamp).coerceAtLeast(0L)
@@ -68,7 +72,7 @@ private fun formatFacebookRelativeTime(timestamp: Long): String {
         minutes < 60L -> "$minutes phút"
         hours < 24L -> "$hours giờ"
         days < 7L -> "$days ngày"
-        else -> SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(timestamp))
+        else -> feedDateFormat.get()?.format(Date(timestamp)).orEmpty()
     }
 }
 

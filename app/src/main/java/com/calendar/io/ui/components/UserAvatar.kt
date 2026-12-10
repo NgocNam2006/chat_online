@@ -38,7 +38,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 private object Base64BitmapLruCache {
-    private val cache = object : LruCache<String, ImageBitmap>(48) {}
+    private val cache = object : LruCache<String, ImageBitmap>(96) {}
 
     fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
 

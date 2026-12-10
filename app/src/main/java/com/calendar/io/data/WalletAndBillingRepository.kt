@@ -830,7 +830,9 @@ object WalletRepository {
     }
 
     /**
-     * Thanh toán từ ví để gửi yêu cầu mua Tick xanh cho User hoặc Trang. Hỗ trợ Voucher giảm giá!
+     * Thanh toán từ ví để mua Tick xanh cho User hoặc Trang.
+     * Bỏ qua bước duyệt: trực tiếp cấp Tick xanh NGAY LẬP TỨC sau khi thanh toán thành công!
+     * Hỗ trợ Voucher giảm giá và chống mua trùng nếu đã có Tick xanh.
      */
     suspend fun purchaseVerificationBadge(
         requester: UserAccount,
@@ -838,16 +840,32 @@ object WalletRepository {
         targetId: String,
         targetName: String,
         targetAvatar: String,
-        category: String,
-        reason: String,
+        category: String = "",
+        reason: String = "",
         voucherCode: String = ""
     ): Result<UserWallet> = runCatching {
+        require(targetId.isNotBlank()) { "Chưa chọn đối tượng cấp Tick xanh" }
         val basePrice = if (targetType == "PAGE") PRICE_VERIFY_PAGE_VND else PRICE_VERIFY_USER_VND
         val cur = getWalletOnce(requester.id)
         val now = System.currentTimeMillis()
         if (cur.isMoneyRestricted(now)) {
             writeWallet(cur.copy(badDebtFlag = true))
             error("Tài khoản đang bị hạn chế tạm thời do trễ hạn trả góp quá 1 ngày. Vui lòng thanh toán đủ nợ ${formatVnd(cur.debtVnd)} trước!")
+        }
+
+        // Chống mua trùng nếu tài khoản / Trang đã có Tick xanh
+        val alreadyVerified = if (targetType == "PAGE") {
+            runCatching {
+                db.collection("fanpages").document(targetId).get().await().getBoolean("isVerified") ?: false
+            }.getOrDefault(false)
+        } else {
+            runCatching {
+                db.collection("user_social_meta").document(targetId).get().await().getBoolean("isVerified") ?: false
+            }.getOrDefault(false)
+        }
+        require(!alreadyVerified) {
+            if (targetType == "PAGE") "Trang \"$targetName\" đã có Tick xanh rồi!"
+            else "Tài khoản $targetName đã có Tick xanh rồi!"
         }
 
         val cleanVoucher = voucherCode.trim().uppercase()
@@ -862,16 +880,23 @@ object WalletRepository {
         require(cur.balanceVnd >= finalPrice) {
             "Số dư không đủ (cần ${formatVnd(finalPrice)}, hiện có ${formatVnd(cur.balanceVnd)}). Hãy liên hệ Zalo Admin để nạp tiền!"
         }
-        val cleanReason = reason.trim().ifBlank { "Yêu cầu mua gói Tick xanh chính chủ" }
-        FanpageRepository.submitVerificationRequest(
-            targetType = targetType,
-            targetId = targetId,
-            targetName = targetName,
-            targetAvatar = targetAvatar,
-            requester = requester,
-            category = category.ifBlank { if (targetType == "PAGE") "Trang chính thức" else "Tài khoản cá nhân" },
-            reason = "[ĐÃ THANH TOÁN ${formatVnd(finalPrice)}$voucherNote] $cleanReason"
-        ).getOrThrow()
+
+        // Trực tiếp cấp Tick xanh ngay sau khi xác nhận đủ số dư (bỏ qua bước chờ duyệt)
+        if (targetType == "PAGE") {
+            FanpageRepository.setFanpageVerified(targetId, true).getOrThrow()
+        } else {
+            SocialRepository.setUserVerified(targetId, true).getOrThrow()
+        }
+
+        // Nếu trước đó có đơn xin duyệt miễn phí đang PENDING thì tự đánh dấu APPROVED cho sạch hàng chờ Admin
+        runCatching {
+            val reqDocId = "${targetType}_${targetId}"
+            val reqRef = db.collection("verification_requests").document(reqDocId)
+            val snap = reqRef.get().await()
+            if (snap.exists() && snap.getString("status") == "PENDING") {
+                reqRef.update("status", "APPROVED").await()
+            }
+        }
 
         val newBal = cur.balanceVnd - finalPrice
         val updated = cur.copy(balanceVnd = newBal, updatedAt = now)
@@ -884,8 +909,8 @@ object WalletRepository {
             amountVnd = finalPrice,
             balanceAfterVnd = newBal,
             debtAfterVnd = cur.debtVnd,
-            title = "Mua yêu cầu Tick xanh ($typeLabel)",
-            note = "Đã gửi hồ sơ chờ Admin phê duyệt$voucherNote",
+            title = "Mua & kích hoạt Tick xanh ($typeLabel)",
+            note = "Cấp Tick xanh trực tiếp sau thanh toán$voucherNote",
             actorName = requester.displayName
         )
         recordOrder(
@@ -894,11 +919,15 @@ object WalletRepository {
             orderType = if (targetType == "PAGE") "VERIFY_PAGE" else "VERIFY_USER",
             targetId = targetId,
             targetName = targetName,
-            serviceDetail = "Yêu cầu mua Tick xanh cho $typeLabel$voucherNote",
+            serviceDetail = "Mua & kích hoạt Tick xanh trực tiếp cho $typeLabel$voucherNote",
             quantity = 1,
             amountVnd = finalPrice,
             paymentMode = "BALANCE",
-            status = "PENDING"
+            status = "COMPLETED"
+        )
+        sendWalletNotification(
+            userId = requester.id,
+            message = "Chúc mừng! Huy hiệu Tick xanh cho $typeLabel đã được cấp trực tiếp ngay sau khi thanh toán."
         )
         updated
     }

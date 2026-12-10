@@ -34,6 +34,7 @@ import com.calendar.io.data.AppStorage
 import com.calendar.io.data.FanpageItem
 import com.calendar.io.data.FanpagePostItem
 import com.calendar.io.data.FanpageRepository
+import com.calendar.io.data.UserSocialMeta
 import com.calendar.io.data.UserWallet
 import com.calendar.io.data.VoucherDiscountPreview
 import com.calendar.io.data.WalletOrderItem
@@ -161,8 +162,20 @@ fun CheckoutVoucherBox(
 ) {
     val scope = rememberCoroutineScope()
     var codeInput by remember { mutableStateOf(appliedPreview?.voucher?.code.orEmpty()) }
+    var hadApplied by remember { mutableStateOf(appliedPreview != null) }
     var isChecking by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    // Tự xóa ô nhập mã sau khi thanh toán xong hoặc gỡ mã
+    LaunchedEffect(appliedPreview) {
+        if (appliedPreview != null) {
+            hadApplied = true
+        } else if (hadApplied) {
+            codeInput = ""
+            errorMsg = null
+            hadApplied = false
+        }
+    }
 
     // Tự động tính lại mức giảm nếu người dùng đổi số lượng/ngân sách sau khi đã áp mã
     LaunchedEffect(originalAmountVnd, appliedPreview?.voucher?.code) {
@@ -285,6 +298,7 @@ fun OrdersAndPaymentsDialog(
     currentUser: UserAccount,
     allUsers: List<UserAccount>,
     allSocialPosts: List<SocialPost>,
+    verifiedMap: Map<String, UserSocialMeta> = emptyMap(),
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -437,7 +451,8 @@ fun OrdersAndPaymentsDialog(
                         allSocialPosts = allSocialPosts,
                         allPages = allPages,
                         myPages = myPages,
-                        allPagePosts = allPagePosts
+                        allPagePosts = allPagePosts,
+                        verifiedMap = verifiedMap
                     )
 
                     else -> WalletHistoryAndOrdersTab(
@@ -841,15 +856,15 @@ private fun ServicesStoreTab(
     allSocialPosts: List<SocialPost>,
     allPages: List<FanpageItem>,
     myPages: List<FanpageItem>,
-    allPagePosts: List<FanpagePostItem>
+    allPagePosts: List<FanpagePostItem>,
+    verifiedMap: Map<String, UserSocialMeta> = emptyMap()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // --- Mua Tick xanh state ---
+    // --- Mua Tick xanh trực tiếp (cấp ngay sau khi thanh toán) ---
     var verifyForPage by remember { mutableStateOf(false) }
     var selectedVerifyPageId by remember { mutableStateOf("") }
-    var verifyReason by remember { mutableStateOf("") }
     var verifyVoucherPreview by remember { mutableStateOf<VoucherDiscountPreview?>(null) }
     var isBuyingVerify by remember { mutableStateOf(false) }
 
@@ -885,6 +900,15 @@ private fun ServicesStoreTab(
         if (selectedTargetPagePostId.isBlank() && allPagePosts.isNotEmpty()) {
             selectedTargetPagePostId = allPagePosts.first().id
         }
+    }
+
+    val selectedVerifyPage = remember(myPages, selectedVerifyPageId) {
+        myPages.find { it.id == selectedVerifyPageId }
+    }
+    val isTargetAlreadyVerified = if (verifyForPage) {
+        selectedVerifyPage?.isVerified == true
+    } else {
+        verifiedMap[currentUser.id]?.isVerified == true
     }
 
     val verifyBasePrice = if (verifyForPage) WalletRepository.PRICE_VERIFY_PAGE_VND else WalletRepository.PRICE_VERIFY_USER_VND
@@ -923,7 +947,7 @@ private fun ServicesStoreTab(
             }
         }
 
-        // 1. MUA YÊU CẦU TICK XANH
+        // 1. MUA & KÍCH HOẠT TICK XANH TRỰC TIẾP
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -937,7 +961,15 @@ private fun ServicesStoreTab(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Verified, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Yêu cầu mua Tick xanh", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = FacebookBlue)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Mua Tick xanh kích hoạt ngay", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = FacebookBlue)
+                            Text(
+                                "Bỏ qua chờ duyệt • Cấp Tick xanh trực tiếp ngay sau khi thanh toán",
+                                fontSize = 11.5.sp,
+                                color = EmeraldPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         FilterChip(
@@ -964,81 +996,96 @@ private fun ServicesStoreTab(
                                     FilterChip(
                                         selected = selectedVerifyPageId == p.id,
                                         onClick = { selectedVerifyPageId = p.id },
-                                        label = { Text(p.name, fontSize = 12.sp, maxLines = 1) }
+                                        label = {
+                                            Text(
+                                                text = if (p.isVerified) "${p.name} ✓" else p.name,
+                                                fontSize = 12.sp,
+                                                maxLines = 1
+                                            )
+                                        }
                                     )
                                 }
                             }
                         }
                     }
 
-                    OutlinedTextField(
-                        value = verifyReason,
-                        onValueChange = { verifyReason = it },
-                        label = { Text("Thông tin xác minh / Ghi chú") },
-                        placeholder = { Text("VD: Xác minh chính chủ, thương hiệu uy tín...") },
-                        minLines = 2,
-                        maxLines = 3,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    CheckoutVoucherBox(
-                        userId = currentUser.id,
-                        originalAmountVnd = verifyBasePrice,
-                        appliedPreview = verifyVoucherPreview,
-                        onAppliedChanged = { verifyVoucherPreview = it }
-                    )
-
-                    Button(
-                        enabled = !isRestricted && !isBuyingVerify && (!verifyForPage || selectedVerifyPageId.isNotBlank()),
-                        onClick = {
-                            isBuyingVerify = true
-                            scope.launch {
-                                val targetPage = myPages.find { it.id == selectedVerifyPageId }
-                                val code = verifyVoucherPreview?.voucher?.code.orEmpty()
-                                val res = if (verifyForPage && targetPage != null) {
-                                    WalletRepository.purchaseVerificationBadge(
-                                        requester = currentUser,
-                                        targetType = "PAGE",
-                                        targetId = targetPage.id,
-                                        targetName = targetPage.name,
-                                        targetAvatar = targetPage.avatarUrl,
-                                        category = targetPage.category,
-                                        reason = verifyReason,
-                                        voucherCode = code
-                                    )
-                                } else {
-                                    WalletRepository.purchaseVerificationBadge(
-                                        requester = currentUser,
-                                        targetType = "USER",
-                                        targetId = currentUser.id,
-                                        targetName = currentUser.displayName,
-                                        targetAvatar = currentUser.avatarUrl,
-                                        category = "Tài khoản cá nhân",
-                                        reason = verifyReason,
-                                        voucherCode = code
-                                    )
-                                }
-                                res.onSuccess {
-                                    verifyReason = ""
-                                    verifyVoucherPreview = null
-                                    Toast.makeText(context, "Đã thanh toán & gửi yêu cầu mua Tick xanh tới Admin!", Toast.LENGTH_LONG).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "Không thể thanh toán", Toast.LENGTH_LONG).show()
-                                }
-                                isBuyingVerify = false
+                    if (isTargetAlreadyVerified) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldPrimary.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Icon(Icons.Default.Verified, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (verifyForPage) "Trang \"${selectedVerifyPage?.name.orEmpty()}\" đã có huy hiệu Tick xanh!"
+                                    else "Tài khoản ${currentUser.displayName} đã có huy hiệu Tick xanh!",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldPrimary
+                                )
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (isBuyingVerify) "Đang xử lý..." else "Thanh toán ${WalletRepository.formatVnd(verifyFinalPrice)} & Gửi yêu cầu",
-                            fontWeight = FontWeight.Bold
+                        }
+                    } else {
+                        CheckoutVoucherBox(
+                            userId = currentUser.id,
+                            originalAmountVnd = verifyBasePrice,
+                            appliedPreview = verifyVoucherPreview,
+                            onAppliedChanged = { verifyVoucherPreview = it }
                         )
+
+                        Button(
+                            enabled = !isRestricted && !isBuyingVerify && (!verifyForPage || selectedVerifyPageId.isNotBlank()),
+                            onClick = {
+                                isBuyingVerify = true
+                                scope.launch {
+                                    val targetPage = selectedVerifyPage
+                                    val code = verifyVoucherPreview?.voucher?.code.orEmpty()
+                                    val res = if (verifyForPage && targetPage != null) {
+                                        WalletRepository.purchaseVerificationBadge(
+                                            requester = currentUser,
+                                            targetType = "PAGE",
+                                            targetId = targetPage.id,
+                                            targetName = targetPage.name,
+                                            targetAvatar = targetPage.avatarUrl,
+                                            category = targetPage.category,
+                                            voucherCode = code
+                                        )
+                                    } else {
+                                        WalletRepository.purchaseVerificationBadge(
+                                            requester = currentUser,
+                                            targetType = "USER",
+                                            targetId = currentUser.id,
+                                            targetName = currentUser.displayName,
+                                            targetAvatar = currentUser.avatarUrl,
+                                            category = "Tài khoản cá nhân",
+                                            voucherCode = code
+                                        )
+                                    }
+                                    res.onSuccess {
+                                        verifyVoucherPreview = null
+                                        Toast.makeText(context, "Thanh toán thành công! Đã cấp Tick xanh trực tiếp!", Toast.LENGTH_LONG).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Không thể thanh toán", Toast.LENGTH_LONG).show()
+                                    }
+                                    isBuyingVerify = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (isBuyingVerify) "Đang kích hoạt..." else "Thanh toán ${WalletRepository.formatVnd(verifyFinalPrice)} & Cấp Tick ngay",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
