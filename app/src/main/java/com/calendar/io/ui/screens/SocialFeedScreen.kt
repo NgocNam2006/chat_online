@@ -57,7 +57,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
-private val feedDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+private val feedDateFormat = object : java.lang.ThreadLocal<SimpleDateFormat>() {
     override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
 }
 
