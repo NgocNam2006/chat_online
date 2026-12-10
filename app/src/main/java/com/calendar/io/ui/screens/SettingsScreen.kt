@@ -76,12 +76,12 @@ fun SettingsScreen(
     }.collectAsState(initial = UserSecurityMeta(userId = currentUser.id))
     val recommendedActions = securityMeta.recommendedActionsCount()
 
-    var displayName by remember(currentUser.id) { mutableStateOf(currentUser.displayName) }
-    var avatarData by remember(currentUser.id) { mutableStateOf(currentUser.avatarUrl) }
-    var bio by remember(currentUser.id) { mutableStateOf(currentUser.bio) }
-    var gender by remember(currentUser.id) { mutableStateOf(currentUser.gender) }
-    var birthday by remember(currentUser.id) { mutableStateOf(currentUser.birthday) }
-    var linksText by remember(currentUser.id) { mutableStateOf(currentUser.socialLinks.joinToString("\n")) }
+    var displayName by remember(currentUser.id, currentUser.displayName) { mutableStateOf(currentUser.displayName) }
+    var avatarData by remember(currentUser.id, currentUser.avatarUrl) { mutableStateOf(currentUser.avatarUrl) }
+    var bio by remember(currentUser.id, currentUser.bio) { mutableStateOf(currentUser.bio) }
+    var gender by remember(currentUser.id, currentUser.gender) { mutableStateOf(currentUser.gender) }
+    var birthday by remember(currentUser.id, currentUser.birthday) { mutableStateOf(currentUser.birthday) }
+    var linksText by remember(currentUser.id, currentUser.socialLinks) { mutableStateOf(currentUser.socialLinks.joinToString("\n")) }
 
     var oldPass by remember { mutableStateOf("") }
     var newPass by remember { mutableStateOf("") }

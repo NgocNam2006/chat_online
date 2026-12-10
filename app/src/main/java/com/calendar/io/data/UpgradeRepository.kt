@@ -170,7 +170,7 @@ object UpgradeRepository {
                             userId = doc.id,
                             username = doc.getString("username").orEmpty(),
                             displayName = doc.getString("displayName") ?: doc.getString("username").orEmpty(),
-                            avatar = doc.getString("avatar")?.takeIf { it.isNotBlank() } ?: "🙂",
+                            avatar = doc.getString("avatarUrl")?.takeIf { it.isNotBlank() } ?: doc.getString("avatar")?.takeIf { it.isNotBlank() } ?: "🙂",
                             lastActive = doc.getLong("lastActive") ?: 0L,
                             isBanned = doc.getBoolean("isBanned") ?: false,
                             banReason = doc.getString("banReason").orEmpty()
@@ -307,7 +307,7 @@ object UpgradeRepository {
                     userId = doc.id,
                     username = username,
                     displayName = displayName.ifBlank { username },
-                    avatar = doc.getString("avatar")?.takeIf { it.isNotBlank() } ?: "🙂",
+                    avatar = doc.getString("avatarUrl")?.takeIf { it.isNotBlank() } ?: doc.getString("avatar")?.takeIf { it.isNotBlank() } ?: "🙂",
                     lastActive = doc.getLong("lastActive") ?: 0L,
                     isBanned = doc.getBoolean("isBanned") ?: false,
                     banReason = doc.getString("banReason").orEmpty()
@@ -381,7 +381,7 @@ object UpgradeRepository {
                 userId = doc.id,
                 username = doc.getString("username").orEmpty(),
                 displayName = doc.getString("displayName") ?: doc.getString("username").orEmpty(),
-                avatar = doc.getString("avatar")?.takeIf { it.isNotBlank() } ?: "🙂",
+                avatar = doc.getString("avatarUrl")?.takeIf { it.isNotBlank() } ?: doc.getString("avatar")?.takeIf { it.isNotBlank() } ?: "🙂",
                 lastActive = doc.getLong("lastActive") ?: 0L,
                 isBanned = doc.getBoolean("isBanned") ?: false,
                 banReason = doc.getString("banReason").orEmpty()

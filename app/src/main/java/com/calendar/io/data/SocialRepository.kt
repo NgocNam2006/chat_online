@@ -284,6 +284,12 @@ object SocialRepository {
                 "timestamp" to System.currentTimeMillis()
             )
         ).await()
+        // Đồng bộ lại commentCount trên social_posts nếu đây là bài trên Bảng tin
+        runCatching {
+            db.collection("social_posts").document(postId)
+                .update("commentCount", FieldValue.increment(1L))
+                .await()
+        }
     }
 
     suspend fun toggleLikeNestedComment(
@@ -297,8 +303,36 @@ object SocialRepository {
             .await()
     }
 
-    suspend fun deleteNestedComment(commentId: String): Result<Unit> = runCatching {
+    suspend fun deleteNestedComment(
+        commentId: String,
+        postId: String = "",
+        isGroupPost: Boolean = false
+    ): Result<Unit> = runCatching {
+        val targetPostId = if (postId.isNotBlank()) {
+            postId
+        } else {
+            runCatching {
+                db.collection("post_comments_v2").document(commentId).get().await().getString("postId").orEmpty()
+            }.getOrDefault("")
+        }
         db.collection("post_comments_v2").document(commentId).delete().await()
+        if (targetPostId.isNotBlank()) {
+            val remaining = runCatching {
+                db.collection("post_comments_v2")
+                    .whereEqualTo("postId", targetPostId)
+                    .get()
+                    .await()
+                    .size()
+            }.getOrNull()
+            if (remaining != null) {
+                val col = if (isGroupPost) "community_group_posts" else "social_posts"
+                runCatching {
+                    db.collection(col).document(targetPostId)
+                        .update("commentCount", remaining)
+                        .await()
+                }
+            }
+        }
     }
 
     // =========================================================================

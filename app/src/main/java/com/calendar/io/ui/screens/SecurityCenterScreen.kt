@@ -1,6 +1,7 @@
 package com.calendar.io.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -49,6 +50,7 @@ fun SecurityCenterScreen(
     onChangePassword: suspend (currentPass: String, newPass: String) -> Result<Unit>,
     onRemoteLogoutTriggered: () -> Unit = {}
 ) {
+    BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -535,9 +537,16 @@ private fun ContactEmailOtpDialog(
                 )
                 OutlinedTextField(
                     value = emailInput,
-                    onValueChange = { emailInput = it },
+                    onValueChange = {
+                        emailInput = it
+                        if (otpSent) {
+                            otpSent = false
+                            otpInput = ""
+                        }
+                    },
                     label = { Text("Địa chỉ Gmail") },
                     singleLine = true,
+                    enabled = !isBusy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()

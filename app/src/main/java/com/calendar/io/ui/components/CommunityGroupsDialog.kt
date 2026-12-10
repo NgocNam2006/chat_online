@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -1264,7 +1265,43 @@ private fun FacebookStyleGroupDetailPage(
                 }
 
                 // Danh sách bài viết trong nhóm
-                if (filteredPosts.isEmpty()) {
+                val canViewGroupContent = group.privacy != "PRIVATE" || joined || canManageGroup
+                if (!canViewGroupContent) {
+                    item(key = "group_private_locked") {
+                        Surface(
+                            color = surfaceColor,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp, horizontal = 20.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = Color(0xFF64748B),
+                                    modifier = Modifier.size(40.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "Đây là Nhóm Riêng tư",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Hãy tham gia nhóm để xem các bài viết và bình luận từ thành viên.",
+                                    color = Color(0xFF64748B),
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else if (filteredPosts.isEmpty()) {
                     item(key = "group_posts_empty") {
                         Surface(
                             color = surfaceColor,
@@ -1335,8 +1372,17 @@ private fun FacebookStyleGroupDetailPage(
                             onShareToMainFeed = {
                                 scope.launch {
                                     val shareText = "🔁 Chia sẻ từ nhóm ${group.name} (bài của ${post.authorName}):\n${post.content}"
-                                    storage.createSocialPostOnline(currentUser, shareText, post.imageUrl)
-                                        .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết ra Bảng tin!", Toast.LENGTH_SHORT).show() }
+                                    storage.createSocialPostReturningIdOnline(currentUser, shareText, post.imageUrl)
+                                        .onSuccess { newPostId ->
+                                            if (post.extraImages.isNotEmpty()) {
+                                                SocialRepository.savePostExtraMetadata(
+                                                    postId = newPostId,
+                                                    privacy = PostPrivacy.PUBLIC,
+                                                    extraImages = post.extraImages
+                                                )
+                                            }
+                                            Toast.makeText(context, "Đã chia sẻ bài viết ra Bảng tin!", Toast.LENGTH_SHORT).show()
+                                        }
                                         .onFailure { Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show() }
                                 }
                             },
@@ -1548,7 +1594,8 @@ private fun FacebookStyleGroupDetailPage(
                 activeCommentPost = null
                 onOpenProfile(uid)
             },
-            onDismiss = { activeCommentPost = null }
+            onDismiss = { activeCommentPost = null },
+            isGroupPost = true
         )
     }
 

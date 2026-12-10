@@ -15,6 +15,7 @@ import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
@@ -108,6 +109,7 @@ class AppStorage(private val context: Context) {
             role = role,
             isBanned = doc.getBoolean("isBanned") ?: false,
             isChatBanned = doc.getBoolean("isChatBanned") ?: false,
+            lastActive = doc.getLong("lastActive") ?: 0L,
             createdAt = doc.getLong("createdAt") ?: 0L
         )
     }
@@ -613,9 +615,11 @@ class AppStorage(private val context: Context) {
         runCatching {
             val snap = firestore.collection("users").document(myUserId).collection("notifications").whereEqualTo("isRead", false).get().await()
             if (!snap.isEmpty) {
-                val batch = firestore.batch()
-                snap.documents.forEach { batch.update(it.reference, "isRead", true) }
-                batch.commit().await()
+                snap.documents.chunked(450).forEach { chunk ->
+                    val batch = firestore.batch()
+                    chunk.forEach { batch.update(it.reference, "isRead", true) }
+                    batch.commit().await()
+                }
             }
         }
     }
@@ -654,7 +658,11 @@ class AppStorage(private val context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun createSocialPostOnline(author: UserAccount, content: String, imageUrl: String = ""): Result<Unit> {
+    suspend fun createSocialPostReturningIdOnline(
+        author: UserAccount,
+        content: String,
+        imageUrl: String = ""
+    ): Result<String> {
         val firestore = db ?: return Result.failure(Exception("Chưa kết nối Cloud"))
         val cleanText = content.trim()
         if (cleanText.isEmpty() && imageUrl.isEmpty()) return Result.failure(Exception("Vui lòng nhập nội dung hoặc chọn ảnh để đăng"))
@@ -673,9 +681,23 @@ class AppStorage(private val context: Context) {
             data["shareCount"] = 0
             data["timestamp"] = System.currentTimeMillis()
             firestore.collection("social_posts").document(postId).set(data).await()
-            Result.success(Unit)
+            Result.success(postId)
         } catch (e: Exception) {
             Result.failure(Exception(e.localizedMessage ?: "Không thể đăng bài viết"))
+        }
+    }
+
+    suspend fun createSocialPostOnline(author: UserAccount, content: String, imageUrl: String = ""): Result<Unit> {
+        return createSocialPostReturningIdOnline(author, content, imageUrl).map { Unit }
+    }
+
+    suspend fun incrementPostShareCountOnline(post: SocialPost, sharer: UserAccount) {
+        val firestore = db ?: return
+        runCatching {
+            firestore.collection("social_posts").document(post.id)
+                .update("shareCount", FieldValue.increment(1L))
+                .await()
+            pushNotificationOnline(post.authorId, "SHARE", sharer, post.id, post.content.ifBlank { "bài viết có hình ảnh" })
         }
     }
 
@@ -709,7 +731,7 @@ class AppStorage(private val context: Context) {
             data["shareCount"] = 0
             data["timestamp"] = System.currentTimeMillis()
             firestore.collection("social_posts").document(newPostId).set(data).await()
-            firestore.collection("social_posts").document(post.id).update("shareCount", post.shareCount + 1).await()
+            firestore.collection("social_posts").document(post.id).update("shareCount", FieldValue.increment(1L)).await()
             pushNotificationOnline(post.authorId, "SHARE", sharer, post.id, post.content.ifBlank { "bài viết có hình ảnh" })
             Result.success(Unit)
         } catch (e: Exception) {
@@ -1154,9 +1176,11 @@ class AppStorage(private val context: Context) {
         val firestore = db ?: return
         runCatching {
             val snap = firestore.collection("global_chat").get().await()
-            val batch = firestore.batch()
-            snap.documents.forEach { batch.delete(it.reference) }
-            batch.commit().await()
+            snap.documents.chunked(450).forEach { chunk ->
+                val batch = firestore.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
         }
     }
 

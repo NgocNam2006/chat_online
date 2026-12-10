@@ -11,8 +11,8 @@ android {
         applicationId = "com.calendar.io"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "6.1"
+        versionCode = 4
+        versionName = "6.2"
 
         // Lấy key từ biến môi trường khi build trên GitHub Actions
         val firebaseApiKey = (System.getenv("FIREBASE_API_KEY") ?: "")

@@ -57,17 +57,6 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
-private data class PendingPostExtraAttachment(
-    val authorId: String,
-    val createdAtMs: Long,
-    val privacy: PostPrivacy,
-    val feeling: String = "",
-    val extraImages: List<String> = emptyList(),
-    val quoteAuthorName: String = "",
-    val quoteContent: String = "",
-    val quoteImageUrl: String = ""
-)
-
 private fun formatFacebookRelativeTime(timestamp: Long): String {
     if (timestamp <= 0L) return ""
     val diffMs = (System.currentTimeMillis() - timestamp).coerceAtLeast(0L)
@@ -123,8 +112,8 @@ fun SocialFeedScreen(
     var editingPost by remember { mutableStateOf<SocialPost?>(null) }
     var sharingQuotePost by remember { mutableStateOf<SocialPost?>(null) }
     var reportingPost by remember { mutableStateOf<SocialPost?>(null) }
+    var postToDelete by remember { mutableStateOf<SocialPost?>(null) }
     var viewerImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
-    var pendingExtra by remember { mutableStateOf<PendingPostExtraAttachment?>(null) }
 
     LaunchedEffect(Unit) {
         delay(450L)
@@ -146,25 +135,6 @@ fun SocialFeedScreen(
     LaunchedEffect(externalToggleBookmarkedSignal) {
         if (externalToggleBookmarkedSignal > 0) {
             onlyBookmarked = !onlyBookmarked
-        }
-    }
-
-    LaunchedEffect(posts, pendingExtra) {
-        val pending = pendingExtra ?: return@LaunchedEffect
-        val matched = posts.firstOrNull { p ->
-            p.authorId == pending.authorId && p.timestamp >= pending.createdAtMs - 10_000L
-        }
-        if (matched != null) {
-            pendingExtra = null
-            SocialRepository.savePostExtraMetadata(
-                postId = matched.id,
-                privacy = pending.privacy,
-                feeling = pending.feeling,
-                extraImages = pending.extraImages,
-                quoteAuthorName = pending.quoteAuthorName,
-                quoteContent = pending.quoteContent,
-                quoteImageUrl = pending.quoteImageUrl
-            )
         }
     }
 
@@ -518,12 +488,7 @@ fun SocialFeedScreen(
                     onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, currentUser) } },
                     onOpenComments = { activeCommentPost = post },
                     onSharePost = { sharingQuotePost = post },
-                    onDeletePost = {
-                        scope.launch {
-                            storage.deleteSocialPostOnline(post.id)
-                            Toast.makeText(context, "Đã xóa bài viết", Toast.LENGTH_SHORT).show()
-                        }
-                    },
+                    onDeletePost = { postToDelete = post },
                     postExtra = postExtra,
                     isVerifiedAuthor = isVerifiedAuthor,
                     isPinned = isPinnedByAuthor,
@@ -607,29 +572,54 @@ fun SocialFeedScreen(
         }
     }
 
+    if (postToDelete != null) {
+        val target = postToDelete!!
+        AlertDialog(
+            onDismissRequest = { postToDelete = null },
+            title = { Text("Xóa bài viết?", fontWeight = FontWeight.Bold) },
+            text = { Text("Bài viết này sẽ bị xóa vĩnh viễn và không thể khôi phục.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        postToDelete = null
+                        scope.launch {
+                            storage.deleteSocialPostOnline(target.id)
+                            Toast.makeText(context, "Đã xóa bài viết", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                ) {
+                    Text("Xóa")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { postToDelete = null }) { Text("Hủy") }
+            }
+        )
+    }
+
     if (showCreatePostDialog) {
         CreatePostDialog(
             currentUser = currentUser,
             onDismiss = { showCreatePostDialog = false },
-            onPublish = { text, primaryImage, extraImages, privacy, feeling ->
-                val now = System.currentTimeMillis()
+            onPublish = { text, primaryImage, extraImages, privacy, feeling, onDone ->
                 scope.launch {
-                    if (extraImages.isNotEmpty() || privacy != PostPrivacy.PUBLIC || feeling.isNotBlank()) {
-                        pendingExtra = PendingPostExtraAttachment(
-                            authorId = currentUser.id,
-                            createdAtMs = now,
-                            privacy = privacy,
-                            feeling = feeling,
-                            extraImages = extraImages
-                        )
-                    }
-                    storage.createSocialPostOnline(currentUser, text, primaryImage)
-                        .onSuccess {
+                    storage.createSocialPostReturningIdOnline(currentUser, text, primaryImage)
+                        .onSuccess { newPostId ->
+                            if (extraImages.isNotEmpty() || privacy != PostPrivacy.PUBLIC || feeling.isNotBlank()) {
+                                SocialRepository.savePostExtraMetadata(
+                                    postId = newPostId,
+                                    privacy = privacy,
+                                    feeling = feeling,
+                                    extraImages = extraImages
+                                )
+                            }
+                            onDone()
                             showCreatePostDialog = false
                             Toast.makeText(context, "Đã đăng bài viết!", Toast.LENGTH_SHORT).show()
                         }
                         .onFailure {
-                            pendingExtra = null
+                            onDone()
                             Toast.makeText(context, it.message ?: "Lỗi đăng bài", Toast.LENGTH_SHORT).show()
                         }
                 }
@@ -728,23 +718,21 @@ fun SocialFeedScreen(
                             .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết lên bảng tin!", Toast.LENGTH_SHORT).show() }
                             .onFailure { Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show() }
                     } else {
-                        val now = System.currentTimeMillis()
-                        pendingExtra = PendingPostExtraAttachment(
-                            authorId = currentUser.id,
-                            createdAtMs = now,
-                            privacy = privacy,
-                            quoteAuthorName = target.authorName,
-                            quoteContent = origContent,
-                            quoteImageUrl = target.imageUrl
-                        )
-                        storage.createSocialPostOnline(
+                        storage.createSocialPostReturningIdOnline(
                             currentUser,
                             note.trim().ifBlank { "Đã chia sẻ bài viết của ${target.authorName}" },
                             ""
-                        ).onSuccess {
+                        ).onSuccess { newPostId ->
+                            SocialRepository.savePostExtraMetadata(
+                                postId = newPostId,
+                                privacy = privacy,
+                                quoteAuthorName = target.authorName,
+                                quoteContent = origContent,
+                                quoteImageUrl = target.imageUrl
+                            )
+                            storage.incrementPostShareCountOnline(target, currentUser)
                             Toast.makeText(context, "Đã chia sẻ bài viết kèm cảm nghĩ!", Toast.LENGTH_SHORT).show()
                         }.onFailure {
-                            pendingExtra = null
                             Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -1057,11 +1045,16 @@ fun SocialPostCard(
             }
 
             if (displayContent.isNotBlank()) {
-                val shownText = remember(displayContent, isContentExpanded, isLongContent) {
-                    if (!isLongContent || isContentExpanded) displayContent
-                    else displayContent.take(105).trimEnd()
+                val truncatedPreview = remember(displayContent) {
+                    val lines = displayContent.lines()
+                    val byLines = if (lines.size > 2) lines.take(2).joinToString("\n") else displayContent
+                    if (byLines.length > 105) byLines.take(105).trimEnd() else byLines.trimEnd()
                 }
-                val annotatedText = remember(shownText, isLongContent, isContentExpanded) {
+                val canTruncate = truncatedPreview.length < displayContent.trimEnd().length
+                val shownText = remember(displayContent, truncatedPreview, isContentExpanded, canTruncate) {
+                    if (!canTruncate || isContentExpanded) displayContent else truncatedPreview
+                }
+                val annotatedText = remember(shownText, canTruncate, isContentExpanded) {
                     buildAnnotatedString {
                         val regex = Regex("#[\\p{L}\\p{N}_]+")
                         var lastIdx = 0
@@ -1077,7 +1070,7 @@ fun SocialPostCard(
                         if (lastIdx < shownText.length) {
                             append(shownText.substring(lastIdx))
                         }
-                        if (isLongContent && !isContentExpanded) {
+                        if (canTruncate && !isContentExpanded) {
                             withStyle(SpanStyle(color = Color(0xFF65676B), fontWeight = FontWeight.SemiBold)) {
                                 append("... xem thêm")
                             }
@@ -1091,7 +1084,7 @@ fun SocialPostCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = isLongContent) { isContentExpanded = !isContentExpanded }
+                        .clickable(enabled = canTruncate) { isContentExpanded = !isContentExpanded }
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 )
 
@@ -1351,7 +1344,8 @@ private fun CreatePostDialog(
         primaryImage: String,
         extraImages: List<String>,
         privacy: PostPrivacy,
-        feeling: String
+        feeling: String,
+        onDone: () -> Unit
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -1508,16 +1502,18 @@ private fun CreatePostDialog(
                     isSubmitting = true
                     val primary = selectedImages.firstOrNull().orEmpty()
                     val extras = if (selectedImages.size > 1) selectedImages.drop(1) else emptyList()
-                    onPublish(content, primary, extras, selectedPrivacy, selectedFeeling)
+                    onPublish(content, primary, extras, selectedPrivacy, selectedFeeling) {
+                        isSubmitting = false
+                    }
                 },
                 enabled = !isSubmitting && (content.isNotBlank() || selectedImages.isNotEmpty()),
                 colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
             ) {
-                Text("Đăng bài", fontWeight = FontWeight.Bold)
+                Text(if (isSubmitting) "Đang đăng..." else "Đăng bài", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Hủy") }
+            TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Hủy") }
         }
     )
 }

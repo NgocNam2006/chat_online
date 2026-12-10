@@ -536,13 +536,17 @@ private fun AuthEmailOtpDialog(
                         )
                         if (verifyRes.isSuccess) {
                             if (challenge.isRegistrationVerify) {
-                                SecurityRepository.bindUserEmail(
+                                val bindRes = SecurityRepository.bindUserEmail(
                                     userId = challenge.user.id,
                                     email = challenge.email,
                                     verified = true
                                 )
+                                if (bindRes.isFailure) {
+                                    isBusy = false
+                                    errorMsg = bindRes.exceptionOrNull()?.message ?: "Không thể lưu trạng thái xác minh email"
+                                    return@launch
+                                }
                             }
-                            isBusy = false
                             onVerified(challenge.user)
                         } else {
                             isBusy = false

@@ -30,6 +30,7 @@ data class UserAccount(
     val role: UserRole = UserRole.USER,
     val isBanned: Boolean = false,
     val isChatBanned: Boolean = false,
+    val lastActive: Long = 0L,
     val createdAt: Long = System.currentTimeMillis()
 )
 

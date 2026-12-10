@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
@@ -436,13 +438,15 @@ fun StoryViewerDialog(
     LaunchedEffect(story.id) {
         SocialRepository.markStoryViewed(story.id, currentUser.id)
         val steps = 60
-        for (i in 1..steps) {
-            if (!showViewersSheet) {
-                progress = i / steps.toFloat()
-            }
+        var step = 0
+        while (step < steps) {
             delay(100L)
+            if (!showViewersSheet) {
+                step++
+                progress = step / steps.toFloat()
+            }
         }
-        if (!showViewersSheet) onDismiss()
+        onDismiss()
     }
 
     Dialog(
@@ -545,7 +549,12 @@ fun StoryViewerDialog(
             onDismissRequest = { showViewersSheet = false },
             title = { Text("Người đã xem Tin (${story.viewerIds.size})", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     if (viewers.isEmpty()) {
                         Text("Chưa có dữ liệu người xem", fontSize = 13.sp, color = Color.Gray)
                     } else {
@@ -815,7 +824,8 @@ fun NestedCommentsBottomSheet(
     verifiedMap: Map<String, UserSocialMeta>,
     onAddLegacyComment: (String) -> Unit,
     onOpenProfile: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isGroupPost: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     val comments by remember(post.id) {
@@ -892,7 +902,13 @@ fun NestedCommentsBottomSheet(
                                 },
                                 onReply = { replyingTo = root },
                                 onDelete = {
-                                    scope.launch { SocialRepository.deleteNestedComment(root.id) }
+                                    scope.launch {
+                                        SocialRepository.deleteNestedComment(
+                                            commentId = root.id,
+                                            postId = post.id,
+                                            isGroupPost = isGroupPost
+                                        )
+                                    }
                                 }
                             )
 
@@ -917,7 +933,13 @@ fun NestedCommentsBottomSheet(
                                         replyingTo = root.copy(authorName = reply.authorName)
                                     },
                                     onDelete = {
-                                        scope.launch { SocialRepository.deleteNestedComment(reply.id) }
+                                        scope.launch {
+                                            SocialRepository.deleteNestedComment(
+                                                commentId = reply.id,
+                                                postId = post.id,
+                                                isGroupPost = isGroupPost
+                                            )
+                                        }
                                     }
                                 )
                             }
@@ -1240,6 +1262,7 @@ fun FriendSuggestionsRow(
             u.id != currentUser.id &&
                 !currentUser.friendIds.contains(u.id) &&
                 !currentUser.blockedIds.contains(u.id) &&
+                !u.blockedIds.contains(currentUser.id) &&
                 !u.isBanned
         }.sortedByDescending { u ->
             u.friendIds.count { currentUser.friendIds.contains(it) }
@@ -1445,6 +1468,19 @@ fun VoiceRecorderIconButton(
     }
 }
 
+private object ActiveVoicePlayer {
+    var activePlayer: MediaPlayer? = null
+    var onActiveStopped: (() -> Unit)? = null
+
+    fun stopCurrent() {
+        runCatching { activePlayer?.stop() }
+        runCatching { activePlayer?.release() }
+        activePlayer = null
+        onActiveStopped?.invoke()
+        onActiveStopped = null
+    }
+}
+
 @Composable
 fun VoiceMessagePlayerChip(
     voice: VoiceMessageItem,
@@ -1452,13 +1488,19 @@ fun VoiceMessagePlayerChip(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var isPlaying by remember { mutableStateOf(false) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
     DisposableEffect(voice.id) {
         onDispose {
+            if (ActiveVoicePlayer.activePlayer === mediaPlayer) {
+                ActiveVoicePlayer.activePlayer = null
+                ActiveVoicePlayer.onActiveStopped = null
+            }
             runCatching { mediaPlayer?.stop() }
             runCatching { mediaPlayer?.release() }
+            runCatching { File(context.cacheDir, "play_${voice.id}.m4a").delete() }
         }
     }
 
@@ -1473,29 +1515,49 @@ fun VoiceMessagePlayerChip(
             modifier = Modifier
                 .clickable {
                     if (isPlaying) {
-                        runCatching { mediaPlayer?.stop() }
-                        runCatching { mediaPlayer?.release() }
+                        ActiveVoicePlayer.stopCurrent()
                         mediaPlayer = null
                         isPlaying = false
                     } else {
-                        runCatching {
-                            val bytes = Base64.decode(voice.audioBase64, Base64.DEFAULT)
-                            val tempFile = File(context.cacheDir, "play_${voice.id}.m4a")
-                            tempFile.writeBytes(bytes)
-                            val mp = MediaPlayer().apply {
-                                setDataSource(tempFile.absolutePath)
-                                prepare()
-                                setOnCompletionListener {
+                        ActiveVoicePlayer.stopCurrent()
+                        scope.launch {
+                            val tempFile = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val bytes = Base64.decode(voice.audioBase64, Base64.DEFAULT)
+                                    val f = File(context.cacheDir, "play_${voice.id}.m4a")
+                                    f.writeBytes(bytes)
+                                    f
+                                }.getOrNull()
+                            }
+                            if (tempFile == null) {
+                                Toast.makeText(context, "Không phát được tin nhắn thoại", Toast.LENGTH_SHORT).show()
+                                return@launch
+                            }
+                            runCatching {
+                                val mp = MediaPlayer().apply {
+                                    setDataSource(tempFile.absolutePath)
+                                    prepare()
+                                    setOnCompletionListener {
+                                        isPlaying = false
+                                        if (ActiveVoicePlayer.activePlayer === this) {
+                                            ActiveVoicePlayer.activePlayer = null
+                                            ActiveVoicePlayer.onActiveStopped = null
+                                        }
+                                        runCatching { release() }
+                                        mediaPlayer = null
+                                    }
+                                    start()
+                                }
+                                mediaPlayer = mp
+                                ActiveVoicePlayer.activePlayer = mp
+                                ActiveVoicePlayer.onActiveStopped = {
                                     isPlaying = false
-                                    runCatching { release() }
                                     mediaPlayer = null
                                 }
-                                start()
+                                isPlaying = true
+                            }.onFailure {
+                                Toast.makeText(context, "Không phát được tin nhắn thoại", Toast.LENGTH_SHORT).show()
                             }
-                            mediaPlayer = mp
-                            isPlaying = true
-                        }.onFailure {
-                            Toast.makeText(context, "Không phát được tin nhắn thoại", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }

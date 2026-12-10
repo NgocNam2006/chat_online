@@ -26,6 +26,7 @@ import com.calendar.io.data.ContentReport
 import com.calendar.io.data.MaintenanceState
 import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UpgradeRepository
+import com.calendar.io.data.UserPresenceInfo
 import com.calendar.io.model.BuffRequest
 import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
@@ -507,15 +508,22 @@ fun AdminDashboardScreen(
 
         items(
             count = filteredUsers.size,
-            key = { idx -> "u_${idx}_${filteredUsers[idx].id}" }
+            key = { idx -> filteredUsers[idx].id }
         ) { idx ->
             val user = filteredUsers[idx]
             val isMe = user.id == currentUser.id
             val totalFol = user.followerIds.size + user.boostedFollowers
             val isVerified = userMetaMap[user.id]?.isVerified == true
-            val presence by remember(user.id) {
-                UpgradeRepository.observeUserPresence(user.id)
-            }.collectAsState(initial = null)
+            val presence = remember(user.id, user.lastActive, user.isBanned) {
+                UserPresenceInfo(
+                    userId = user.id,
+                    username = user.username,
+                    displayName = user.displayName,
+                    avatar = user.avatarUrl,
+                    lastActive = user.lastActive,
+                    isBanned = user.isBanned
+                )
+            }
 
             Card(
                 shape = RoundedCornerShape(16.dp),

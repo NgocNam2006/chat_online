@@ -50,36 +50,39 @@ object InAppUpdater {
                     readTimeout = 30000
                     connect()
                 }
+                try {
+                    if (connection.responseCode !in 200..299) {
+                        throw Exception("Máy chủ trả về mã lỗi ${connection.responseCode}")
+                    }
 
-                if (connection.responseCode !in 200..299) {
-                    throw Exception("Máy chủ trả về mã lỗi ${connection.responseCode}")
-                }
+                    val totalBytes = connection.contentLength
+                    var downloadedBytes = 0L
+                    var lastPercent = -1
 
-                val totalBytes = connection.contentLength
-                var downloadedBytes = 0L
-                var lastPercent = -1
-
-                connection.inputStream.use { input ->
-                    FileOutputStream(targetFile).use { output ->
-                        val buffer = ByteArray(8192)
-                        var bytesRead: Int
-                        while (input.read(buffer).also { bytesRead = it } != -1) {
-                            output.write(buffer, 0, bytesRead)
-                            downloadedBytes += bytesRead
-                            if (totalBytes > 0) {
-                                val percent = ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
-                                if (percent != lastPercent) {
-                                    lastPercent = percent
-                                    withContext(Dispatchers.Main) {
-                                        onProgress(percent)
+                    connection.inputStream.use { input ->
+                        FileOutputStream(targetFile).use { output ->
+                            val buffer = ByteArray(8192)
+                            var bytesRead: Int
+                            while (input.read(buffer).also { bytesRead = it } != -1) {
+                                output.write(buffer, 0, bytesRead)
+                                downloadedBytes += bytesRead
+                                if (totalBytes > 0) {
+                                    val percent = ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent
+                                        withContext(Dispatchers.Main) {
+                                            onProgress(percent)
+                                        }
                                     }
                                 }
                             }
+                            output.flush()
                         }
-                        output.flush()
                     }
+                    targetFile
+                } finally {
+                    connection.disconnect()
                 }
-                targetFile
             }.getOrElse { err ->
                 withContext(Dispatchers.Main) {
                     onError(err.localizedMessage ?: "Lỗi tải gói cập nhật")

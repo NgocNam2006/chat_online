@@ -19,14 +19,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PostImageView(
@@ -39,21 +43,24 @@ fun PostImageView(
 
     var showFullScreen by remember { mutableStateOf(false) }
 
-    val imageBitmap = remember(imageData) {
-        runCatching {
-            val cleanBase64 = if (imageData.contains(",")) {
-                imageData.substringAfter(",")
-            } else {
-                imageData
-            }
-            val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
+    val imageBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imageData) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val cleanBase64 = if (imageData.contains(",")) {
+                    imageData.substringAfter(",")
+                } else {
+                    imageData
+                }
+                val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        }
     }
 
     if (imageBitmap != null) {
+        val bmp = imageBitmap!!
         Image(
-            bitmap = imageBitmap,
+            bitmap = bmp,
             contentDescription = "Hình ảnh đính kèm",
             contentScale = ContentScale.Crop,
             modifier = modifier
@@ -75,7 +82,7 @@ fun PostImageView(
                 },
                 text = {
                     Image(
-                        bitmap = imageBitmap,
+                        bitmap = bmp,
                         contentDescription = "Xem ảnh đầy đủ",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier

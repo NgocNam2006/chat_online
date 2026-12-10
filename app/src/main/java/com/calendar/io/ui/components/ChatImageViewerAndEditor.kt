@@ -774,7 +774,7 @@ fun ChatImageEditorDialog(
     var filterPreset by remember { mutableStateOf(ImageFilterPreset.NONE) }
 
     var brushColor by remember { mutableStateOf(Color(0xFFEF4444)) }
-    var brushWidthFraction by remember { mutableFloatStateOf(0.012f) }
+    var brushWidthFraction by remember { mutableFloatStateOf(0.013f) }
     var strokes by remember { mutableStateOf<List<DrawStroke>>(emptyList()) }
     var currentStrokePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
 

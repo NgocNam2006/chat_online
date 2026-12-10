@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -269,7 +270,15 @@ fun MainAppScaffold(
     }
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var lastSelectedRoute by remember { mutableStateOf("feed") }
+    LaunchedEffect(tabs) {
+        val mappedIdx = tabs.indexOfFirst { it.route == lastSelectedRoute }
+        selectedTabIndex = if (mappedIdx >= 0) mappedIdx else 0
+    }
     val currentTab = tabs.getOrElse(selectedTabIndex) { tabs.first() }
+    LaunchedEffect(currentTab.route) {
+        lastSelectedRoute = currentTab.route
+    }
     val announcement by storage.observeSystemAnnouncement().collectAsState(initial = "")
     var dismissedBannerText by remember { mutableStateOf<String?>(null) }
 
@@ -280,6 +289,9 @@ fun MainAppScaffold(
     var feedToggleBookmarkedSignal by remember { mutableIntStateOf(0) }
 
     var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = viewingProfileUserId != null) {
+        viewingProfileUserId = null
+    }
     var chatSubTabIndex by remember { mutableIntStateOf(0) }
     var directPrivatePartnerId by remember { mutableStateOf<String?>(null) }
     var activePrivatePartnerId by remember { mutableStateOf<String?>(null) }
@@ -338,10 +350,16 @@ fun MainAppScaffold(
             val isViewingSamePartner =
                 currentTab.route == "chat" && chatSubTabIndex == 1 && viewingProfileUserId == null && activePrivatePartnerId == newest.senderId
             if (!isViewingSamePartner && !notifHelper.isPrivateMuted(newest.senderId)) {
+                val preview = when {
+                    newest.content.isNotEmpty() -> newest.content
+                    newest.pollQuestion.isNotEmpty() -> "📊 Bình chọn: ${newest.pollQuestion}"
+                    newest.imageUrl.isNotEmpty() -> "📷 Đã gửi một hình ảnh"
+                    else -> "Bạn có tin nhắn mới"
+                }
                 notifHelper.showMessageNotification(
                     notificationId = newest.senderId.hashCode(),
                     title = "Tin nhắn riêng từ ${newest.senderName}",
-                    body = newest.content
+                    body = preview
                 )
             }
             badgeTick++
@@ -363,13 +381,16 @@ fun MainAppScaffold(
         chatSubTabIndex,
         viewingProfileUserId,
         liveSelf.blockedIds,
+        liveSelf.friendIds,
         badgeTick
     ) {
+        val friendIdSet = liveSelf.friendIds.toSet()
         incomingPrivateMessages
             .filter { msg ->
                 val isCurrentlyOpen =
                     currentTab.route == "chat" && chatSubTabIndex == 1 && viewingProfileUserId == null && activePrivatePartnerId == msg.senderId
                 !isCurrentlyOpen &&
+                    friendIdSet.contains(msg.senderId) &&
                     !liveSelf.blockedIds.contains(msg.senderId) &&
                     msg.timestamp > notifHelper.getLastReadPrivate(msg.senderId)
             }
@@ -643,7 +664,11 @@ fun MainAppScaffold(
                     }
                 }
 
-                if (pinnedAnnouncement.active && pinnedAnnouncement.content.isNotBlank()) {
+                val showSystemBanner = announcement.isNotBlank() && announcement != dismissedBannerText
+                if (pinnedAnnouncement.active &&
+                    pinnedAnnouncement.content.isNotBlank() &&
+                    !(showSystemBanner && pinnedAnnouncement.content.trim() == announcement.trim())
+                ) {
                     Surface(
                         color = Color(0xFFE7F3FF),
                         modifier = Modifier.fillMaxWidth()

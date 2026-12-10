@@ -74,7 +74,7 @@ fun NotificationsScreen(
                     text = if (unreadCount > 0) "Mới ($unreadCount chưa đọc)" else "Tất cả thông báo",
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    color = Color(0xFF0F172A)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 if (unreadCount > 0) {
                     TextButton(
@@ -98,7 +98,7 @@ fun NotificationsScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(2.dp)
                 ) {
                     Column(
@@ -112,7 +112,7 @@ fun NotificationsScreen(
                                 text = "Lời mời kết bạn",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 16.sp,
-                                color = Color(0xFF0F172A)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Surface(color = DangerRed, shape = CircleShape) {
@@ -140,12 +140,12 @@ fun NotificationsScreen(
                                         text = req.fromUserName,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
-                                        color = Color(0xFF0F172A)
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = "Đã gửi lời mời kết bạn cho bạn",
                                         fontSize = 12.sp,
-                                        color = Color(0xFF64748B)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -257,7 +257,11 @@ private fun NotificationRowCard(
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (item.isRead) Color.White else Color(0xFFEFF6FF)
+            containerColor = if (item.isRead) {
+                MaterialTheme.colorScheme.surface
+            } else {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+            }
         ),
         elevation = CardDefaults.cardElevation(if (item.isRead) 1.dp else 2.dp),
         modifier = Modifier
@@ -291,15 +295,16 @@ private fun NotificationRowCard(
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
+                val primaryTextColor = MaterialTheme.colorScheme.onSurface
                 Text(
                     text = buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = primaryTextColor)) {
                             append(item.actorName)
                         }
                         append(" $actionText")
                     },
                     fontSize = 13.sp,
-                    color = Color(0xFF334155),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -307,7 +312,7 @@ private fun NotificationRowCard(
                     Text(
                         text = "\"${item.previewText}\"",
                         fontSize = 12.sp,
-                        color = Color(0xFF64748B),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -315,7 +320,7 @@ private fun NotificationRowCard(
                 Text(
                     text = timeStr,
                     fontSize = 11.sp,
-                    color = if (item.isRead) Color(0xFF94A3B8) else Color(0xFF2563EB),
+                    color = if (item.isRead) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF2563EB),
                     fontWeight = if (item.isRead) FontWeight.Normal else FontWeight.SemiBold
                 )
             }

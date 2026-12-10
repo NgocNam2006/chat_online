@@ -3,6 +3,7 @@ package com.calendar.io.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -72,9 +73,29 @@ fun ProfileScreen(
         else allUsers.find { it.id == targetUserId }
     }
 
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
+
     if (profileUser == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = IndigoPrimary)
+            if (allUsers.isNotEmpty()) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Text(
+                        "Không tìm thấy người dùng này hoặc tài khoản đã bị xóa.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (onBack != null) {
+                        Button(onClick = onBack) { Text("Quay lại") }
+                    }
+                }
+            } else {
+                CircularProgressIndicator(color = IndigoPrimary)
+            }
         }
         return
     }
@@ -119,8 +140,21 @@ fun ProfileScreen(
         }.sortedByDescending { if (it.id == pinnedPostId) Long.MAX_VALUE else it.timestamp }
     }
 
-    val bookmarkedPosts = remember(allPosts, bookmarkedIds) {
-        allPosts.filter { bookmarkedIds.contains(it.id) }
+    val bookmarkedPosts = remember(allPosts, bookmarkedIds, postExtrasMap, liveSelf.blockedIds, liveSelf.friendIds, liveSelf.id, liveSelf.role) {
+        allPosts.filter { post ->
+            if (!bookmarkedIds.contains(post.id)) return@filter false
+            if (liveSelf.blockedIds.contains(post.authorId)) return@filter false
+            val privacy = PostPrivacy.fromCode(postExtrasMap[post.id]?.privacy)
+            when (privacy) {
+                PostPrivacy.PUBLIC -> true
+                PostPrivacy.FRIENDS ->
+                    post.authorId == liveSelf.id ||
+                        liveSelf.role == UserRole.ADMIN ||
+                        liveSelf.friendIds.contains(post.authorId)
+                PostPrivacy.ONLY_ME ->
+                    post.authorId == liveSelf.id || liveSelf.role == UserRole.ADMIN
+            }
+        }
     }
 
     // 0: Tất cả | 1: Ảnh | 2: Đã lưu (chỉ hiện với chính mình)
@@ -137,6 +171,8 @@ fun ProfileScreen(
     var showConnectionsDialog by remember { mutableStateOf(false) }
     var connectionsInitialTab by remember { mutableIntStateOf(0) }
     var showReportUserDialog by remember { mutableStateOf(false) }
+    var showUnfriendConfirm by remember { mutableStateOf(false) }
+    var showBlockConfirm by remember { mutableStateOf(false) }
 
     var activeCommentPost by remember { mutableStateOf<SocialPost?>(null) }
     var editingPost by remember { mutableStateOf<SocialPost?>(null) }
@@ -522,17 +558,12 @@ fun ProfileScreen(
                                     }
                                     isFriend -> {
                                         Button(
-                                            onClick = {
-                                                scope.launch {
-                                                    storage.unfriendUserOnline(liveSelf.id, profileUser.id)
-                                                    Toast.makeText(context, "Đã hủy kết bạn", Toast.LENGTH_SHORT).show()
-                                                }
-                                            },
+                                            onClick = { showUnfriendConfirm = true },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color(0xFFE2E8F0),
-                                                contentColor = Color(0xFF0F172A)
+                                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = MaterialTheme.colorScheme.onSurface
                                             )
                                         ) {
                                             Icon(Icons.Default.HowToReg, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -568,8 +599,8 @@ fun ProfileScreen(
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color(0xFFE2E8F0),
-                                                contentColor = Color(0xFF475569)
+                                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         ) {
                                             Icon(Icons.Default.ScheduleSend, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -610,8 +641,8 @@ fun ProfileScreen(
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (canMessage) EmeraldPrimary else Color(0xFFF1F5F9),
-                                            contentColor = if (canMessage) Color.White else Color(0xFF94A3B8)
+                                            containerColor = if (canMessage) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = if (canMessage) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     ) {
                                         Icon(
@@ -631,16 +662,7 @@ fun ProfileScreen(
                             ) {
                                 if (!isBlockedByMe) {
                                     OutlinedButton(
-                                        onClick = {
-                                            scope.launch {
-                                                storage.blockUserOnline(liveSelf.id, profileUser.id)
-                                                Toast.makeText(
-                                                    context,
-                                                    "Đã chặn ${profileUser.displayName} nhắn tin riêng",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        },
+                                        onClick = { showBlockConfirm = true },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(10.dp)
                                     ) {
@@ -1012,15 +1034,84 @@ fun ProfileScreen(
 
     if (sharingQuotePost != null) {
         val target = sharingQuotePost!!
+        val existingExtra = postExtrasMap[target.id]
+        val origContent = existingExtra?.editedContent?.takeIf { existingExtra.isEdited && it.isNotBlank() } ?: target.content
         QuoteShareDialog(
-            post = target,
+            post = target.copy(content = origContent),
             onDismiss = { sharingQuotePost = null },
-            onConfirmShare = { _, _ ->
+            onConfirmShare = { note, privacy ->
                 sharingQuotePost = null
                 scope.launch {
-                    storage.shareSocialPostOnline(target, liveSelf)
-                        .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết!", Toast.LENGTH_SHORT).show() }
+                    if (note.isBlank() && privacy == PostPrivacy.PUBLIC) {
+                        storage.shareSocialPostOnline(target, liveSelf)
+                            .onSuccess { Toast.makeText(context, "Đã chia sẻ bài viết!", Toast.LENGTH_SHORT).show() }
+                            .onFailure { Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show() }
+                    } else {
+                        storage.createSocialPostReturningIdOnline(
+                            liveSelf,
+                            note.trim().ifBlank { "Đã chia sẻ bài viết của ${target.authorName}" },
+                            ""
+                        ).onSuccess { newPostId ->
+                            SocialRepository.savePostExtraMetadata(
+                                postId = newPostId,
+                                privacy = privacy,
+                                quoteAuthorName = target.authorName,
+                                quoteContent = origContent,
+                                quoteImageUrl = target.imageUrl
+                            )
+                            storage.incrementPostShareCountOnline(target, liveSelf)
+                            Toast.makeText(context, "Đã chia sẻ bài viết kèm cảm nghĩ!", Toast.LENGTH_SHORT).show()
+                        }.onFailure {
+                            Toast.makeText(context, it.message ?: "Lỗi chia sẻ", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
+            }
+        )
+    }
+
+    if (showUnfriendConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUnfriendConfirm = false },
+            title = { Text("Hủy kết bạn?", fontWeight = FontWeight.Bold) },
+            text = { Text("Bạn có chắc muốn hủy kết bạn với ${profileUser.displayName}?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showUnfriendConfirm = false
+                        scope.launch {
+                            storage.unfriendUserOnline(liveSelf.id, profileUser.id)
+                            Toast.makeText(context, "Đã hủy kết bạn", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                ) { Text("Hủy kết bạn") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnfriendConfirm = false }) { Text("Đóng") }
+            }
+        )
+    }
+
+    if (showBlockConfirm) {
+        AlertDialog(
+            onDismissRequest = { showBlockConfirm = false },
+            title = { Text("Chặn ${profileUser.displayName}?", fontWeight = FontWeight.Bold) },
+            text = { Text("Hai bạn sẽ tự động hủy kết bạn và không thể nhắn tin riêng với nhau.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBlockConfirm = false
+                        scope.launch {
+                            storage.blockUserOnline(liveSelf.id, profileUser.id)
+                            Toast.makeText(context, "Đã chặn ${profileUser.displayName}", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                ) { Text("Chặn") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBlockConfirm = false }) { Text("Hủy") }
             }
         )
     }

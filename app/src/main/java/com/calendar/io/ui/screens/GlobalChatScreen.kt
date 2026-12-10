@@ -3,6 +3,7 @@ package com.calendar.io.ui.screens
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -39,8 +40,10 @@ import com.calendar.io.data.AppStorage
 import com.calendar.io.data.ReplyQuote
 import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UpgradeRepository
+import com.calendar.io.data.UserPresenceInfo
 import com.calendar.io.data.UserSocialMeta
 import com.calendar.io.data.VoiceMessageItem
+import kotlinx.coroutines.CoroutineScope
 import com.calendar.io.model.ChatGroup
 import com.calendar.io.model.ChatMessage
 import com.calendar.io.model.GroupMessage
@@ -577,14 +580,17 @@ private fun PublicGlobalChatPane(
         messages.lastOrNull { it.isPinned && !recalledIds.contains(it.id) }
     }
 
-    val timeline = remember(messages, voiceMessages, chatSearchQuery) {
+    val timeline = remember(messages, voiceMessages, chatSearchQuery, recalledIds) {
         val q = chatSearchQuery.trim()
         val combined = buildList<ChatTimelineEntry> {
             messages.forEach { msg ->
+                val isRecalled = recalledIds.contains(msg.id)
                 if (q.isBlank() ||
-                    msg.content.contains(q, ignoreCase = true) ||
-                    msg.senderName.contains(q, ignoreCase = true) ||
-                    msg.pollQuestion.contains(q, ignoreCase = true)
+                    (!isRecalled && (
+                        msg.content.contains(q, ignoreCase = true) ||
+                            msg.senderName.contains(q, ignoreCase = true) ||
+                            msg.pollQuestion.contains(q, ignoreCase = true)
+                        ))
                 ) {
                     add(ChatTimelineEntry.PublicItem(msg))
                 }
@@ -598,19 +604,26 @@ private fun PublicGlobalChatPane(
         combined.sortedBy { it.sortTime }
     }
 
+    var lastTypingSentMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(inputText) {
         if (inputText.isNotBlank()) {
-            SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, true)
+            val now = System.currentTimeMillis()
+            if (now - lastTypingSentMs >= 2500L) {
+                lastTypingSentMs = now
+                SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, true)
+            }
             delay(4000L)
+            lastTypingSentMs = 0L
             SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
-        } else {
+        } else if (lastTypingSentMs != 0L) {
+            lastTypingSentMs = 0L
             SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
         }
     }
 
     DisposableEffect(roomKey) {
         onDispose {
-            scope.launch {
+            CoroutineScope(Dispatchers.IO).launch {
                 SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
             }
         }
@@ -1234,9 +1247,16 @@ private fun PrivateContactsListPane(
             ) {
                 items(filtered, key = { it.id }) { friend ->
                     val unread = unreadMap[friend.id] ?: 0
-                    val presence by remember(friend.id) {
-                        UpgradeRepository.observeUserPresence(friend.id)
-                    }.collectAsState(initial = null)
+                    val presence = remember(friend.id, friend.lastActive, friend.isBanned) {
+                        UserPresenceInfo(
+                            userId = friend.id,
+                            username = friend.username,
+                            displayName = friend.displayName,
+                            avatar = friend.avatarUrl,
+                            lastActive = friend.lastActive,
+                            isBanned = friend.isBanned
+                        )
+                    }
 
                     Card(
                         shape = RoundedCornerShape(16.dp),
@@ -1326,15 +1346,20 @@ private fun PrivateRoomChatPane(
     var chatSearchQuery by remember { mutableStateOf("") }
     var viewingImageTarget by remember { mutableStateOf<ChatImageViewerTarget?>(null) }
 
+    BackHandler(onBack = onBack)
+
     val isAdmin = currentUser.role == UserRole.ADMIN
 
-    val timeline = remember(messages, voiceMessages, chatSearchQuery) {
+    val timeline = remember(messages, voiceMessages, chatSearchQuery, recalledIds) {
         val q = chatSearchQuery.trim()
         val combined = buildList<ChatTimelineEntry> {
             messages.forEach { msg ->
+                val isRecalled = recalledIds.contains(msg.id)
                 if (q.isBlank() ||
-                    msg.content.contains(q, ignoreCase = true) ||
-                    msg.pollQuestion.contains(q, ignoreCase = true)
+                    (!isRecalled && (
+                        msg.content.contains(q, ignoreCase = true) ||
+                            msg.pollQuestion.contains(q, ignoreCase = true)
+                        ))
                 ) {
                     add(ChatTimelineEntry.PrivateItem(msg))
                 }
@@ -1348,19 +1373,26 @@ private fun PrivateRoomChatPane(
         combined.sortedBy { it.sortTime }
     }
 
+    var lastTypingSentMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(inputText, canSendPrivateMessage) {
         if (canSendPrivateMessage && inputText.isNotBlank()) {
-            SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, true)
+            val now = System.currentTimeMillis()
+            if (now - lastTypingSentMs >= 2500L) {
+                lastTypingSentMs = now
+                SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, true)
+            }
             delay(4000L)
+            lastTypingSentMs = 0L
             SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
-        } else {
+        } else if (lastTypingSentMs != 0L) {
+            lastTypingSentMs = 0L
             SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
         }
     }
 
     DisposableEffect(roomKey) {
         onDispose {
-            scope.launch {
+            CoroutineScope(Dispatchers.IO).launch {
                 SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
             }
         }
@@ -2005,16 +2037,21 @@ private fun GroupRoomChatPane(
     var chatSearchQuery by remember { mutableStateOf("") }
     var viewingImageTarget by remember { mutableStateOf<ChatImageViewerTarget?>(null) }
 
+    BackHandler(onBack = onBack)
+
     val isAdmin = currentUser.role == UserRole.ADMIN
 
-    val timeline = remember(messages, voiceMessages, chatSearchQuery) {
+    val timeline = remember(messages, voiceMessages, chatSearchQuery, recalledIds) {
         val q = chatSearchQuery.trim()
         val combined = buildList<ChatTimelineEntry> {
             messages.forEach { msg ->
+                val isRecalled = recalledIds.contains(msg.id)
                 if (q.isBlank() ||
-                    msg.content.contains(q, ignoreCase = true) ||
-                    msg.senderName.contains(q, ignoreCase = true) ||
-                    msg.pollQuestion.contains(q, ignoreCase = true)
+                    (!isRecalled && (
+                        msg.content.contains(q, ignoreCase = true) ||
+                            msg.senderName.contains(q, ignoreCase = true) ||
+                            msg.pollQuestion.contains(q, ignoreCase = true)
+                        ))
                 ) {
                     add(ChatTimelineEntry.GroupItem(msg))
                 }
@@ -2028,19 +2065,26 @@ private fun GroupRoomChatPane(
         combined.sortedBy { it.sortTime }
     }
 
+    var lastTypingSentMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(inputText) {
         if (inputText.isNotBlank()) {
-            SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, true)
+            val now = System.currentTimeMillis()
+            if (now - lastTypingSentMs >= 2500L) {
+                lastTypingSentMs = now
+                SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, true)
+            }
             delay(4000L)
+            lastTypingSentMs = 0L
             SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
-        } else {
+        } else if (lastTypingSentMs != 0L) {
+            lastTypingSentMs = 0L
             SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
         }
     }
 
     DisposableEffect(roomKey) {
         onDispose {
-            scope.launch {
+            CoroutineScope(Dispatchers.IO).launch {
                 SocialRepository.updateTypingStatus(roomKey, currentUser.id, currentUser.displayName.ifBlank { "Thành viên" }, false)
             }
         }
@@ -2475,7 +2519,12 @@ private fun GroupRoomChatPane(
             onDismissRequest = { showMembersDialog = false },
             title = { Text("Thành viên nhóm (${groupMembers.size})", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .heightIn(max = 340.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     groupMembers.forEach { member ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

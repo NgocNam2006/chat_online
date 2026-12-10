@@ -238,7 +238,7 @@ fun DonateScreen() {
                         .clickable {
                             copyAccountNumber(showAppHint = true)
                             val bankIntent = context.packageManager.getLaunchIntentForPackage("com.VCB")
-                                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://dl.vietqr.io/pay?app=vcb&ba=1070305973@vcb"))
+                                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://dl.vietqr.io/pay?app=vcb&ba=${accountNumber}@vcb"))
                             runCatching {
                                 bankIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 context.startActivity(bankIntent)
@@ -282,30 +282,32 @@ private fun fetchVietQrDirect(
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "application/json")
         }
-        val bodyJson = JSONObject().apply {
-            put("accountNo", accountNo)
-            put("accountName", accountName)
-            put("acqId", acqId)
-            put("template", "qr_only")
-        }.toString()
+        try {
+            val bodyJson = JSONObject().apply {
+                put("accountNo", accountNo)
+                put("accountName", accountName)
+                put("acqId", acqId)
+                put("template", "qr_only")
+            }.toString()
 
-        conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
+            conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
 
-        if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-            val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+                val dataUrl = JSONObject(responseText)
+                    .optJSONObject("data")
+                    ?.optString("qrDataURL")
+                    .orEmpty()
+                val base64Part = dataUrl.substringAfter("base64,", "")
+                if (base64Part.isNotEmpty()) {
+                    val decodedBytes = Base64.decode(base64Part, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
+                } else null
+            } else {
+                null
+            }
+        } finally {
             conn.disconnect()
-            val dataUrl = JSONObject(responseText)
-                .optJSONObject("data")
-                ?.optString("qrDataURL")
-                .orEmpty()
-            val base64Part = dataUrl.substringAfter("base64,", "")
-            if (base64Part.isNotEmpty()) {
-                val decodedBytes = Base64.decode(base64Part, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
-            } else null
-        } else {
-            conn.disconnect()
-            null
         }
     }.getOrNull()
 
@@ -319,11 +321,14 @@ private fun fetchVietQrDirect(
             readTimeout = 10000
             setRequestProperty("User-Agent", "Mozilla/5.0")
         }
-        if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-            conn.inputStream.use { BitmapFactory.decodeStream(it) }.also { conn.disconnect() }
-        } else {
+        try {
+            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                conn.inputStream.use { BitmapFactory.decodeStream(it) }
+            } else {
+                null
+            }
+        } finally {
             conn.disconnect()
-            null
         }
     }.getOrNull()
 }

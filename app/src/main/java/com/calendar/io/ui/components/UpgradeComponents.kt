@@ -348,7 +348,7 @@ fun FeedSearchAndBookmarkBar(
                                 .clickable { onUserSelect(user) }
                                 .padding(vertical = 6.dp, horizontal = 4.dp)
                         ) {
-                            Text(user.avatar, fontSize = 20.sp)
+                            UserAvatarView(avatarData = user.avatar, size = 34.dp, emojiFontSize = 16.sp)
                             Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(user.displayName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -487,8 +487,10 @@ fun AdminControlUpgradesSection(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     ) {
+                        UserAvatarView(avatarData = user.avatar, size = 34.dp, emojiFontSize = 16.sp)
+                        Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("${user.avatar} ${user.displayName}", fontWeight = FontWeight.SemiBold)
+                            Text(user.displayName, fontWeight = FontWeight.SemiBold)
                             Text(
                                 text = if (user.isBanned) "Đã khóa: ${user.banReason}" else user.formatStatusText(),
                                 fontSize = 12.sp,
