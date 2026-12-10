@@ -45,6 +45,7 @@ import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.data.V7FeaturesRepository
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
+import com.calendar.io.ui.components.FanpagesHubDialog
 import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
@@ -297,6 +298,7 @@ fun MainAppScaffold(
     var feedToggleBookmarkedSignal by remember { mutableIntStateOf(0) }
 
     var showReelsDialog by remember { mutableStateOf(false) }
+    var showFanpagesDialog by remember { mutableStateOf(false) }
     var viewingPostId by remember { mutableStateOf<String?>(null) }
     var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = viewingProfileUserId != null) {
@@ -495,6 +497,16 @@ fun MainAppScaffold(
                                 onClick = {
                                     showHeaderMenu = false
                                     showReelsDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Trang (Fanpage)", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Flag, contentDescription = null, tint = Color(0xFFF97316))
+                                },
+                                onClick = {
+                                    showHeaderMenu = false
+                                    showFanpagesDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -778,6 +790,15 @@ fun MainAppScaffold(
                         storage = storage,
                         currentUser = liveSelf,
                         onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+                        onStartMessageUser = { owner ->
+                            viewingProfileUserId = null
+                            chatSubTabIndex = 1
+                            directPrivatePartnerId = owner.id
+                            notifHelper.markPrivateRead(owner.id)
+                            badgeTick++
+                            val idx = tabs.indexOfFirst { it.route == "chat" }
+                            if (idx >= 0) selectedTabIndex = idx
+                        },
                         externalSearchVisible = feedSearchExpanded,
                         onExternalSearchVisibleChange = { feedSearchExpanded = it },
                         externalCreatePostSignal = feedCreatePostSignal,
@@ -915,6 +936,24 @@ fun MainAppScaffold(
             verifiedMap = allUserMeta,
             onOpenUserProfile = { uid -> viewingProfileUserId = uid },
             onDismiss = { showReelsDialog = false }
+        )
+    }
+
+    if (showFanpagesDialog) {
+        FanpagesHubDialog(
+            currentUser = liveSelf,
+            verifiedMap = allUserMeta,
+            onOpenProfile = { uid -> viewingProfileUserId = uid },
+            onStartMessageToOwner = { owner ->
+                viewingProfileUserId = null
+                chatSubTabIndex = 1
+                directPrivatePartnerId = owner.id
+                notifHelper.markPrivateRead(owner.id)
+                badgeTick++
+                val idx = tabs.indexOfFirst { it.route == "chat" }
+                if (idx >= 0) selectedTabIndex = idx
+            },
+            onDismiss = { showFanpagesDialog = false }
         )
     }
 

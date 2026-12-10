@@ -6,14 +6,18 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -27,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,6 +126,10 @@ fun ProfileScreen(
     val profileMeta = userMetaMap[profileUser.id]
     val isProfileVerified = profileMeta?.isVerified == true
     val pinnedPostId = profileMeta?.pinnedPostId.orEmpty()
+    val isProfileLocked = profileMeta?.isProfileLocked == true
+    val isProfessionalMode = profileMeta?.isProfessionalMode == true
+    val professionalCategory = profileMeta?.professionalCategory?.takeIf { it.isNotBlank() } ?: "Người sáng tạo nội dung số"
+    val isLockedForViewer = isProfileLocked && !isSelf && !isFriend && liveSelf.role != UserRole.ADMIN
 
     val blockedUsersList = remember(allUsers, liveSelf.blockedIds) {
         allUsers.filter { liveSelf.blockedIds.contains(it.id) }
@@ -184,6 +193,8 @@ fun ProfileScreen(
     val feedPollsMap by remember { V7FeaturesRepository.observeAllFeedPolls() }.collectAsState(initial = emptyMap())
 
     var showQuickEditDialog by remember { mutableStateOf(false) }
+    var showProfileModesDialog by remember { mutableStateOf(false) }
+    var showProDashboardDialog by remember { mutableStateOf(false) }
     var showConnectionsDialog by remember { mutableStateOf(false) }
     var connectionsInitialTab by remember { mutableIntStateOf(0) }
     var showMutualFriendsDialog by remember { mutableStateOf(false) }
@@ -312,7 +323,11 @@ fun ProfileScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clickable {
-                                            viewerImages = listOf(profileUser.coverUrl) to 0
+                                            if (isLockedForViewer) {
+                                                Toast.makeText(context, "${profileUser.displayName} đã khóa bảo vệ trang cá nhân", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                viewerImages = listOf(profileUser.coverUrl) to 0
+                                            }
                                         }
                                 )
                             }
@@ -370,7 +385,9 @@ fun ProfileScreen(
                                         .clip(CircleShape)
                                         .border(4.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                         .clickable {
-                                            if (profileUser.avatarUrl.startsWith("data:image")) {
+                                            if (isLockedForViewer) {
+                                                Toast.makeText(context, "${profileUser.displayName} đã khóa bảo vệ trang cá nhân", Toast.LENGTH_SHORT).show()
+                                            } else if (profileUser.avatarUrl.startsWith("data:image")) {
                                                 viewerImages = listOf(profileUser.avatarUrl) to 0
                                             }
                                         }
@@ -420,6 +437,27 @@ fun ProfileScreen(
                         fontSize = 12.sp,
                         color = Color(0xFF64748B)
                     )
+                    if (isProfessionalMode) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = IndigoPrimary.copy(alpha = 0.12f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                Icon(Icons.Default.Workspaces, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Trang cá nhân · $professionalCategory",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IndigoPrimary
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(3.dp))
                     OnlineStatusPill(presence = presence)
 
@@ -433,7 +471,7 @@ fun ProfileScreen(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF475569),
-                            modifier = Modifier.clickable {
+                            modifier = Modifier.clickable(enabled = !isLockedForViewer) {
                                 connectionsInitialTab = 0
                                 showConnectionsDialog = true
                             }
@@ -448,7 +486,7 @@ fun ProfileScreen(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = IndigoPrimary,
-                            modifier = Modifier.clickable {
+                            modifier = Modifier.clickable(enabled = !isLockedForViewer) {
                                 connectionsInitialTab = 1
                                 showConnectionsDialog = true
                             }
@@ -479,34 +517,86 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     if (isSelf) {
-                        Row(
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 14.dp)
                         ) {
-                            Button(
-                                onClick = { showQuickEditDialog = true },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Sửa giới thiệu", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Button(
+                                    onClick = { showQuickEditDialog = true },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
+                                ) {
+                                    Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Sửa giới thiệu", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                                }
+                                Button(
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFE2E8F0),
+                                        contentColor = Color(0xFF0F172A)
+                                    )
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Chỉnh sửa", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { showProfileModesDialog = true },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Default.MoreHoriz, contentDescription = "Bảo vệ & Chế độ chuyên nghiệp")
+                                }
                             }
-                            Button(
-                                onClick = onOpenSettings,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFE2E8F0),
-                                    contentColor = Color(0xFF0F172A)
-                                )
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Chỉnh sửa trang cá nhân", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+
+                            if (isProfessionalMode) {
+                                Button(
+                                    onClick = { showProDashboardDialog = true },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Xem bảng điều khiển chuyên nghiệp", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+
+                            if (isProfileLocked) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFFE7F3FF),
+                                    border = BorderStroke(1.dp, Color(0xFF1877F2).copy(alpha = 0.3f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showProfileModesDialog = true }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFF1877F2), modifier = Modifier.size(22.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Bạn đã khóa bảo vệ trang cá nhân", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F172A))
+                                            Text("Chỉ bạn bè mới thấy ảnh đại diện phóng to, bài viết và kho ảnh. Bấm để quản lý.", fontSize = 11.sp, color = Color(0xFF475569))
+                                        }
+                                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF1877F2))
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -738,36 +828,38 @@ fun ProfileScreen(
                         }
                     }
 
-                    StoryHighlightsRow(
-                        highlights = storyHighlights,
-                        isSelf = isSelf,
-                        onOpenHighlight = { viewingHighlight = it }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = postFilterTab == 0,
-                            onClick = { postFilterTab = 0 },
-                            label = { Text("Tất cả (${userPosts.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    if (!isLockedForViewer) {
+                        StoryHighlightsRow(
+                            highlights = storyHighlights,
+                            isSelf = isSelf,
+                            onOpenHighlight = { viewingHighlight = it }
                         )
-                        FilterChip(
-                            selected = postFilterTab == 1,
-                            onClick = { postFilterTab = 1 },
-                            label = { Text("Ảnh (${allProfilePhotos.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                        )
-                        if (isSelf) {
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             FilterChip(
-                                selected = postFilterTab == 2,
-                                onClick = { postFilterTab = 2 },
-                                label = { Text("Đã lưu (${bookmarkedPosts.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                selected = postFilterTab == 0,
+                                onClick = { postFilterTab = 0 },
+                                label = { Text("Tất cả (${userPosts.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                             )
+                            FilterChip(
+                                selected = postFilterTab == 1,
+                                onClick = { postFilterTab = 1 },
+                                label = { Text("Ảnh (${allProfilePhotos.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                            if (isSelf) {
+                                FilterChip(
+                                    selected = postFilterTab == 2,
+                                    onClick = { postFilterTab = 2 },
+                                    label = { Text("Đã lưu (${bookmarkedPosts.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -824,179 +916,229 @@ fun ProfileScreen(
             }
         }
 
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(2.dp),
-                modifier = Modifier.padding(horizontal = 12.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Xem nhanh", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                        if (isSelf) {
-                            Text(
-                                text = "Chỉnh sửa",
-                                color = Color(0xFF1877F2),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { showQuickEditDialog = true }
-                            )
-                        }
-                    }
-
-                    if (profileUser.currentCity.isNotBlank()) {
-                        ProfileInfoLine(Icons.Default.LocationOn, "Sống tại ${profileUser.currentCity}")
-                    }
-                    if (profileUser.hometown.isNotBlank()) {
-                        ProfileInfoLine(Icons.Default.Home, "Đến từ ${profileUser.hometown}")
-                    }
-                    if (profileUser.relationshipStatus.isNotBlank()) {
-                        ProfileInfoLine(Icons.Default.FavoriteBorder, profileUser.relationshipStatus)
-                    }
-                    if (profileUser.education.isNotBlank()) {
-                        ProfileInfoLine(Icons.Default.School, "Học tại ${profileUser.education}")
-                    }
-                    if (profileUser.birthday.isNotBlank()) {
-                        ProfileInfoLine(Icons.Default.Cake, "Sinh nhật ${profileUser.birthday}")
-                    }
-                    ProfileInfoLine(Icons.Default.Person, "Giới tính: ${profileUser.gender}")
-
-                    profileUser.socialLinks.forEach { link ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable {
-                                val url = if (link.startsWith("http")) link else "https://$link"
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                            }
-                        ) {
-                            Icon(Icons.Default.Link, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(link, color = Color(0xFF1877F2), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = when {
-                    postFilterTab == 1 -> "Kho ảnh của ${profileUser.displayName} (${allProfilePhotos.size})"
-                    postFilterTab == 2 && isSelf -> "Bài viết bạn đã lưu (${displayedPosts.size})"
-                    isSelf -> "Quản lý bài viết của bạn (${displayedPosts.size})"
-                    else -> "Bài viết của ${profileUser.displayName} (${displayedPosts.size})"
-                },
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-            )
-        }
-
-        if (postFilterTab == 1) {
-            item(key = "profile_photos_grid") {
-                ProfilePhotosGrid(
-                    images = allProfilePhotos,
-                    onOpenImages = { imgs, idx -> viewerImages = imgs to idx }
-                )
-            }
-        } else if (displayedPosts.isEmpty()) {
-            item {
+        if (isLockedForViewer) {
+            item(key = "profile_locked_shield_card") {
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(2.dp),
                     modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
-                    Box(
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 24.dp, vertical = 28.dp)
                     ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF1877F2).copy(alpha = 0.14f),
+                            modifier = Modifier.size(64.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Security,
+                                    contentDescription = null,
+                                    tint = Color(0xFF1877F2),
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
                         Text(
-                            text = if (postFilterTab == 2 && isSelf) "Bạn chưa lưu bài viết nào" else "Chưa có bài viết nào",
-                            color = Color.Gray,
-                            fontSize = 13.sp
+                            text = "${profileUser.displayName} đã khóa bảo vệ trang cá nhân",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Chỉ bạn bè của ${profileUser.displayName} mới có thể xem những gì họ chia sẻ trên trang cá nhân, ảnh đại diện phóng to và kho ảnh.",
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            color = Color(0xFF64748B)
                         )
                     }
                 }
             }
         } else {
-            items(displayedPosts, key = { it.id }) { post ->
-                val isBookmarked = bookmarkedIds.contains(post.id)
-                val isPinnedHere = post.id == pinnedPostId && post.authorId == profileUser.id
-                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    SocialPostCard(
-                        post = post,
-                        currentUser = liveSelf,
-                        onClickAuthor = {
-                            if (post.authorId != profileUser.id) {
-                                onOpenOtherProfile?.invoke(post.authorId)
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(2.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Xem nhanh", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                            if (isSelf) {
+                                Text(
+                                    text = "Chỉnh sửa",
+                                    color = Color(0xFF1877F2),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { showQuickEditDialog = true }
+                                )
                             }
-                        },
-                        onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, liveSelf) } },
-                        onOpenComments = { activeCommentPost = post },
-                        onSharePost = { sharingQuotePost = post },
-                        onDeletePost = {
-                            scope.launch {
-                                storage.deleteSocialPostOnline(post.id)
-                                Toast.makeText(context, "Đã xóa bài viết khỏi trang cá nhân", Toast.LENGTH_SHORT).show()
+                        }
+
+                        if (isProfessionalMode) {
+                            ProfileInfoLine(Icons.Default.Workspaces, "Trang cá nhân · $professionalCategory")
+                        }
+                        if (profileUser.currentCity.isNotBlank()) {
+                            ProfileInfoLine(Icons.Default.LocationOn, "Sống tại ${profileUser.currentCity}")
+                        }
+                        if (profileUser.hometown.isNotBlank()) {
+                            ProfileInfoLine(Icons.Default.Home, "Đến từ ${profileUser.hometown}")
+                        }
+                        if (profileUser.relationshipStatus.isNotBlank()) {
+                            ProfileInfoLine(Icons.Default.FavoriteBorder, profileUser.relationshipStatus)
+                        }
+                        if (profileUser.education.isNotBlank()) {
+                            ProfileInfoLine(Icons.Default.School, "Học tại ${profileUser.education}")
+                        }
+                        if (profileUser.birthday.isNotBlank()) {
+                            ProfileInfoLine(Icons.Default.Cake, "Sinh nhật ${profileUser.birthday}")
+                        }
+                        ProfileInfoLine(Icons.Default.Person, "Giới tính: ${profileUser.gender}")
+
+                        profileUser.socialLinks.forEach { link ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable {
+                                    val url = if (link.startsWith("http")) link else "https://$link"
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }
+                            ) {
+                                Icon(Icons.Default.Link, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(link, color = Color(0xFF1877F2), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                        },
-                        postExtra = postExtrasMap[post.id],
-                        isVerifiedAuthor = userMetaMap[post.authorId]?.isVerified == true,
-                        isPinned = isPinnedHere,
-                        isBookmarked = isBookmarked,
-                        onToggleBookmark = {
-                            scope.launch {
-                                UpgradeRepository.toggleBookmarkPost(liveSelf.id, post.id, isBookmarked)
-                                Toast.makeText(
-                                    context,
-                                    if (isBookmarked) "Đã bỏ lưu bài viết" else "Đã lưu bài viết",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                        onSelectReaction = { emoji ->
-                            scope.launch { SocialRepository.togglePostReaction(post.id, emoji, liveSelf.id) }
-                        },
-                        onEditPost = if (post.authorId == liveSelf.id) {
-                            { editingPost = post }
-                        } else null,
-                        onTogglePinPost = if (post.authorId == liveSelf.id) {
-                            {
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = when {
+                        postFilterTab == 1 -> "Kho ảnh của ${profileUser.displayName} (${allProfilePhotos.size})"
+                        postFilterTab == 2 && isSelf -> "Bài viết bạn đã lưu (${displayedPosts.size})"
+                        isSelf -> "Quản lý bài viết của bạn (${displayedPosts.size})"
+                        else -> "Bài viết của ${profileUser.displayName} (${displayedPosts.size})"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            }
+
+            if (postFilterTab == 1) {
+                item(key = "profile_photos_grid") {
+                    ProfilePhotosGrid(
+                        images = allProfilePhotos,
+                        onOpenImages = { imgs, idx -> viewerImages = imgs to idx }
+                    )
+                }
+            } else if (displayedPosts.isEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (postFilterTab == 2 && isSelf) "Bạn chưa lưu bài viết nào" else "Chưa có bài viết nào",
+                                color = Color.Gray,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(displayedPosts, key = { it.id }) { post ->
+                    val isBookmarked = bookmarkedIds.contains(post.id)
+                    val isPinnedHere = post.id == pinnedPostId && post.authorId == profileUser.id
+                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                        SocialPostCard(
+                            post = post,
+                            currentUser = liveSelf,
+                            onClickAuthor = {
+                                if (post.authorId != profileUser.id) {
+                                    onOpenOtherProfile?.invoke(post.authorId)
+                                }
+                            },
+                            onToggleLike = { scope.launch { storage.toggleLikePostOnline(post, liveSelf) } },
+                            onOpenComments = { activeCommentPost = post },
+                            onSharePost = { sharingQuotePost = post },
+                            onDeletePost = {
                                 scope.launch {
-                                    val nextPin = if (isPinnedHere) "" else post.id
-                                    SocialRepository.setPinnedPostForUser(liveSelf.id, nextPin)
+                                    storage.deleteSocialPostOnline(post.id)
+                                    Toast.makeText(context, "Đã xóa bài viết khỏi trang cá nhân", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            postExtra = postExtrasMap[post.id],
+                            isVerifiedAuthor = userMetaMap[post.authorId]?.isVerified == true,
+                            isPinned = isPinnedHere,
+                            isBookmarked = isBookmarked,
+                            onToggleBookmark = {
+                                scope.launch {
+                                    UpgradeRepository.toggleBookmarkPost(liveSelf.id, post.id, isBookmarked)
                                     Toast.makeText(
                                         context,
-                                        if (nextPin.isNotBlank()) "Đã ghim bài viết lên đầu trang cá nhân!"
-                                        else "Đã bỏ ghim bài viết",
+                                        if (isBookmarked) "Đã bỏ lưu bài viết" else "Đã lưu bài viết",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
-                            }
-                        } else null,
-                        onReportPost = if (post.authorId != liveSelf.id) {
-                            { reportingPost = post }
-                        } else null,
-                        onOpenImages = { imgs, idx -> viewerImages = imgs to idx },
-                        feedPoll = feedPollsMap[post.id],
-                        onVoteFeedPoll = { optId ->
-                            scope.launch { V7FeaturesRepository.voteFeedPoll(post.id, optId, liveSelf.id) }
-                        },
-                        onOpenReactionsList = { reactionBreakdownPost = post }
-                    )
+                            },
+                            onSelectReaction = { emoji ->
+                                scope.launch { SocialRepository.togglePostReaction(post.id, emoji, liveSelf.id) }
+                            },
+                            onEditPost = if (post.authorId == liveSelf.id) {
+                                { editingPost = post }
+                            } else null,
+                            onTogglePinPost = if (post.authorId == liveSelf.id) {
+                                {
+                                    scope.launch {
+                                        val nextPin = if (isPinnedHere) "" else post.id
+                                        SocialRepository.setPinnedPostForUser(liveSelf.id, nextPin)
+                                        Toast.makeText(
+                                            context,
+                                            if (nextPin.isNotBlank()) "Đã ghim bài viết lên đầu trang cá nhân!"
+                                            else "Đã bỏ ghim bài viết",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            } else null,
+                            onReportPost = if (post.authorId != liveSelf.id) {
+                                { reportingPost = post }
+                            } else null,
+                            onOpenImages = { imgs, idx -> viewerImages = imgs to idx },
+                            feedPoll = feedPollsMap[post.id],
+                            onVoteFeedPoll = { optId ->
+                                scope.launch { V7FeaturesRepository.voteFeedPoll(post.id, optId, liveSelf.id) }
+                            },
+                            onOpenReactionsList = { reactionBreakdownPost = post }
+                        )
+                    }
                 }
             }
         }
@@ -1256,6 +1398,78 @@ fun ProfileScreen(
         )
     }
 
+    if (showProfileModesDialog && isSelf) {
+        ProfileModesSettingsDialog(
+            isProfileLocked = isProfileLocked,
+            isProfessionalMode = isProfessionalMode,
+            currentCategory = professionalCategory,
+            onToggleProfileLock = { nextLock ->
+                scope.launch {
+                    SocialRepository.setProfileLocked(liveSelf.id, nextLock)
+                        .onSuccess {
+                            Toast.makeText(
+                                context,
+                                if (nextLock) "Đã bật Khóa bảo vệ trang cá nhân 🛡️"
+                                else "Đã mở khóa bảo vệ trang cá nhân",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Không thể thay đổi Khóa bảo vệ", Toast.LENGTH_LONG).show()
+                        }
+                }
+            },
+            onToggleProMode = { nextPro, cat ->
+                scope.launch {
+                    SocialRepository.setProfessionalMode(liveSelf.id, nextPro, cat)
+                        .onSuccess {
+                            Toast.makeText(
+                                context,
+                                if (nextPro) "Đã bật Chế độ chuyên nghiệp 💼"
+                                else "Đã tắt Chế độ chuyên nghiệp",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Không thể thay đổi Chế độ chuyên nghiệp", Toast.LENGTH_LONG).show()
+                        }
+                }
+            },
+            onChangeCategory = { cat ->
+                scope.launch {
+                    SocialRepository.updateProfessionalCategory(liveSelf.id, cat)
+                        .onSuccess { Toast.makeText(context, "Đã đổi hạng mục: $cat", Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onOpenDashboard = {
+                showProfileModesDialog = false
+                showProDashboardDialog = true
+            },
+            onDismiss = { showProfileModesDialog = false }
+        )
+    }
+
+    if (showProDashboardDialog && isSelf && isProfessionalMode) {
+        val totalInteractions = remember(userPosts, postExtrasMap) {
+            userPosts.sumOf { p ->
+                val rx = postExtrasMap[p.id]?.reactions?.values?.sumOf { it.size } ?: 0
+                p.likedBy.size + rx + p.boostedLikes + p.commentCount + p.shareCount
+            }
+        }
+        ProfessionalDashboardDialog(
+            user = liveSelf,
+            category = professionalCategory,
+            followersCount = totalFollowers,
+            postsCount = userPosts.size,
+            interactionsCount = totalInteractions,
+            onOpenModesSettings = {
+                showProDashboardDialog = false
+                showProfileModesDialog = true
+            },
+            onDismiss = { showProDashboardDialog = false }
+        )
+    }
+
     if (viewerImages != null) {
         FullScreenZoomImageDialog(
             images = viewerImages!!.first,
@@ -1428,3 +1642,256 @@ private fun QuickIntroEditDialog(
         }
     )
 }
+
+@Composable
+private fun ProfileModesSettingsDialog(
+    isProfileLocked: Boolean,
+    isProfessionalMode: Boolean,
+    currentCategory: String,
+    onToggleProfileLock: (Boolean) -> Unit,
+    onToggleProMode: (Boolean, String) -> Unit,
+    onChangeCategory: (String) -> Unit,
+    onOpenDashboard: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var selectedCategory by remember(currentCategory) { mutableStateOf(currentCategory) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Cài đặt trang cá nhân", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AmberAccent.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Lưu ý chuẩn Facebook: Khóa bảo vệ trang cá nhân và Chế độ chuyên nghiệp không thể bật cùng lúc. Cần tắt chế độ đang bật trước khi chuyển đổi.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                // 1. Khóa bảo vệ trang cá nhân
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isProfileLocked) Color(0xFF1877F2) else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFF1877F2), modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Khóa bảo vệ trang cá nhân", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    text = if (isProfileLocked) "Đang bật bảo vệ" else "Ẩn bài viết, kho ảnh và zoom avatar với người lạ",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                            }
+                            Switch(
+                                checked = isProfileLocked,
+                                enabled = !isProfessionalMode,
+                                onCheckedChange = { wantLock ->
+                                    if (wantLock && isProfessionalMode) {
+                                        Toast.makeText(
+                                            context,
+                                            "Tắt Chế độ chuyên nghiệp trước khi bật Khóa bảo vệ!",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } else {
+                                        onToggleProfileLock(wantLock)
+                                    }
+                                }
+                            )
+                        }
+                        if (isProfessionalMode) {
+                            Text(
+                                text = "⚠️ Không thể bật vì bạn đang dùng Chế độ chuyên nghiệp. Hãy tắt Chế độ chuyên nghiệp bên dưới trước.",
+                                fontSize = 11.sp,
+                                color = DangerRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                // 2. Chế độ chuyên nghiệp
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isProfessionalMode) IndigoPrimary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Workspaces, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Chế độ chuyên nghiệp", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    text = if (isProfessionalMode) "Đang bật · $currentCategory" else "Mở Bảng điều khiển, thống kê tương tác & hạng mục sáng tạo",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                            }
+                            Switch(
+                                checked = isProfessionalMode,
+                                enabled = !isProfileLocked,
+                                onCheckedChange = { wantPro ->
+                                    if (wantPro && isProfileLocked) {
+                                        Toast.makeText(
+                                            context,
+                                            "Mở Khóa bảo vệ trang cá nhân trước khi bật Chế độ chuyên nghiệp!",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } else {
+                                        onToggleProMode(wantPro, selectedCategory)
+                                    }
+                                }
+                            )
+                        }
+
+                        if (isProfileLocked) {
+                            Text(
+                                text = "⚠️ Không thể bật vì bạn đang bật Khóa bảo vệ trang cá nhân. Hãy tắt Khóa bảo vệ bên trên trước.",
+                                fontSize = 11.sp,
+                                color = DangerRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        if (isProfessionalMode) {
+                            HorizontalDivider()
+                            Text("Hạng mục trang cá nhân:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(PROFESSIONAL_CATEGORIES) { cat ->
+                                    FilterChip(
+                                        selected = selectedCategory == cat,
+                                        onClick = {
+                                            selectedCategory = cat
+                                            onChangeCategory(cat)
+                                        },
+                                        label = { Text(cat, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onOpenDashboard,
+                                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Mở bảng điều khiển chuyên nghiệp", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Đóng", fontWeight = FontWeight.Bold) }
+        }
+    )
+}
+
+@Composable
+private fun ProfessionalDashboardDialog(
+    user: UserAccount,
+    category: String,
+    followersCount: Int,
+    postsCount: Int,
+    interactionsCount: Int,
+    onOpenModesSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val estimatedReach = followersCount * 3 + interactionsCount * 7 + postsCount * 12
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.BarChart, contentDescription = null, tint = IndigoPrimary)
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text("Bảng điều khiển chuyên nghiệp", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text("${user.displayName} · $category", fontSize = 11.sp, color = Color(0xFF64748B))
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Hiệu suất trang cá nhân (28 ngày qua)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ProStatBox("Người theo dõi", "$followersCount", Color(0xFF1877F2), Modifier.weight(1f))
+                    ProStatBox("Lượt tiếp cận", "$estimatedReach", IndigoPrimary, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ProStatBox("Lượt tương tác", "$interactionsCount", EmeraldPrimary, Modifier.weight(1f))
+                    ProStatBox("Bài viết", "$postsCount", AmberAccent, Modifier.weight(1f))
+                }
+                OutlinedButton(
+                    onClick = onOpenModesSettings,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Đổi hạng mục / Tắt Chế độ chuyên nghiệp", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Đóng", fontWeight = FontWeight.Bold) }
+        }
+    )
+}
+
+@Composable
+private fun ProStatBox(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.12f),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(label, fontSize = 11.sp, color = Color(0xFF64748B))
+            Spacer(Modifier.height(2.dp))
+            Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = accent)
+        }
+    }
+}
+

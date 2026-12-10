@@ -77,6 +77,7 @@ fun SocialFeedScreen(
     storage: AppStorage,
     currentUser: UserAccount,
     onOpenUserProfile: (String) -> Unit,
+    onStartMessageUser: (UserAccount) -> Unit = {},
     externalSearchVisible: Boolean = false,
     onExternalSearchVisibleChange: (Boolean) -> Unit = {},
     externalCreatePostSignal: Int = 0,
@@ -93,6 +94,7 @@ fun SocialFeedScreen(
     val stories by remember { SocialRepository.observeActiveStories() }.collectAsState(initial = emptyList())
     val postExtrasMap by remember { SocialRepository.observeAllPostExtras() }.collectAsState(initial = emptyMap())
     val feedPollsMap by remember { V7FeaturesRepository.observeAllFeedPolls() }.collectAsState(initial = emptyMap())
+    val activePageAds by remember { FanpageRepository.observeAllActiveAds() }.collectAsState(initial = emptyList())
     val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
     val bookmarkedIds by remember(currentUser.id) {
         UpgradeRepository.observeBookmarkedPostIds(currentUser.id)
@@ -112,6 +114,8 @@ fun SocialFeedScreen(
     var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
     var showCommunityGroupsDialog by remember { mutableStateOf(false) }
     var showReelsDialog by remember { mutableStateOf(false) }
+    var showFanpagesDialog by remember { mutableStateOf(false) }
+    var initialFanpageId by remember { mutableStateOf<String?>(null) }
     var activeCommentPost by remember { mutableStateOf<SocialPost?>(null) }
     var reactionBreakdownPost by remember { mutableStateOf<SocialPost?>(null) }
     var memoryDetailPost by remember { mutableStateOf<SocialPost?>(null) }
@@ -529,6 +533,18 @@ fun SocialFeedScreen(
                         label = { Text("Reels", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEC4899)) }
                     )
                 }
+                item {
+                    AssistChip(
+                        onClick = {
+                            initialFanpageId = null
+                            showFanpagesDialog = true
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Flag, contentDescription = null, tint = Color(0xFFF97316), modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text("Trang", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF97316)) }
+                    )
+                }
             }
             Box(
                 modifier = Modifier
@@ -713,6 +729,46 @@ fun SocialFeedScreen(
                             .background(feedSectionGapColor)
                     )
                 }
+
+                // Xen kẽ bài Quảng cáo Trang (Được tài trợ) chuẩn Facebook vào Bảng tin
+                val shouldShowAdHere = activePageAds.isNotEmpty() &&
+                    !onlyBookmarked &&
+                    searchQuery.isBlank() &&
+                    activeHashtag == null &&
+                    ((filteredPosts.size == 1 && index == 0) || (index >= 1 && (index - 1) % 3 == 0))
+                if (shouldShowAdHere) {
+                    val adSlot = if (filteredPosts.size == 1) 0 else (index - 1) / 3
+                    val adItem = activePageAds[adSlot % activePageAds.size]
+                    SponsoredFeedAdCard(
+                        ad = adItem,
+                        onOpenPage = {
+                            scope.launch { FanpageRepository.recordAdClick(adItem.id) }
+                            initialFanpageId = adItem.pageId
+                            showFanpagesDialog = true
+                        },
+                        onClickCta = {
+                            scope.launch { FanpageRepository.recordAdClick(adItem.id) }
+                            if (adItem.ctaLabel == "Nhắn tin ngay") {
+                                val owner = allUsers.find { it.id == adItem.creatorId }
+                                if (owner != null && owner.id != currentUser.id) {
+                                    onStartMessageUser(owner)
+                                } else {
+                                    initialFanpageId = adItem.pageId
+                                    showFanpagesDialog = true
+                                }
+                            } else {
+                                initialFanpageId = adItem.pageId
+                                showFanpagesDialog = true
+                            }
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .background(feedSectionGapColor)
+                    )
+                }
             }
         }
     }
@@ -880,6 +936,20 @@ fun SocialFeedScreen(
             verifiedMap = userMetaMap,
             onOpenProfile = onOpenUserProfile,
             onDismiss = { showCommunityGroupsDialog = false }
+        )
+    }
+
+    if (showFanpagesDialog) {
+        FanpagesHubDialog(
+            currentUser = currentUser,
+            verifiedMap = userMetaMap,
+            initialPageId = initialFanpageId,
+            onOpenProfile = onOpenUserProfile,
+            onStartMessageToOwner = onStartMessageUser,
+            onDismiss = {
+                showFanpagesDialog = false
+                initialFanpageId = null
+            }
         )
     }
 

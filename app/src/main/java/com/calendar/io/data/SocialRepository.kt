@@ -368,7 +368,12 @@ object SocialRepository {
                     map[doc.id] = UserSocialMeta(
                         userId = doc.id,
                         isVerified = doc.getBoolean("isVerified") ?: false,
-                        pinnedPostId = doc.getString("pinnedPostId").orEmpty()
+                        pinnedPostId = doc.getString("pinnedPostId").orEmpty(),
+                        isProfileLocked = doc.getBoolean("isProfileLocked") ?: false,
+                        isProfessionalMode = doc.getBoolean("isProfessionalMode") ?: false,
+                        professionalCategory = doc.getString("professionalCategory")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "Người sáng tạo nội dung số"
                     )
                 }
                 trySend(map)
@@ -393,6 +398,58 @@ object SocialRepository {
                 mapOf(
                     "userId" to userId,
                     "pinnedPostId" to postId
+                ),
+                SetOptions.merge()
+            ).await()
+    }
+
+    suspend fun setProfileLocked(userId: String, locked: Boolean): Result<Unit> = runCatching {
+        val ref = db.collection("user_social_meta").document(userId)
+        if (locked) {
+            val snap = ref.get().await()
+            val proOn = snap.getBoolean("isProfessionalMode") ?: false
+            require(!proOn) {
+                "Bạn đang bật Chế độ chuyên nghiệp. Vui lòng tắt Chế độ chuyên nghiệp trước khi bật Khóa bảo vệ trang cá nhân!"
+            }
+        }
+        ref.set(
+            mapOf(
+                "userId" to userId,
+                "isProfileLocked" to locked
+            ),
+            SetOptions.merge()
+        ).await()
+    }
+
+    suspend fun setProfessionalMode(
+        userId: String,
+        enabled: Boolean,
+        category: String = "Người sáng tạo nội dung số"
+    ): Result<Unit> = runCatching {
+        val ref = db.collection("user_social_meta").document(userId)
+        if (enabled) {
+            val snap = ref.get().await()
+            val lockOn = snap.getBoolean("isProfileLocked") ?: false
+            require(!lockOn) {
+                "Bạn đang bật Khóa bảo vệ trang cá nhân. Vui lòng tắt Khóa bảo vệ trước khi bật Chế độ chuyên nghiệp!"
+            }
+        }
+        ref.set(
+            mapOf(
+                "userId" to userId,
+                "isProfessionalMode" to enabled,
+                "professionalCategory" to category.trim().ifBlank { "Người sáng tạo nội dung số" }
+            ),
+            SetOptions.merge()
+        ).await()
+    }
+
+    suspend fun updateProfessionalCategory(userId: String, category: String): Result<Unit> = runCatching {
+        db.collection("user_social_meta").document(userId)
+            .set(
+                mapOf(
+                    "userId" to userId,
+                    "professionalCategory" to category.trim().ifBlank { "Người sáng tạo nội dung số" }
                 ),
                 SetOptions.merge()
             ).await()

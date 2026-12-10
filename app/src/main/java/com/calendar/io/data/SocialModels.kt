@@ -99,7 +99,32 @@ data class ContentReport(
 data class UserSocialMeta(
     val userId: String = "",
     val isVerified: Boolean = false,
-    val pinnedPostId: String = ""
+    val pinnedPostId: String = "",
+    val isProfileLocked: Boolean = false,
+    val isProfessionalMode: Boolean = false,
+    val professionalCategory: String = "Người sáng tạo nội dung số"
+)
+
+val PROFESSIONAL_CATEGORIES = listOf(
+    "Người sáng tạo nội dung số",
+    "Agency mạng xã hội",
+    "Nghệ sĩ",
+    "Blogger",
+    "Game thủ",
+    "Doanh nhân",
+    "Nhiếp ảnh gia",
+    "Giáo dục & Chia sẻ"
+)
+
+val FANPAGE_CATEGORIES = listOf(
+    "Agency mạng xã hội",
+    "Người sáng tạo nội dung số",
+    "Cộng đồng",
+    "Doanh nghiệp địa phương",
+    "Cửa hàng / Mua sắm",
+    "Giải trí",
+    "Công nghệ",
+    "Ẩm thực & Đồ uống"
 )
 
 data class TypingUserInfo(
