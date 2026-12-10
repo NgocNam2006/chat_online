@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,7 +39,9 @@ import androidx.core.content.ContextCompat
 import com.calendar.io.data.AppStorage
 import com.calendar.io.data.GlobalAnnouncement
 import com.calendar.io.data.MaintenanceState
+import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UpgradeRepository
+import com.calendar.io.data.V7FeaturesRepository
 import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.UserAvatarView
@@ -46,10 +49,14 @@ import com.calendar.io.ui.screens.AdminDashboardScreen
 import com.calendar.io.ui.screens.AuthScreen
 import com.calendar.io.ui.screens.DonateScreen
 import com.calendar.io.ui.screens.GlobalChatScreen
+import com.calendar.io.ui.screens.IncomingCallOverlayDialog
 import com.calendar.io.ui.screens.NotificationsScreen
+import com.calendar.io.ui.screens.PostDetailDialog
 import com.calendar.io.ui.screens.ProfileScreen
+import com.calendar.io.ui.screens.ReelsScreenDialog
 import com.calendar.io.ui.screens.SettingsScreen
 import com.calendar.io.ui.screens.SocialFeedScreen
+import com.calendar.io.ui.screens.launchWebRtcCallRoom
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.DarkSoftBg
 import com.calendar.io.ui.theme.EmeraldPrimary
@@ -288,6 +295,8 @@ fun MainAppScaffold(
     var feedOpenGroupsSignal by remember { mutableIntStateOf(0) }
     var feedToggleBookmarkedSignal by remember { mutableIntStateOf(0) }
 
+    var showReelsDialog by remember { mutableStateOf(false) }
+    var viewingPostId by remember { mutableStateOf<String?>(null) }
     var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = viewingProfileUserId != null) {
         viewingProfileUserId = null
@@ -302,6 +311,19 @@ fun MainAppScaffold(
         .collectAsState(initial = emptyList())
     val friendRequests by storage.observeFriendRequests(liveSelf.id).collectAsState(initial = emptyList())
     val appNotifications by storage.observeAppNotifications(liveSelf.id).collectAsState(initial = emptyList())
+    val incomingCall by remember(liveSelf.id) {
+        V7FeaturesRepository.observeIncomingCalls(liveSelf.id)
+    }.collectAsState(initial = null)
+    val incomingPokes by remember(liveSelf.id) {
+        V7FeaturesRepository.observeIncomingPokes(liveSelf.id)
+    }.collectAsState(initial = emptyList())
+    val allSocialPosts by storage.observeSocialPosts().collectAsState(initial = emptyList())
+    val allPostExtras by remember { SocialRepository.observeAllPostExtras() }.collectAsState(initial = emptyMap())
+    val allFeedPolls by remember { V7FeaturesRepository.observeAllFeedPolls() }.collectAsState(initial = emptyMap())
+    val allUserMeta by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
+    val myBookmarkedPostIds by remember(liveSelf.id) {
+        UpgradeRepository.observeBookmarkedPostIds(liveSelf.id)
+    }.collectAsState(initial = emptySet())
 
     val pendingFriendCount = remember(friendRequests, liveSelf.id) {
         friendRequests.count { it.toUserId == liveSelf.id && it.status == "PENDING" }
@@ -461,6 +483,16 @@ fun MainAppScaffold(
                                 onClick = {
                                     showHeaderMenu = false
                                     ThemeModeManager.toggle(context)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Reels • Video ngắn", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Movie, contentDescription = null, tint = Color(0xFFEC4899))
+                                },
+                                onClick = {
+                                    showHeaderMenu = false
+                                    showReelsDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -778,6 +810,14 @@ fun MainAppScaffold(
                         onOpenFeed = {
                             val idx = tabs.indexOfFirst { it.route == "feed" }
                             if (idx >= 0) selectedTabIndex = idx
+                        },
+                        onOpenPost = { postId ->
+                            if (allSocialPosts.any { it.id == postId }) {
+                                viewingPostId = postId
+                            } else {
+                                val idx = tabs.indexOfFirst { it.route == "feed" }
+                                if (idx >= 0) selectedTabIndex = idx
+                            }
                         }
                     )
                     "profile" -> ProfileScreen(
@@ -814,7 +854,102 @@ fun MainAppScaffold(
                     }
                 }
             }
+
+            // Banner thông báo "Chọc" (Poke) từ bạn bè
+            val latestPoke = incomingPokes.firstOrNull()
+            if (latestPoke != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = FacebookBlue,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("👋", fontSize = 20.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${latestPoke.fromUserName} vừa chọc bạn!",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    V7FeaturesRepository.dismissPoke(latestPoke.id)
+                                    V7FeaturesRepository.sendPoke(liveSelf, latestPoke.fromUserId)
+                                    Toast.makeText(context, "Đã chọc lại ${latestPoke.fromUserName} 👋", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        ) {
+                            Text("Chọc lại", color = Color(0xFFFEF08A), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                        IconButton(
+                            onClick = {
+                                scope.launch { V7FeaturesRepository.dismissPoke(latestPoke.id) }
+                            },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Ẩn", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (showReelsDialog) {
+        ReelsScreenDialog(
+            storage = storage,
+            currentUser = liveSelf,
+            allUsers = allUsers,
+            verifiedMap = allUserMeta,
+            onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+            onDismiss = { showReelsDialog = false }
+        )
+    }
+
+    val detailPost = remember(viewingPostId, allSocialPosts) {
+        viewingPostId?.let { id -> allSocialPosts.find { it.id == id } }
+    }
+    if (detailPost != null) {
+        PostDetailDialog(
+            post = detailPost,
+            postExtra = allPostExtras[detailPost.id],
+            feedPoll = allFeedPolls[detailPost.id],
+            storage = storage,
+            currentUser = liveSelf,
+            allUsers = allUsers,
+            verifiedMap = allUserMeta,
+            isBookmarked = myBookmarkedPostIds.contains(detailPost.id),
+            onOpenUserProfile = { uid -> viewingProfileUserId = uid },
+            onDismiss = { viewingPostId = null }
+        )
+    }
+
+    val ringingCall = incomingCall
+    if (ringingCall != null) {
+        IncomingCallOverlayDialog(
+            call = ringingCall,
+            onAccept = {
+                scope.launch {
+                    V7FeaturesRepository.updateCallStatus(ringingCall.id, "ACCEPTED")
+                    launchWebRtcCallRoom(context, ringingCall.roomCode, ringingCall.callType == "VIDEO")
+                }
+            },
+            onDecline = {
+                scope.launch {
+                    V7FeaturesRepository.updateCallStatus(ringingCall.id, "DECLINED")
+                }
+            }
+        )
     }
 
     val release = updateDialogInfo

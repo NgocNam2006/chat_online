@@ -36,6 +36,8 @@ data class PostExtraData(
     val quoteAuthorName: String = "",
     val quoteContent: String = "",
     val quoteImageUrl: String = "",
+    val taggedUserIds: List<String> = emptyList(),
+    val taggedUserNames: List<String> = emptyList(),
     val updatedAt: Long = 0L
 )
 
@@ -48,6 +50,8 @@ data class NestedComment(
     val authorName: String = "",
     val authorAvatar: String = "😀",
     val content: String = "",
+    val imageUrl: String = "",
+    val sticker: String = "",
     val likedBy: List<String> = emptyList(),
     val timestamp: Long = System.currentTimeMillis()
 )

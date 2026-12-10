@@ -37,11 +37,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.CallSessionItem
+import com.calendar.io.data.EditedMessageOverlay
 import com.calendar.io.data.ReplyQuote
+import com.calendar.io.data.RoomPinnedMessage
 import com.calendar.io.data.SocialRepository
 import com.calendar.io.data.UpgradeRepository
 import com.calendar.io.data.UserPresenceInfo
 import com.calendar.io.data.UserSocialMeta
+import com.calendar.io.data.V7FeaturesRepository
 import com.calendar.io.data.VoiceMessageItem
 import kotlinx.coroutines.CoroutineScope
 import com.calendar.io.model.ChatGroup
@@ -53,9 +57,13 @@ import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.Base64ImageView
 import com.calendar.io.ui.components.ChatImageEditorDialog
+import com.calendar.io.ui.components.EditChatMessageDialog
+import com.calendar.io.ui.components.ForwardMessageDialog
+import com.calendar.io.ui.components.ManageChatGroupDialog
 import com.calendar.io.ui.components.MessengerChatImageViewerDialog
 import com.calendar.io.ui.components.OnlineStatusPill
 import com.calendar.io.ui.components.ReplyComposerBar
+import com.calendar.io.ui.components.StickerPickerRow
 import com.calendar.io.ui.components.TypingIndicatorBanner
 import com.calendar.io.ui.components.UserAvatarView
 import com.calendar.io.ui.components.VerifiedBadgeIcon
@@ -284,6 +292,7 @@ fun GlobalChatScreen(
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
     val myGroups by storage.observeMyGroups(currentUser.id).collectAsState(initial = emptyList())
     val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
+    val editedMessagesMap by remember { V7FeaturesRepository.observeEditedMessagesMap() }.collectAsState(initial = emptyMap())
 
     val friendUsers = remember(allUsers, currentUser.friendIds, currentUser.blockedIds) {
         allUsers.filter { other ->
@@ -394,6 +403,9 @@ fun GlobalChatScreen(
                 storage = storage,
                 notifHelper = notifHelper,
                 currentUser = currentUser,
+                friendUsers = friendUsers,
+                myGroups = myGroups,
+                editedMessagesMap = editedMessagesMap,
                 userMetaMap = userMetaMap,
                 onOpenUserProfile = onOpenUserProfile
             )
@@ -434,6 +446,9 @@ fun GlobalChatScreen(
                         currentUser = currentUser,
                         partner = partner,
                         canSendPrivateMessage = canPrivateChat,
+                        friendUsers = friendUsers,
+                        myGroups = myGroups,
+                        editedMessagesMap = editedMessagesMap,
                         userMetaMap = userMetaMap,
                         onBack = {
                             selectedPartner = null
@@ -456,9 +471,13 @@ fun GlobalChatScreen(
                 } else {
                     GroupRoomChatPane(
                         storage = storage,
+                        notifHelper = notifHelper,
                         currentUser = currentUser,
                         group = activeGroup,
                         allUsers = allUsers,
+                        friendUsers = friendUsers,
+                        myGroups = myGroups,
+                        editedMessagesMap = editedMessagesMap,
                         userMetaMap = userMetaMap,
                         onBack = { selectedGroup = null },
                         onLeaveGroup = {
@@ -548,6 +567,9 @@ private fun PublicGlobalChatPane(
     storage: AppStorage,
     notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
+    friendUsers: List<UserAccount>,
+    myGroups: List<ChatGroup>,
+    editedMessagesMap: Map<String, EditedMessageOverlay>,
     userMetaMap: Map<String, UserSocialMeta>,
     onOpenUserProfile: (String) -> Unit
 ) {
@@ -573,6 +595,8 @@ private fun PublicGlobalChatPane(
     var showSearchBar by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
     var viewingImageTarget by remember { mutableStateOf<ChatImageViewerTarget?>(null) }
+    var editingMsgTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var forwardingMsgTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val isAdmin = currentUser.role == UserRole.ADMIN
     val canSendInPublic = !currentUser.isChatBanned || isAdmin
@@ -809,8 +833,12 @@ private fun PublicGlobalChatPane(
                     is ChatTimelineEntry.PublicItem -> {
                         val msg = entry.msg
                         val isRecalled = recalledIds.contains(msg.id)
+                        val editedOverlay = editedMessagesMap[msg.id]
+                        val shownContent = editedOverlay?.newContent ?: msg.content
                         GlobalMessageBubble(
                             message = msg,
+                            displayedContent = shownContent,
+                            isEdited = editedOverlay != null,
                             currentUserId = currentUser.id,
                             isAdmin = isAdmin,
                             isVerifiedSender = userMetaMap[msg.senderId]?.isVerified == true,
@@ -844,7 +872,7 @@ private fun PublicGlobalChatPane(
                             },
                             onReply = {
                                 val preview = when {
-                                    msg.content.isNotBlank() -> msg.content.substringAfter("\n", msg.content)
+                                    shownContent.isNotBlank() -> shownContent.substringAfter("\n", shownContent)
                                     msg.pollQuestion.isNotBlank() -> "📊 ${msg.pollQuestion}"
                                     msg.imageUrl.isNotBlank() -> "📷 Hình ảnh"
                                     else -> "Tin nhắn"
@@ -854,6 +882,12 @@ private fun PublicGlobalChatPane(
                                     senderName = msg.senderName,
                                     previewText = preview
                                 )
+                            },
+                            onEdit = if (msg.senderId == currentUser.id && shownContent.isNotBlank()) {
+                                { editingMsgTarget = msg.id to shownContent }
+                            } else null,
+                            onForward = {
+                                forwardingMsgTarget = shownContent to msg.imageUrl
                             },
                             onRecall = {
                                 scope.launch {
@@ -998,11 +1032,53 @@ private fun PublicGlobalChatPane(
             }
         )
     }
+    val activeEdit = editingMsgTarget
+    if (activeEdit != null) {
+        EditChatMessageDialog(
+            initialContent = activeEdit.second,
+            onDismiss = { editingMsgTarget = null },
+            onSave = { newText ->
+                editingMsgTarget = null
+                scope.launch {
+                    V7FeaturesRepository.editChatMessageOverlay(activeEdit.first, newText)
+                        .onSuccess { Toast.makeText(context, "Đã chỉnh sửa tin nhắn", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(context, it.message ?: "Lỗi chỉnh sửa", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        )
+    }
+
+    val activeFwd = forwardingMsgTarget
+    if (activeFwd != null) {
+        ForwardMessageDialog(
+            friends = friendUsers,
+            groups = myGroups,
+            onDismiss = { forwardingMsgTarget = null },
+            onForwardToFriend = { friend ->
+                forwardingMsgTarget = null
+                val body = if (activeFwd.first.isNotBlank()) "↪ Chuyển tiếp:\n${activeFwd.first}" else ""
+                scope.launch {
+                    storage.sendPrivateMessageOnline(currentUser, friend, body, activeFwd.second)
+                        .onSuccess { Toast.makeText(context, "Đã chuyển tiếp tới ${friend.displayName}", Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onForwardToGroup = { grp ->
+                forwardingMsgTarget = null
+                val body = if (activeFwd.first.isNotBlank()) "↪ Chuyển tiếp:\n${activeFwd.first}" else ""
+                scope.launch {
+                    storage.sendGroupMessageOnline(grp.id, currentUser, body, activeFwd.second)
+                        .onSuccess { Toast.makeText(context, "Đã chuyển tiếp vào ${grp.name}", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun GlobalMessageBubble(
     message: ChatMessage,
+    displayedContent: String = message.content,
+    isEdited: Boolean = false,
     currentUserId: String,
     isAdmin: Boolean,
     isVerifiedSender: Boolean,
@@ -1014,6 +1090,8 @@ private fun GlobalMessageBubble(
     onOpenUserProfile: (String) -> Unit,
     onOpenImage: () -> Unit,
     onReply: () -> Unit,
+    onEdit: (() -> Unit)? = null,
+    onForward: (() -> Unit)? = null,
     onRecall: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit
@@ -1112,12 +1190,12 @@ private fun GlobalMessageBubble(
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable { onOpenImage() }
                             )
-                            if (message.content.isNotEmpty()) {
+                            if (displayedContent.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(6.dp))
                             }
                         }
 
-                        FormattedMessageContent(content = message.content, isMine = isMine)
+                        FormattedMessageContent(content = displayedContent, isMine = isMine)
                     }
 
                     Row(
@@ -1125,7 +1203,7 @@ private fun GlobalMessageBubble(
                         modifier = Modifier.padding(top = 3.dp)
                     ) {
                         Text(
-                            text = timeStr,
+                            text = if (isEdited && !isRecalled) "$timeStr • đã sửa" else timeStr,
                             fontSize = 10.sp,
                             color = if (isMine && !isRecalled) Color.White.copy(alpha = 0.75f) else Color(0xFF94A3B8)
                         )
@@ -1148,6 +1226,28 @@ private fun GlobalMessageBubble(
                                     .size(13.dp)
                                     .clickable { onToggleReactionPicker() }
                             )
+                            if (onForward != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Default.Share,
+                                    contentDescription = "Chuyển tiếp",
+                                    tint = if (isMine) Color.White.copy(alpha = 0.8f) else Color(0xFF64748B),
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clickable { onForward() }
+                                )
+                            }
+                            if (onEdit != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Sửa tin nhắn",
+                                    tint = if (isMine) Color.White.copy(alpha = 0.85f) else Color(0xFF64748B),
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clickable { onEdit() }
+                                )
+                            }
                             if (isAdmin) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
@@ -1311,6 +1411,9 @@ private fun PrivateRoomChatPane(
     currentUser: UserAccount,
     partner: UserAccount,
     canSendPrivateMessage: Boolean,
+    friendUsers: List<UserAccount>,
+    myGroups: List<ChatGroup>,
+    editedMessagesMap: Map<String, EditedMessageOverlay>,
     userMetaMap: Map<String, UserSocialMeta>,
     onBack: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
@@ -1328,6 +1431,9 @@ private fun PrivateRoomChatPane(
     val typingUsers by remember(roomKey, currentUser.id) {
         SocialRepository.observeTypingUsers(roomKey, currentUser.id)
     }.collectAsState(initial = emptyList())
+    val pinnedRoomMsg by remember(roomKey) {
+        V7FeaturesRepository.observeRoomPinnedMessage(roomKey)
+    }.collectAsState(initial = null)
     val recalledIds = rememberRecalledMessageIds()
     val partnerPresence by remember(partner.id) {
         UpgradeRepository.observeUserPresence(partner.id)
@@ -1345,6 +1451,8 @@ private fun PrivateRoomChatPane(
     var showSearchBar by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
     var viewingImageTarget by remember { mutableStateOf<ChatImageViewerTarget?>(null) }
+    var editingMsgTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var forwardingMsgTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     BackHandler(onBack = onBack)
 
@@ -1491,6 +1599,31 @@ private fun PrivateRoomChatPane(
                         OnlineStatusPill(presence = partnerPresence)
                     }
                 }
+                var outgoingCall by remember { mutableStateOf<CallSessionItem?>(null) }
+                if (canSendPrivateMessage) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                V7FeaturesRepository.startCallSession(currentUser, partner, "VOICE")
+                                    .onSuccess { call -> outgoingCall = call }
+                                    .onFailure { Toast.makeText(context, it.message ?: "Không thể gọi", Toast.LENGTH_SHORT).show() }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Call, contentDescription = "Gọi thoại", tint = EmeraldPrimary)
+                    }
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                V7FeaturesRepository.startCallSession(currentUser, partner, "VIDEO")
+                                    .onSuccess { call -> outgoingCall = call }
+                                    .onFailure { Toast.makeText(context, it.message ?: "Không thể gọi video", Toast.LENGTH_SHORT).show() }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = "Gọi video", tint = IndigoPrimary)
+                    }
+                }
                 IconButton(
                     onClick = {
                         showSearchBar = !showSearchBar
@@ -1509,6 +1642,18 @@ private fun PrivateRoomChatPane(
                         imageVector = if (isMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
                         contentDescription = "Tắt/Bật thông báo",
                         tint = if (isMuted) DangerRed else EmeraldPrimary
+                    )
+                }
+                if (outgoingCall != null) {
+                    val activeCall = outgoingCall!!
+                    OutgoingCallDialog(
+                        call = activeCall,
+                        partnerAvatar = partner.avatarUrl,
+                        onCancel = {
+                            outgoingCall = null
+                            scope.launch { V7FeaturesRepository.updateCallStatus(activeCall.id, "ENDED") }
+                        },
+                        onJoinedRoom = { outgoingCall = null }
                     )
                 }
             }
@@ -1539,6 +1684,41 @@ private fun PrivateRoomChatPane(
             )
         }
 
+        val activePinned = pinnedRoomMsg
+        if (activePinned != null) {
+            Surface(
+                color = Color(0xFFEEF2FF),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.PushPin, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tin nhắn ghim • ${activePinned.senderName}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IndigoPrimary)
+                        Text(
+                            text = activePinned.preview,
+                            fontSize = 12.sp,
+                            color = Color(0xFF1E293B),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { scope.launch { V7FeaturesRepository.unpinRoomMessage(roomKey) } },
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Bỏ ghim", tint = IndigoPrimary, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -1561,6 +1741,9 @@ private fun PrivateRoomChatPane(
                         val msg = entry.msg
                         val isMine = msg.senderId == currentUser.id
                         val isRecalled = recalledIds.contains(msg.id)
+                        val editedOverlay = editedMessagesMap[msg.id]
+                        val shownContent = editedOverlay?.newContent ?: msg.content
+                        val isEdited = editedOverlay != null
                         val timeStr = remember(msg.timestamp) {
                             SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp))
                         }
@@ -1640,12 +1823,12 @@ private fun PrivateRoomChatPane(
                                                             )
                                                         }
                                                 )
-                                                if (msg.content.isNotEmpty()) {
+                                                if (shownContent.isNotEmpty()) {
                                                     Spacer(modifier = Modifier.height(6.dp))
                                                 }
                                             }
 
-                                            FormattedMessageContent(content = msg.content, isMine = isMine)
+                                            FormattedMessageContent(content = shownContent, isMine = isMine)
                                         }
 
                                         Row(
@@ -1653,7 +1836,7 @@ private fun PrivateRoomChatPane(
                                             modifier = Modifier.padding(top = 3.dp)
                                         ) {
                                             Text(
-                                                text = timeStr,
+                                                text = if (isEdited && !isRecalled) "$timeStr • đã sửa" else timeStr,
                                                 fontSize = 10.sp,
                                                 color = if (isMine && !isRecalled) Color.White.copy(alpha = 0.75f) else Color(0xFF94A3B8)
                                             )
@@ -1667,7 +1850,7 @@ private fun PrivateRoomChatPane(
                                                         .size(14.dp)
                                                         .clickable {
                                                             val preview = when {
-                                                                msg.content.isNotBlank() -> msg.content.substringAfter("\n", msg.content)
+                                                                shownContent.isNotBlank() -> shownContent.substringAfter("\n", shownContent)
                                                                 msg.pollQuestion.isNotBlank() -> "📊 ${msg.pollQuestion}"
                                                                 msg.imageUrl.isNotBlank() -> "📷 Hình ảnh"
                                                                 else -> "Tin nhắn"
@@ -1690,6 +1873,42 @@ private fun PrivateRoomChatPane(
                                                             reactionTargetMsgId = if (showPicker) null else msg.id
                                                         }
                                                 )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Icon(
+                                                    Icons.Default.PushPin,
+                                                    contentDescription = "Ghim tin nhắn",
+                                                    tint = if (pinnedRoomMsg?.messageId == msg.id) AmberAccent else if (isMine) Color.White.copy(alpha = 0.8f) else Color(0xFF94A3B8),
+                                                    modifier = Modifier
+                                                        .size(13.dp)
+                                                        .clickable {
+                                                            val preview = shownContent.ifBlank { if (msg.imageUrl.isNotBlank()) "📷 Hình ảnh" else "📊 ${msg.pollQuestion}" }
+                                                            val sender = if (isMine) currentUser.displayName else partner.displayName
+                                                            scope.launch {
+                                                                V7FeaturesRepository.pinRoomMessage(roomKey, msg.id, sender, preview)
+                                                                Toast.makeText(context, "Đã ghim tin nhắn!", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Icon(
+                                                    Icons.Default.Share,
+                                                    contentDescription = "Chuyển tiếp",
+                                                    tint = if (isMine) Color.White.copy(alpha = 0.8f) else Color(0xFF64748B),
+                                                    modifier = Modifier
+                                                        .size(13.dp)
+                                                        .clickable { forwardingMsgTarget = shownContent to msg.imageUrl }
+                                                )
+                                                if (isMine && shownContent.isNotBlank()) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Icon(
+                                                        Icons.Default.Edit,
+                                                        contentDescription = "Sửa tin nhắn",
+                                                        tint = Color.White.copy(alpha = 0.85f),
+                                                        modifier = Modifier
+                                                            .size(13.dp)
+                                                            .clickable { editingMsgTarget = msg.id to shownContent }
+                                                    )
+                                                }
                                                 if (isMine || isAdmin) {
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Icon(
@@ -1908,6 +2127,47 @@ private fun PrivateRoomChatPane(
             }
         )
     }
+
+    val activeEdit = editingMsgTarget
+    if (activeEdit != null) {
+        EditChatMessageDialog(
+            initialContent = activeEdit.second,
+            onDismiss = { editingMsgTarget = null },
+            onSave = { newText ->
+                editingMsgTarget = null
+                scope.launch {
+                    V7FeaturesRepository.editChatMessageOverlay(activeEdit.first, newText)
+                        .onSuccess { Toast.makeText(context, "Đã chỉnh sửa tin nhắn", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(context, it.message ?: "Lỗi chỉnh sửa", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        )
+    }
+
+    val activeFwd = forwardingMsgTarget
+    if (activeFwd != null) {
+        ForwardMessageDialog(
+            friends = friendUsers,
+            groups = myGroups,
+            onDismiss = { forwardingMsgTarget = null },
+            onForwardToFriend = { friend ->
+                forwardingMsgTarget = null
+                val body = if (activeFwd.first.isNotBlank()) "↪ Chuyển tiếp:\n${activeFwd.first}" else ""
+                scope.launch {
+                    storage.sendPrivateMessageOnline(currentUser, friend, body, activeFwd.second)
+                        .onSuccess { Toast.makeText(context, "Đã chuyển tiếp tới ${friend.displayName}", Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onForwardToGroup = { grp ->
+                forwardingMsgTarget = null
+                val body = if (activeFwd.first.isNotBlank()) "↪ Chuyển tiếp:\n${activeFwd.first}" else ""
+                scope.launch {
+                    storage.sendGroupMessageOnline(grp.id, currentUser, body, activeFwd.second)
+                        .onSuccess { Toast.makeText(context, "Đã chuyển tiếp vào ${grp.name}", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        )
+    }
 }
 
 // ==================== 3. NHÓM CHAT (GROUP CHAT) ====================
@@ -2006,9 +2266,13 @@ private fun GroupListPane(
 @Composable
 private fun GroupRoomChatPane(
     storage: AppStorage,
+    notifHelper: ChatNotificationHelper,
     currentUser: UserAccount,
     group: ChatGroup,
     allUsers: List<UserAccount>,
+    friendUsers: List<UserAccount>,
+    myGroups: List<ChatGroup>,
+    editedMessagesMap: Map<String, EditedMessageOverlay>,
     userMetaMap: Map<String, UserSocialMeta>,
     onBack: () -> Unit,
     onLeaveGroup: () -> Unit,
@@ -2023,6 +2287,9 @@ private fun GroupRoomChatPane(
     val typingUsers by remember(roomKey, currentUser.id) {
         SocialRepository.observeTypingUsers(roomKey, currentUser.id)
     }.collectAsState(initial = emptyList())
+    val pinnedRoomMsg by remember(roomKey) {
+        V7FeaturesRepository.observeRoomPinnedMessage(roomKey)
+    }.collectAsState(initial = null)
     val recalledIds = rememberRecalledMessageIds()
     val listState = rememberLazyListState()
 
@@ -2030,16 +2297,21 @@ private fun GroupRoomChatPane(
     var selectedImageData by remember { mutableStateOf("") }
     var activeReply by remember { mutableStateOf<ReplyQuote?>(null) }
     var isSending by remember { mutableStateOf(false) }
+    var isGroupMuted by remember(group.id) { mutableStateOf(notifHelper.isGroupMuted(group.id)) }
     var showMembersDialog by remember { mutableStateOf(false) }
+    var showManageGroupDialog by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
     var reactionTargetMsgId by remember { mutableStateOf<String?>(null) }
     var showSearchBar by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
     var viewingImageTarget by remember { mutableStateOf<ChatImageViewerTarget?>(null) }
+    var editingMsgTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var forwardingMsgTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     BackHandler(onBack = onBack)
 
     val isAdmin = currentUser.role == UserRole.ADMIN
+    val canManageChatGroup = group.creatorId == currentUser.id || isAdmin
 
     val timeline = remember(messages, voiceMessages, chatSearchQuery, recalledIds) {
         val q = chatSearchQuery.trim()
@@ -2111,6 +2383,10 @@ private fun GroupRoomChatPane(
         if (timeline.isNotEmpty() && chatSearchQuery.isBlank()) {
             listState.animateScrollToItem(timeline.lastIndex)
         }
+        if (messages.isNotEmpty()) {
+            val latestTs = messages.maxOfOrNull { it.timestamp } ?: System.currentTimeMillis()
+            notifHelper.markGroupRead(group.id, latestTs)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -2149,6 +2425,26 @@ private fun GroupRoomChatPane(
                 ) {
                     Icon(Icons.Default.Search, contentDescription = "Tìm trong nhóm", tint = IndigoPrimary)
                 }
+                IconButton(
+                    onClick = {
+                        isGroupMuted = !isGroupMuted
+                        notifHelper.setGroupMuted(group.id, isGroupMuted)
+                        Toast.makeText(
+                            context,
+                            if (isGroupMuted) "Đã tắt thông báo nhóm ${group.name}" else "Đã bật thông báo nhóm ${group.name}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isGroupMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                        contentDescription = "Tắt/Bật thông báo nhóm",
+                        tint = if (isGroupMuted) DangerRed else EmeraldPrimary
+                    )
+                }
+                IconButton(onClick = { showManageGroupDialog = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "Quản lý nhóm", tint = IndigoPrimary)
+                }
                 IconButton(onClick = onLeaveGroup) {
                     Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Rời nhóm", tint = DangerRed)
                 }
@@ -2180,6 +2476,41 @@ private fun GroupRoomChatPane(
             )
         }
 
+        val activePinnedGrp = pinnedRoomMsg
+        if (activePinnedGrp != null) {
+            Surface(
+                color = Color(0xFFEEF2FF),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.PushPin, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tin nhắn ghim • ${activePinnedGrp.senderName}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IndigoPrimary)
+                        Text(
+                            text = activePinnedGrp.preview,
+                            fontSize = 12.sp,
+                            color = Color(0xFF1E293B),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { scope.launch { V7FeaturesRepository.unpinRoomMessage(roomKey) } },
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Bỏ ghim", tint = IndigoPrimary, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -2202,6 +2533,9 @@ private fun GroupRoomChatPane(
                         val msg = entry.msg
                         val isMine = msg.senderId == currentUser.id
                         val isRecalled = recalledIds.contains(msg.id)
+                        val editedOverlay = editedMessagesMap[msg.id]
+                        val shownContent = editedOverlay?.newContent ?: msg.content
+                        val isEdited = editedOverlay != null
                         val timeStr = remember(msg.timestamp) {
                             SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp))
                         }
@@ -2304,12 +2638,12 @@ private fun GroupRoomChatPane(
                                                             )
                                                         }
                                                 )
-                                                if (msg.content.isNotEmpty()) {
+                                                if (shownContent.isNotEmpty()) {
                                                     Spacer(modifier = Modifier.height(6.dp))
                                                 }
                                             }
 
-                                            FormattedMessageContent(content = msg.content, isMine = isMine)
+                                            FormattedMessageContent(content = shownContent, isMine = isMine)
                                         }
 
                                         Row(
@@ -2317,7 +2651,7 @@ private fun GroupRoomChatPane(
                                             modifier = Modifier.padding(top = 3.dp)
                                         ) {
                                             Text(
-                                                text = timeStr,
+                                                text = if (isEdited && !isRecalled) "$timeStr • đã sửa" else timeStr,
                                                 fontSize = 10.sp,
                                                 color = if (isMine && !isRecalled) Color.White.copy(alpha = 0.75f) else Color(0xFF94A3B8)
                                             )
@@ -2331,7 +2665,7 @@ private fun GroupRoomChatPane(
                                                         .size(14.dp)
                                                         .clickable {
                                                             val preview = when {
-                                                                msg.content.isNotBlank() -> msg.content.substringAfter("\n", msg.content)
+                                                                shownContent.isNotBlank() -> shownContent.substringAfter("\n", shownContent)
                                                                 msg.pollQuestion.isNotBlank() -> "📊 ${msg.pollQuestion}"
                                                                 msg.imageUrl.isNotBlank() -> "📷 Hình ảnh"
                                                                 else -> "Tin nhắn"
@@ -2354,6 +2688,41 @@ private fun GroupRoomChatPane(
                                                             reactionTargetMsgId = if (showPicker) null else msg.id
                                                         }
                                                 )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Icon(
+                                                    Icons.Default.PushPin,
+                                                    contentDescription = "Ghim tin nhắn",
+                                                    tint = if (pinnedRoomMsg?.messageId == msg.id) AmberAccent else if (isMine) Color.White.copy(alpha = 0.8f) else Color(0xFF94A3B8),
+                                                    modifier = Modifier
+                                                        .size(13.dp)
+                                                        .clickable {
+                                                            val preview = shownContent.ifBlank { if (msg.imageUrl.isNotBlank()) "📷 Hình ảnh" else "📊 ${msg.pollQuestion}" }
+                                                            scope.launch {
+                                                                V7FeaturesRepository.pinRoomMessage(roomKey, msg.id, msg.senderName, preview)
+                                                                Toast.makeText(context, "Đã ghim tin nhắn nhóm!", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Icon(
+                                                    Icons.Default.Share,
+                                                    contentDescription = "Chuyển tiếp",
+                                                    tint = if (isMine) Color.White.copy(alpha = 0.8f) else Color(0xFF64748B),
+                                                    modifier = Modifier
+                                                        .size(13.dp)
+                                                        .clickable { forwardingMsgTarget = shownContent to msg.imageUrl }
+                                                )
+                                                if (isMine && shownContent.isNotBlank()) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Icon(
+                                                        Icons.Default.Edit,
+                                                        contentDescription = "Sửa tin nhắn",
+                                                        tint = Color.White.copy(alpha = 0.85f),
+                                                        modifier = Modifier
+                                                            .size(13.dp)
+                                                            .clickable { editingMsgTarget = msg.id to shownContent }
+                                                    )
+                                                }
                                                 if (isMine || isAdmin) {
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Icon(
@@ -2553,6 +2922,78 @@ private fun GroupRoomChatPane(
             }
         )
     }
+
+    if (showManageGroupDialog) {
+        ManageChatGroupDialog(
+            group = group,
+            currentUser = currentUser,
+            allUsers = allUsers,
+            canManage = canManageChatGroup,
+            onDismiss = { showManageGroupDialog = false },
+            onRename = { newName, newEmoji ->
+                scope.launch {
+                    V7FeaturesRepository.renameChatGroup(group.id, newName, newEmoji)
+                        .onSuccess { Toast.makeText(context, "Đã cập nhật tên nhóm!", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(context, it.message ?: "Lỗi đổi tên nhóm", Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onAddMember = { friend ->
+                scope.launch {
+                    V7FeaturesRepository.addMemberToChatGroup(group.id, friend.id)
+                        .onSuccess { Toast.makeText(context, "Đã thêm ${friend.displayName} vào nhóm!", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(context, it.message ?: "Lỗi thêm thành viên", Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onRemoveMember = { member ->
+                scope.launch {
+                    V7FeaturesRepository.removeMemberFromChatGroup(group.id, member.id)
+                        .onSuccess { Toast.makeText(context, "Đã xóa ${member.displayName} khỏi nhóm", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(context, it.message ?: "Lỗi xóa thành viên", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        )
+    }
+
+    val activeEditGrp = editingMsgTarget
+    if (activeEditGrp != null) {
+        EditChatMessageDialog(
+            initialContent = activeEditGrp.second,
+            onDismiss = { editingMsgTarget = null },
+            onSave = { newText ->
+                editingMsgTarget = null
+                scope.launch {
+                    V7FeaturesRepository.editChatMessageOverlay(activeEditGrp.first, newText)
+                        .onSuccess { Toast.makeText(context, "Đã chỉnh sửa tin nhắn", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(context, it.message ?: "Lỗi chỉnh sửa", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        )
+    }
+
+    val activeFwdGrp = forwardingMsgTarget
+    if (activeFwdGrp != null) {
+        ForwardMessageDialog(
+            friends = friendUsers,
+            groups = myGroups,
+            onDismiss = { forwardingMsgTarget = null },
+            onForwardToFriend = { friend ->
+                forwardingMsgTarget = null
+                val body = if (activeFwdGrp.first.isNotBlank()) "↪ Chuyển tiếp:\n${activeFwdGrp.first}" else ""
+                scope.launch {
+                    storage.sendPrivateMessageOnline(currentUser, friend, body, activeFwdGrp.second)
+                        .onSuccess { Toast.makeText(context, "Đã chuyển tiếp tới ${friend.displayName}", Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onForwardToGroup = { grp ->
+                forwardingMsgTarget = null
+                val body = if (activeFwdGrp.first.isNotBlank()) "↪ Chuyển tiếp:\n${activeFwdGrp.first}" else ""
+                scope.launch {
+                    storage.sendGroupMessageOnline(grp.id, currentUser, body, activeFwdGrp.second)
+                        .onSuccess { Toast.makeText(context, "Đã chuyển tiếp vào ${grp.name}", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        )
+    }
 }
 
 // ==================== THÀNH PHẦN DÙNG CHUNG: COMPOSER, REACTION, POLL ====================
@@ -2575,12 +3016,22 @@ private fun ChatComposerBar(
 ) {
     val scope = rememberCoroutineScope()
     var editorBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var showStickerPicker by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
     ) {
+        if (showStickerPicker && enabled) {
+            StickerPickerRow(
+                onSelectSticker = { sticker ->
+                    onInputTextChange(inputText + sticker)
+                }
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+
         if (selectedImageData.isNotEmpty()) {
             Box(
                 modifier = Modifier
@@ -2650,7 +3101,7 @@ private fun ChatComposerBar(
             IconButton(
                 onClick = onPickImageClick,
                 enabled = enabled && !isSending,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(34.dp)
             ) {
                 Icon(
                     Icons.Default.Image,
@@ -2659,11 +3110,23 @@ private fun ChatComposerBar(
                 )
             }
 
+            IconButton(
+                onClick = { showStickerPicker = !showStickerPicker },
+                enabled = enabled && !isSending,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    Icons.Default.EmojiEmotions,
+                    contentDescription = "Chọn nhãn dán",
+                    tint = if (showStickerPicker) AmberAccent else if (enabled) IndigoPrimary else Color(0xFF94A3B8)
+                )
+            }
+
             if (canCreatePoll) {
                 IconButton(
                     onClick = onCreatePollClick,
                     enabled = enabled && !isSending,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.Default.Poll,
@@ -2693,7 +3156,10 @@ private fun ChatComposerBar(
             )
             Spacer(modifier = Modifier.width(6.dp))
             FilledIconButton(
-                onClick = onSend,
+                onClick = {
+                    showStickerPicker = false
+                    onSend()
+                },
                 enabled = enabled && !isSending,
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = IndigoPrimary),
                 modifier = Modifier.size(46.dp)

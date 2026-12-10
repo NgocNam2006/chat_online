@@ -92,12 +92,15 @@ fun SocialFeedScreen(
     val allUsers by storage.observeAllUsers().collectAsState(initial = emptyList())
     val stories by remember { SocialRepository.observeActiveStories() }.collectAsState(initial = emptyList())
     val postExtrasMap by remember { SocialRepository.observeAllPostExtras() }.collectAsState(initial = emptyMap())
+    val feedPollsMap by remember { V7FeaturesRepository.observeAllFeedPolls() }.collectAsState(initial = emptyMap())
     val userMetaMap by remember { SocialRepository.observeAllUserSocialMeta() }.collectAsState(initial = emptyMap())
     val bookmarkedIds by remember(currentUser.id) {
         UpgradeRepository.observeBookmarkedPostIds(currentUser.id)
     }.collectAsState(initial = emptySet())
 
     var searchQuery by remember { mutableStateOf("") }
+    var recentSearches by remember { mutableStateOf(V7FeaturesRepository.getRecentSearches(context)) }
+    var feedTabMode by remember { mutableIntStateOf(0) } // 0: Tất cả | 1: Bạn bè | 2: Đang theo dõi | 3: Nổi bật
     var activeHashtag by remember { mutableStateOf<String?>(null) }
     var onlyBookmarked by remember { mutableStateOf(false) }
     var hiddenPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -108,7 +111,10 @@ fun SocialFeedScreen(
     var showCreateStoryDialog by remember { mutableStateOf(false) }
     var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
     var showCommunityGroupsDialog by remember { mutableStateOf(false) }
+    var showReelsDialog by remember { mutableStateOf(false) }
     var activeCommentPost by remember { mutableStateOf<SocialPost?>(null) }
+    var reactionBreakdownPost by remember { mutableStateOf<SocialPost?>(null) }
+    var memoryDetailPost by remember { mutableStateOf<SocialPost?>(null) }
     var editingPost by remember { mutableStateOf<SocialPost?>(null) }
     var sharingQuotePost by remember { mutableStateOf<SocialPost?>(null) }
     var reportingPost by remember { mutableStateOf<SocialPost?>(null) }
@@ -118,6 +124,15 @@ fun SocialFeedScreen(
     LaunchedEffect(Unit) {
         delay(450L)
         isInitialLoading = false
+    }
+
+    LaunchedEffect(searchQuery) {
+        val clean = searchQuery.trim()
+        if (clean.length >= 2) {
+            delay(1200L)
+            V7FeaturesRepository.addRecentSearch(context, clean)
+            recentSearches = V7FeaturesRepository.getRecentSearches(context)
+        }
     }
 
     LaunchedEffect(externalCreatePostSignal) {
@@ -138,6 +153,10 @@ fun SocialFeedScreen(
         }
     }
 
+    val followingAuthorIds = remember(allUsers, currentUser.id) {
+        allUsers.filter { it.followerIds.contains(currentUser.id) }.map { it.id }.toSet()
+    }
+
     val matchingUsers = remember(allUsers, searchQuery, currentUser.id, currentUser.blockedIds) {
         val q = searchQuery.trim().removePrefix("@")
         if (q.isBlank()) emptyList()
@@ -156,6 +175,8 @@ fun SocialFeedScreen(
         onlyBookmarked,
         bookmarkedIds,
         hiddenPostIds,
+        feedTabMode,
+        followingAuthorIds,
         currentUser.id,
         currentUser.friendIds,
         currentUser.blockedIds,
@@ -163,7 +184,7 @@ fun SocialFeedScreen(
     ) {
         val q = searchQuery.trim()
         val tagFilter = activeHashtag
-        posts.filter { post ->
+        val base = posts.filter { post ->
             if (hiddenPostIds.contains(post.id)) return@filter false
             if (currentUser.blockedIds.contains(post.authorId)) return@filter false
 
@@ -182,6 +203,11 @@ fun SocialFeedScreen(
 
             if (onlyBookmarked && !bookmarkedIds.contains(post.id)) return@filter false
 
+            when (feedTabMode) {
+                1 -> if (post.authorId != currentUser.id && !currentUser.friendIds.contains(post.authorId)) return@filter false
+                2 -> if (post.authorId != currentUser.id && !followingAuthorIds.contains(post.authorId)) return@filter false
+            }
+
             val effectiveContent = extra?.editedContent?.takeIf { extra.isEdited && it.isNotBlank() } ?: post.content
             if (!tagFilter.isNullOrBlank() && !effectiveContent.contains(tagFilter, ignoreCase = true)) {
                 return@filter false
@@ -192,6 +218,13 @@ fun SocialFeedScreen(
                 post.authorName.contains(q, ignoreCase = true) ||
                 (extra?.feeling?.contains(q, ignoreCase = true) == true)
         }
+        if (feedTabMode == 3) {
+            base.sortedByDescending { p ->
+                val ex = postExtrasMap[p.id]
+                val rxCount = ex?.reactions?.values?.sumOf { it.size } ?: 0
+                (p.likedBy.size + rxCount + p.boostedLikes) * 2 + p.commentCount * 3 + p.shareCount * 4
+            }
+        } else base
     }
 
     val myPinnedPostId = userMetaMap[currentUser.id]?.pinnedPostId.orEmpty()
@@ -310,6 +343,42 @@ fun SocialFeedScreen(
                         }
                     }
 
+                    if (searchQuery.isBlank() && recentSearches.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Tìm kiếm gần đây",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64748B)
+                            )
+                            Text(
+                                text = "Xóa lịch sử",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DangerRed,
+                                modifier = Modifier.clickable {
+                                    V7FeaturesRepository.clearRecentSearches(context)
+                                    recentSearches = emptyList()
+                                }
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(recentSearches) { itemQuery ->
+                                AssistChip(
+                                    onClick = { searchQuery = itemQuery },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                    label = { Text(itemQuery, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
+
                     if (matchingUsers.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -331,7 +400,11 @@ fun SocialFeedScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { onOpenUserProfile(u.id) }
+                                            .clickable {
+                                                V7FeaturesRepository.addRecentSearch(context, searchQuery.ifBlank { u.displayName })
+                                                recentSearches = V7FeaturesRepository.getRecentSearches(context)
+                                                onOpenUserProfile(u.id)
+                                            }
                                             .padding(vertical = 2.dp)
                                     ) {
                                         UserAvatarView(avatarData = u.avatarUrl, size = 30.dp, emojiFontSize = 14.sp)
@@ -422,6 +495,72 @@ fun SocialFeedScreen(
             )
         }
 
+        // Thanh bộ lọc Bảng tin kiểu Facebook + nút Reels nhanh
+        item(key = "feed_mode_bar") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                val tabItems = listOf(
+                    0 to "Tất cả",
+                    1 to "Bạn bè",
+                    2 to "Đang theo dõi",
+                    3 to "🔥 Nổi bật"
+                )
+                items(tabItems) { (mode, label) ->
+                    FilterChip(
+                        selected = feedTabMode == mode && !onlyBookmarked,
+                        onClick = {
+                            onlyBookmarked = false
+                            feedTabMode = mode
+                        },
+                        label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = { showReelsDialog = true },
+                        leadingIcon = {
+                            Icon(Icons.Default.Movie, contentDescription = null, tint = Color(0xFFEC4899), modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text("Reels", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEC4899)) }
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(feedSectionGapColor)
+            )
+        }
+
+        // Nhắc sinh nhật bạn bè & Kỷ niệm ngày này năm xưa
+        item(key = "feed_birthdays_memories") {
+            BirthdayAndMemoriesSection(
+                currentUser = currentUser,
+                allUsers = allUsers,
+                allPosts = posts,
+                onWishBirthday = { friend ->
+                    scope.launch {
+                        storage.sendPrivateMessageOnline(
+                            currentUser,
+                            friend,
+                            "🎂 Chúc mừng sinh nhật ${friend.displayName}! Chúc bạn một tuổi mới thật nhiều niềm vui và thành công nhé! 🎉"
+                        ).onSuccess {
+                            Toast.makeText(context, "Đã gửi lời chúc sinh nhật tới ${friend.displayName}!", Toast.LENGTH_SHORT).show()
+                        }.onFailure {
+                            Toast.makeText(context, it.message ?: "Không gửi được lời chúc", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onOpenMemoryPost = { mem -> memoryDetailPost = mem }
+            )
+        }
+
         if (isInitialLoading || isRefreshing) {
             items(3) {
                 ShimmerPostPlaceholder()
@@ -478,6 +617,7 @@ fun SocialFeedScreen(
                 val post = filteredPosts[index]
                 val isBookmarked = bookmarkedIds.contains(post.id)
                 val postExtra = postExtrasMap[post.id]
+                val feedPoll = feedPollsMap[post.id]
                 val isVerifiedAuthor = userMetaMap[post.authorId]?.isVerified == true
                 val isPinnedByAuthor = post.authorId == currentUser.id && myPinnedPostId == post.id
 
@@ -490,6 +630,11 @@ fun SocialFeedScreen(
                     onSharePost = { sharingQuotePost = post },
                     onDeletePost = { postToDelete = post },
                     postExtra = postExtra,
+                    feedPoll = feedPoll,
+                    onVoteFeedPoll = { optId ->
+                        scope.launch { V7FeaturesRepository.voteFeedPoll(post.id, optId, currentUser.id) }
+                    },
+                    onOpenReactionsList = { reactionBreakdownPost = post },
                     isVerifiedAuthor = isVerifiedAuthor,
                     isPinned = isPinnedByAuthor,
                     isBookmarked = isBookmarked,
@@ -599,20 +744,32 @@ fun SocialFeedScreen(
     }
 
     if (showCreatePostDialog) {
+        val myFriendsList = remember(allUsers, currentUser.friendIds) {
+            allUsers.filter { currentUser.friendIds.contains(it.id) && !it.isBanned }
+        }
         CreatePostDialog(
             currentUser = currentUser,
+            friends = myFriendsList,
             onDismiss = { showCreatePostDialog = false },
-            onPublish = { text, primaryImage, extraImages, privacy, feeling, onDone ->
+            onPublish = { text, primaryImage, extraImages, privacy, feeling, taggedFriends, pollQuestion, pollOptions, onDone ->
                 scope.launch {
-                    storage.createSocialPostReturningIdOnline(currentUser, text, primaryImage)
+                    val effectiveText = text.ifBlank {
+                        if (pollQuestion.isNotBlank()) "📊 $pollQuestion" else ""
+                    }
+                    storage.createSocialPostReturningIdOnline(currentUser, effectiveText, primaryImage)
                         .onSuccess { newPostId ->
-                            if (extraImages.isNotEmpty() || privacy != PostPrivacy.PUBLIC || feeling.isNotBlank()) {
+                            if (extraImages.isNotEmpty() || privacy != PostPrivacy.PUBLIC || feeling.isNotBlank() || taggedFriends.isNotEmpty()) {
                                 SocialRepository.savePostExtraMetadata(
                                     postId = newPostId,
                                     privacy = privacy,
                                     feeling = feeling,
-                                    extraImages = extraImages
+                                    extraImages = extraImages,
+                                    taggedUserIds = taggedFriends.map { it.id },
+                                    taggedUserNames = taggedFriends.map { it.displayName }
                                 )
+                            }
+                            if (pollQuestion.isNotBlank() && pollOptions.size >= 2) {
+                                V7FeaturesRepository.createFeedPoll(newPostId, pollQuestion, pollOptions)
                             }
                             onDone()
                             showCreatePostDialog = false
@@ -636,8 +793,9 @@ fun SocialFeedScreen(
     }
 
     if (viewingStory != null) {
+        val activeStory = viewingStory!!
         StoryViewerDialog(
-            story = viewingStory!!,
+            story = activeStory,
             currentUser = currentUser,
             allUsers = allUsers,
             onDismiss = { viewingStory = null },
@@ -647,7 +805,72 @@ fun SocialFeedScreen(
                     viewingStory = null
                     Toast.makeText(context, "Đã xóa Tin 24h", Toast.LENGTH_SHORT).show()
                 }
+            },
+            onReplyStory = { replyMsg ->
+                scope.launch {
+                    val targetAuthor = allUsers.find { it.id == activeStory.authorId }
+                    if (targetAuthor != null) {
+                        val quoted = "↪ Trả lời Tin 24h của ${activeStory.authorName}: \"${activeStory.textContent.ifBlank { "📷 Hình ảnh" }.take(50)}\"\n$replyMsg"
+                        storage.sendPrivateMessageOnline(currentUser, targetAuthor, quoted)
+                            .onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Chỉ bạn bè mới trả lời Tin 24h được", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                }
+            },
+            onSaveHighlight = { hlTitle ->
+                scope.launch {
+                    V7FeaturesRepository.saveStoryToHighlight(currentUser.id, hlTitle, activeStory)
+                }
             }
+        )
+    }
+
+    if (reactionBreakdownPost != null) {
+        val target = reactionBreakdownPost!!
+        ReactionBreakdownBottomSheet(
+            post = target,
+            postExtra = postExtrasMap[target.id],
+            allUsers = allUsers,
+            verifiedMap = userMetaMap,
+            onOpenProfile = { uid ->
+                reactionBreakdownPost = null
+                onOpenUserProfile(uid)
+            },
+            onDismiss = { reactionBreakdownPost = null }
+        )
+    }
+
+    if (showReelsDialog) {
+        ReelsScreenDialog(
+            storage = storage,
+            currentUser = currentUser,
+            allUsers = allUsers,
+            verifiedMap = userMetaMap,
+            onOpenUserProfile = { uid ->
+                showReelsDialog = false
+                onOpenUserProfile(uid)
+            },
+            onDismiss = { showReelsDialog = false }
+        )
+    }
+
+    if (memoryDetailPost != null) {
+        val mem = memoryDetailPost!!
+        PostDetailDialog(
+            post = mem,
+            postExtra = postExtrasMap[mem.id],
+            feedPoll = feedPollsMap[mem.id],
+            storage = storage,
+            currentUser = currentUser,
+            allUsers = allUsers,
+            verifiedMap = userMetaMap,
+            isBookmarked = bookmarkedIds.contains(mem.id),
+            onOpenUserProfile = { uid ->
+                memoryDetailPost = null
+                onOpenUserProfile(uid)
+            },
+            onDismiss = { memoryDetailPost = null }
         )
     }
 
@@ -798,7 +1021,10 @@ fun SocialPostCard(
     onClickHashtag: ((String) -> Unit)? = null,
     onOpenImages: ((List<String>, Int) -> Unit)? = null,
     onHidePost: (() -> Unit)? = null,
-    isEdgeToEdge: Boolean = false
+    isEdgeToEdge: Boolean = false,
+    feedPoll: FeedPollData? = null,
+    onVoteFeedPoll: ((String) -> Unit)? = null,
+    onOpenReactionsList: (() -> Unit)? = null
 ) {
     val isMine = post.authorId == currentUser.id
     val canDelete = isMine || currentUser.role == UserRole.ADMIN
@@ -921,13 +1147,27 @@ fun SocialPostCard(
                         )
                         VerifiedBadgeIcon(isVerified = isVerifiedAuthor, size = 15.dp)
                     }
-                    if (!postExtra?.feeling.isNullOrBlank()) {
+                    val taggedNames = postExtra?.taggedUserNames.orEmpty()
+                    val statusLine = buildString {
+                        if (!postExtra?.feeling.isNullOrBlank()) {
+                            append("đang cảm thấy ${postExtra!!.feeling}")
+                        }
+                        if (taggedNames.isNotEmpty()) {
+                            if (isNotEmpty()) append(" • ")
+                            append("cùng với ")
+                            append(
+                                if (taggedNames.size <= 2) taggedNames.joinToString(" và ")
+                                else "${taggedNames.first()} và ${taggedNames.size - 1} người khác"
+                            )
+                        }
+                    }
+                    if (statusLine.isNotBlank()) {
                         Text(
-                            text = "đang cảm thấy ${postExtra!!.feeling}",
+                            text = statusLine,
                             fontSize = 11.sp,
                             color = FacebookBlue,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1161,6 +1401,14 @@ fun SocialPostCard(
                 )
             }
 
+            if (feedPoll != null) {
+                FeedPollCard(
+                    poll = feedPoll,
+                    currentUserId = currentUser.id,
+                    onVote = { optId -> onVoteFeedPoll?.invoke(optId) }
+                )
+            }
+
             if (totalLikes > 0 || post.commentCount > 0 || post.shareCount > 0) {
                 Row(
                     modifier = Modifier
@@ -1170,7 +1418,15 @@ fun SocialPostCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (totalLikes > 0) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = onOpenReactionsList != null) {
+                                    onOpenReactionsList?.invoke()
+                                }
+                                .padding(vertical = 2.dp, horizontal = 2.dp)
+                        ) {
                             if (topReactionEmojis.isNotEmpty()) {
                                 Text(
                                     text = topReactionEmojis.joinToString(""),
@@ -1338,6 +1594,7 @@ fun SocialPostCard(
 @Composable
 private fun CreatePostDialog(
     currentUser: UserAccount,
+    friends: List<UserAccount> = emptyList(),
     onDismiss: () -> Unit,
     onPublish: (
         text: String,
@@ -1345,6 +1602,9 @@ private fun CreatePostDialog(
         extraImages: List<String>,
         privacy: PostPrivacy,
         feeling: String,
+        taggedFriends: List<UserAccount>,
+        pollQuestion: String,
+        pollOptions: List<String>,
         onDone: () -> Unit
     ) -> Unit
 ) {
@@ -1355,6 +1615,13 @@ private fun CreatePostDialog(
     var selectedPrivacy by remember { mutableStateOf(PostPrivacy.PUBLIC) }
     var selectedFeeling by remember { mutableStateOf("") }
     var showFeelingPicker by remember { mutableStateOf(false) }
+    var taggedFriends by remember { mutableStateOf<List<UserAccount>>(emptyList()) }
+    var showTagFriendsDialog by remember { mutableStateOf(false) }
+    var showPollBuilder by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    var pollOption1 by remember { mutableStateOf("") }
+    var pollOption2 by remember { mutableStateOf("") }
+    var pollOption3 by remember { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
 
     val multiImagePicker = rememberLauncherForActivityResult(
@@ -1493,20 +1760,109 @@ private fun CreatePostDialog(
                         }
                     }
                 }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showTagFriendsDialog = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.PersonAddAlt1, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (taggedFriends.isEmpty()) "Gắn thẻ" else "Thẻ (${taggedFriends.size})",
+                            color = FacebookBlue,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showPollBuilder = !showPollBuilder },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Poll, contentDescription = null, tint = Color(0xFF8B5CF6), modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Bình chọn", color = Color(0xFF8B5CF6), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                }
+
+                if (taggedFriends.isNotEmpty()) {
+                    Text(
+                        text = "Cùng với: ${taggedFriends.joinToString(", ") { it.displayName }}",
+                        fontSize = 11.sp,
+                        color = FacebookBlue,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                if (showPollBuilder) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(10.dp)
+                        ) {
+                            Text("Tạo bình chọn trên Bảng tin", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF8B5CF6))
+                            OutlinedTextField(
+                                value = pollQuestion,
+                                onValueChange = { pollQuestion = it },
+                                placeholder = { Text("Câu hỏi bình chọn...", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = pollOption1,
+                                onValueChange = { pollOption1 = it },
+                                placeholder = { Text("Lựa chọn 1", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = pollOption2,
+                                onValueChange = { pollOption2 = it },
+                                placeholder = { Text("Lựa chọn 2", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = pollOption3,
+                                onValueChange = { pollOption3 = it },
+                                placeholder = { Text("Lựa chọn 3 (tùy chọn)", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
+            val validPollOptions = listOf(pollOption1, pollOption2, pollOption3).map { it.trim() }.filter { it.isNotEmpty() }
+            val hasValidPoll = showPollBuilder && pollQuestion.isNotBlank() && validPollOptions.size >= 2
             Button(
                 onClick = {
                     if (isSubmitting) return@Button
                     isSubmitting = true
                     val primary = selectedImages.firstOrNull().orEmpty()
                     val extras = if (selectedImages.size > 1) selectedImages.drop(1) else emptyList()
-                    onPublish(content, primary, extras, selectedPrivacy, selectedFeeling) {
+                    onPublish(
+                        content,
+                        primary,
+                        extras,
+                        selectedPrivacy,
+                        selectedFeeling,
+                        taggedFriends,
+                        if (hasValidPoll) pollQuestion.trim() else "",
+                        if (hasValidPoll) validPollOptions else emptyList()
+                    ) {
                         isSubmitting = false
                     }
                 },
-                enabled = !isSubmitting && (content.isNotBlank() || selectedImages.isNotEmpty()),
+                enabled = !isSubmitting && (content.isNotBlank() || selectedImages.isNotEmpty() || hasValidPoll),
                 colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
             ) {
                 Text(if (isSubmitting) "Đang đăng..." else "Đăng bài", fontWeight = FontWeight.Bold)
@@ -1516,6 +1872,18 @@ private fun CreatePostDialog(
             TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Hủy") }
         }
     )
+
+    if (showTagFriendsDialog) {
+        TagFriendsPickerDialog(
+            friends = friends,
+            initialSelectedIds = taggedFriends.map { it.id }.toSet(),
+            onDismiss = { showTagFriendsDialog = false },
+            onConfirm = { picked ->
+                taggedFriends = picked
+                showTagFriendsDialog = false
+            }
+        )
+    }
 }
 
 @Composable

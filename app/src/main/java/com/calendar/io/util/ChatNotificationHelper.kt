@@ -60,6 +60,13 @@ class ChatNotificationHelper(context: Context) {
         prefs.edit().putBoolean("mute_private_$partnerId", muted).apply()
     }
 
+    fun isGroupMuted(groupId: String): Boolean =
+        prefs.getBoolean("mute_group_$groupId", false)
+
+    fun setGroupMuted(groupId: String, muted: Boolean) {
+        prefs.edit().putBoolean("mute_group_$groupId", muted).apply()
+    }
+
     // ==================== ĐÁNH DẤU ĐÃ ĐỌC & MỐC THỜI GIAN ====================
 
     fun getLastReadGlobal(): Long {
@@ -92,6 +99,25 @@ class ChatNotificationHelper(context: Context) {
 
     fun markPrivateRead(partnerId: String, latestTimestamp: Long = System.currentTimeMillis()) {
         val key = "last_read_private_$partnerId"
+        val current = prefs.getLong(key, 0L)
+        if (latestTimestamp >= current) {
+            prefs.edit().putLong(key, latestTimestamp).apply()
+        }
+    }
+
+    fun getLastReadGroup(groupId: String): Long {
+        val key = "last_read_group_$groupId"
+        val saved = prefs.getLong(key, 0L)
+        if (saved == 0L) {
+            val now = System.currentTimeMillis()
+            prefs.edit().putLong(key, now).apply()
+            return now
+        }
+        return saved
+    }
+
+    fun markGroupRead(groupId: String, latestTimestamp: Long = System.currentTimeMillis()) {
+        val key = "last_read_group_$groupId"
         val current = prefs.getLong(key, 0L)
         if (latestTimestamp >= current) {
             prefs.edit().putLong(key, latestTimestamp).apply()

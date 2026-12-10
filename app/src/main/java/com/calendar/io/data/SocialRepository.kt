@@ -115,6 +115,10 @@ object SocialRepository {
                     val extraImages = (doc.get("extraImages") as? List<String>).orEmpty()
                     @Suppress("UNCHECKED_CAST")
                     val rawReactions = (doc.get("reactions") as? Map<String, List<String>>).orEmpty()
+                    @Suppress("UNCHECKED_CAST")
+                    val taggedIds = (doc.get("taggedUserIds") as? List<String>).orEmpty()
+                    @Suppress("UNCHECKED_CAST")
+                    val taggedNames = (doc.get("taggedUserNames") as? List<String>).orEmpty()
 
                     result[doc.id] = PostExtraData(
                         postId = doc.id,
@@ -127,6 +131,8 @@ object SocialRepository {
                         quoteAuthorName = doc.getString("quoteAuthorName").orEmpty(),
                         quoteContent = doc.getString("quoteContent").orEmpty(),
                         quoteImageUrl = doc.getString("quoteImageUrl").orEmpty(),
+                        taggedUserIds = taggedIds,
+                        taggedUserNames = taggedNames,
                         updatedAt = doc.getLong("updatedAt") ?: 0L
                     )
                 }
@@ -142,7 +148,9 @@ object SocialRepository {
         extraImages: List<String> = emptyList(),
         quoteAuthorName: String = "",
         quoteContent: String = "",
-        quoteImageUrl: String = ""
+        quoteImageUrl: String = "",
+        taggedUserIds: List<String> = emptyList(),
+        taggedUserNames: List<String> = emptyList()
     ): Result<Unit> = runCatching {
         if (postId.isBlank()) return@runCatching
         val data = hashMapOf<String, Any>(
@@ -153,6 +161,8 @@ object SocialRepository {
             "quoteAuthorName" to quoteAuthorName,
             "quoteContent" to quoteContent,
             "quoteImageUrl" to quoteImageUrl,
+            "taggedUserIds" to taggedUserIds,
+            "taggedUserNames" to taggedUserNames,
             "updatedAt" to System.currentTimeMillis()
         )
         db.collection("post_extras").document(postId)
@@ -221,7 +231,7 @@ object SocialRepository {
     }
 
     // =========================================================================
-    // 3. BÌNH LUẬN LỒNG NHAU (NESTED COMMENTS + LIKE + @MENTION)
+    // 3. BÌNH LUẬN LỒNG NHAU (NESTED COMMENTS + LIKE + @MENTION + ẢNH/STICKER)
     // =========================================================================
 
     fun observeNestedComments(postId: String): Flow<List<NestedComment>> = callbackFlow {
@@ -249,6 +259,8 @@ object SocialRepository {
                         authorName = doc.getString("authorName") ?: "Thành viên",
                         authorAvatar = doc.getString("authorAvatar")?.takeIf { it.isNotBlank() } ?: "😀",
                         content = doc.getString("content").orEmpty(),
+                        imageUrl = doc.getString("imageUrl").orEmpty(),
+                        sticker = doc.getString("sticker").orEmpty(),
                         likedBy = likes,
                         timestamp = doc.getLong("timestamp") ?: 0L
                     )
@@ -265,10 +277,12 @@ object SocialRepository {
         authorId: String,
         authorName: String,
         authorAvatar: String,
-        content: String
+        content: String,
+        imageUrl: String = "",
+        sticker: String = ""
     ): Result<Unit> = runCatching {
         val clean = content.trim()
-        require(clean.isNotEmpty()) { "Nội dung bình luận trống" }
+        require(clean.isNotEmpty() || imageUrl.isNotBlank() || sticker.isNotBlank()) { "Nội dung bình luận trống" }
         val ref = db.collection("post_comments_v2").document()
         ref.set(
             mapOf(
@@ -280,6 +294,8 @@ object SocialRepository {
                 "authorName" to authorName,
                 "authorAvatar" to authorAvatar,
                 "content" to clean,
+                "imageUrl" to imageUrl,
+                "sticker" to sticker,
                 "likedBy" to emptyList<String>(),
                 "timestamp" to System.currentTimeMillis()
             )

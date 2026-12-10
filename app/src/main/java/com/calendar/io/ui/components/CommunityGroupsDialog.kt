@@ -299,15 +299,26 @@ fun CommunityGroupsDialog(
                                             }
                                         }
                                         Spacer(Modifier.width(8.dp))
+                                        val isPrivateNonAdmin = !joined && grp.privacy == "PRIVATE" && grp.creatorId != currentUser.id && currentUser.role != UserRole.ADMIN
                                         Button(
                                             onClick = {
                                                 scope.launch {
-                                                    SocialRepository.toggleJoinCommunityGroup(grp.id, currentUser.id, joined)
-                                                    Toast.makeText(
-                                                        context,
-                                                        if (joined) "Đã rời nhóm" else "Đã tham gia ${grp.name}",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
+                                                    if (isPrivateNonAdmin) {
+                                                        V7FeaturesRepository.requestJoinPrivateGroup(grp.id, currentUser)
+                                                            .onSuccess {
+                                                                Toast.makeText(context, "Đã gửi yêu cầu tham gia ${grp.name}!", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                            .onFailure {
+                                                                Toast.makeText(context, it.message ?: "Lỗi gửi yêu cầu", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                    } else {
+                                                        SocialRepository.toggleJoinCommunityGroup(grp.id, currentUser.id, joined)
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (joined) "Đã rời nhóm" else "Đã tham gia ${grp.name}",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(
@@ -319,7 +330,11 @@ fun CommunityGroupsDialog(
                                             modifier = Modifier.height(34.dp)
                                         ) {
                                             Text(
-                                                text = if (joined) "Đã vào" else "Tham gia",
+                                                text = when {
+                                                    joined -> "Đã vào"
+                                                    isPrivateNonAdmin -> "Yêu cầu"
+                                                    else -> "Tham gia"
+                                                },
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -511,8 +526,17 @@ private fun FacebookStyleGroupDetailPage(
         SocialRepository.observeCommunityGroupPosts(group.id)
     }.collectAsState(initial = emptyList())
 
+    val groupMeta by remember(group.id) {
+        V7FeaturesRepository.observeGroupMeta(group.id)
+    }.collectAsState(initial = CommunityGroupMeta(groupId = group.id))
+    val joinRequests by remember(group.id) {
+        V7FeaturesRepository.observeGroupJoinRequests(group.id)
+    }.collectAsState(initial = emptyList())
+
     val joined = group.memberIds.contains(currentUser.id)
-    val canManageGroup = group.creatorId == currentUser.id || currentUser.role == UserRole.ADMIN
+    val isGroupCreatorOrSystemAdmin = group.creatorId == currentUser.id || currentUser.role == UserRole.ADMIN
+    val canManageGroup = isGroupCreatorOrSystemAdmin || groupMeta.adminIds.contains(currentUser.id)
+    val hasPendingJoinReq = joinRequests.any { it.userId == currentUser.id }
 
     var activePill by remember(group.id) { mutableStateOf(GroupPillFilter.ALL) }
     var sortMostRelevant by remember { mutableStateOf(true) }
@@ -526,6 +550,9 @@ private fun FacebookStyleGroupDetailPage(
     var showInviteDialog by remember { mutableStateOf(false) }
     var showMembersDialog by remember { mutableStateOf(false) }
     var showGroupInfoDialog by remember { mutableStateOf(false) }
+    var showJoinRequestsDialog by remember { mutableStateOf(false) }
+    var showEditGroupDialog by remember { mutableStateOf(false) }
+    var showDeleteGroupConfirm by remember { mutableStateOf(false) }
     var activeCommentPost by remember { mutableStateOf<CommunityGroupPost?>(null) }
     var reportingPost by remember { mutableStateOf<CommunityGroupPost?>(null) }
     var viewerImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
@@ -552,7 +579,7 @@ private fun FacebookStyleGroupDetailPage(
         }
     }
 
-    val filteredPosts = remember(posts, activePill, searchQuery, sortMostRelevant, currentUser.id) {
+    val filteredPosts = remember(posts, activePill, searchQuery, sortMostRelevant, currentUser.id, groupMeta.pinnedPostId) {
         val q = searchQuery.trim()
         val base = posts.filter { post ->
             val matchesPill = when (activePill) {
@@ -573,13 +600,18 @@ private fun FacebookStyleGroupDetailPage(
             if (q.isBlank()) true
             else post.content.contains(q, ignoreCase = true) || post.authorName.contains(q, ignoreCase = true)
         }
+        val pinnedId = groupMeta.pinnedPostId
         if (sortMostRelevant) {
             base.sortedWith(
-                compareByDescending<CommunityGroupPost> { it.likedBy.size * 2 + it.commentCount * 3 }
+                compareByDescending<CommunityGroupPost> { if (pinnedId.isNotBlank() && it.id == pinnedId) 1 else 0 }
+                    .thenByDescending { it.likedBy.size * 2 + it.commentCount * 3 }
                     .thenByDescending { it.timestamp }
             )
         } else {
-            base.sortedByDescending { it.timestamp }
+            base.sortedWith(
+                compareByDescending<CommunityGroupPost> { if (pinnedId.isNotBlank() && it.id == pinnedId) 1 else 0 }
+                    .thenByDescending { it.timestamp }
+            )
         }
     }
 
@@ -670,6 +702,28 @@ private fun FacebookStyleGroupDetailPage(
                                 )
                                 if (canManageGroup) {
                                     DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Duyệt yêu cầu tham gia (${joinRequests.size})",
+                                                fontWeight = if (joinRequests.isNotEmpty()) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (joinRequests.isNotEmpty()) FacebookBlue else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Default.HowToReg, contentDescription = null, tint = FacebookBlue) },
+                                        onClick = {
+                                            showTopMoreMenu = false
+                                            showJoinRequestsDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Chỉnh sửa thông tin nhóm") },
+                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = FacebookBlue) },
+                                        onClick = {
+                                            showTopMoreMenu = false
+                                            showEditGroupDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Đổi ảnh bìa nhóm") },
                                         leadingIcon = { Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = FacebookBlue) },
                                         onClick = {
@@ -678,10 +732,26 @@ private fun FacebookStyleGroupDetailPage(
                                         }
                                     )
                                 }
+                                if (isGroupCreatorOrSystemAdmin) {
+                                    DropdownMenuItem(
+                                        text = { Text("Xóa nhóm", color = DangerRed, fontWeight = FontWeight.Bold) },
+                                        leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = DangerRed) },
+                                        onClick = {
+                                            showTopMoreMenu = false
+                                            showDeleteGroupConfirm = true
+                                        }
+                                    )
+                                }
+                                val needPrivateApproval = !joined && group.privacy == "PRIVATE" && !canManageGroup
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = if (joined) "Rời khỏi nhóm" else "Tham gia nhóm",
+                                            text = when {
+                                                joined -> "Rời khỏi nhóm"
+                                                needPrivateApproval && hasPendingJoinReq -> "Đã gửi yêu cầu tham gia"
+                                                needPrivateApproval -> "Yêu cầu tham gia nhóm"
+                                                else -> "Tham gia nhóm"
+                                            },
                                             color = if (joined) DangerRed else FacebookBlue,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -696,12 +766,19 @@ private fun FacebookStyleGroupDetailPage(
                                     onClick = {
                                         showTopMoreMenu = false
                                         scope.launch {
-                                            SocialRepository.toggleJoinCommunityGroup(group.id, currentUser.id, joined)
-                                            Toast.makeText(
-                                                context,
-                                                if (joined) "Đã rời khỏi ${group.name}" else "Đã tham gia ${group.name}!",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
+                                            if (needPrivateApproval) {
+                                                if (!hasPendingJoinReq) {
+                                                    V7FeaturesRepository.requestJoinPrivateGroup(group.id, currentUser)
+                                                        .onSuccess { Toast.makeText(context, "Đã gửi yêu cầu tham gia nhóm!", Toast.LENGTH_SHORT).show() }
+                                                }
+                                            } else {
+                                                SocialRepository.toggleJoinCommunityGroup(group.id, currentUser.id, joined)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (joined) "Đã rời khỏi ${group.name}" else "Đã tham gia ${group.name}!",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                     }
                                 )
@@ -903,10 +980,22 @@ private fun FacebookStyleGroupDetailPage(
                                 .padding(top = 4.dp)
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
+                                val needPrivateReq = !joined && group.privacy == "PRIVATE" && !canManageGroup
                                 Button(
+                                    enabled = !(needPrivateReq && hasPendingJoinReq),
                                     onClick = {
                                         if (joined) {
                                             showJoinedMenu = true
+                                        } else if (needPrivateReq) {
+                                            scope.launch {
+                                                V7FeaturesRepository.requestJoinPrivateGroup(group.id, currentUser)
+                                                    .onSuccess {
+                                                        Toast.makeText(context, "Đã gửi yêu cầu tham gia ${group.name}!", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    .onFailure {
+                                                        Toast.makeText(context, it.message ?: "Lỗi gửi yêu cầu", Toast.LENGTH_SHORT).show()
+                                                    }
+                                            }
                                         } else {
                                             scope.launch {
                                                 SocialRepository.toggleJoinCommunityGroup(group.id, currentUser.id, false)
@@ -915,8 +1004,8 @@ private fun FacebookStyleGroupDetailPage(
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (joined) pillBgColor else FacebookBlue,
-                                        contentColor = if (joined) MaterialTheme.colorScheme.onSurface else Color.White
+                                        containerColor = if (joined || (needPrivateReq && hasPendingJoinReq)) pillBgColor else FacebookBlue,
+                                        contentColor = if (joined || (needPrivateReq && hasPendingJoinReq)) MaterialTheme.colorScheme.onSurface else Color.White
                                     ),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp),
@@ -925,15 +1014,25 @@ private fun FacebookStyleGroupDetailPage(
                                         .height(38.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (joined) Icons.Default.Groups else Icons.Default.GroupAdd,
+                                        imageVector = when {
+                                            joined -> Icons.Default.Groups
+                                            needPrivateReq && hasPendingJoinReq -> Icons.Default.HourglassTop
+                                            else -> Icons.Default.GroupAdd
+                                        },
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (joined) "Đã tham gia" else "Tham gia",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
+                                        text = when {
+                                            joined -> "Đã tham gia"
+                                            needPrivateReq && hasPendingJoinReq -> "Đã gửi yêu cầu"
+                                            needPrivateReq -> "Yêu cầu vào"
+                                            else -> "Tham gia"
+                                        },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
                                     )
                                     if (joined) {
                                         Icon(
@@ -1340,12 +1439,29 @@ private fun FacebookStyleGroupDetailPage(
                         }
                         val isFollowingAuthor = authorUser?.followerIds?.contains(currentUser.id) == true
 
+                        val isPinnedPost = groupMeta.pinnedPostId.isNotBlank() && post.id == groupMeta.pinnedPostId
                         FacebookGroupPostCard(
                             post = post,
                             groupPrivacy = group.privacy,
                             currentUser = currentUser,
                             isVerifiedAuthor = verifiedMap[post.authorId]?.isVerified == true,
                             isFollowingAuthor = isFollowingAuthor,
+                            isPinned = isPinnedPost,
+                            canManagePin = canManageGroup,
+                            canModerateDelete = canManageGroup,
+                            onTogglePin = {
+                                scope.launch {
+                                    val nextPin = if (isPinnedPost) "" else post.id
+                                    V7FeaturesRepository.setGroupPinnedPost(group.id, nextPin)
+                                        .onSuccess {
+                                            Toast.makeText(
+                                                context,
+                                                if (nextPin.isNotBlank()) "Đã ghim bài viết lên đầu nhóm!" else "Đã bỏ ghim bài viết",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                }
+                            },
                             onClickAuthor = { onOpenProfile(post.authorId) },
                             onToggleFollowAuthor = {
                                 scope.launch {
@@ -1480,7 +1596,7 @@ private fun FacebookStyleGroupDetailPage(
         )
     }
 
-    // Hộp thoại Danh sách thành viên
+    // Hộp thoại Danh sách thành viên (hỗ trợ phân quyền QTV & mời ra khỏi nhóm)
     if (showMembersDialog) {
         val members = remember(allUsers, group.memberIds) {
             allUsers.filter { group.memberIds.contains(it.id) }
@@ -1496,9 +1612,11 @@ private fun FacebookStyleGroupDetailPage(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 320.dp)
+                            .heightIn(max = 340.dp)
                     ) {
                         items(members, key = { it.id }) { m ->
+                            val isCreator = m.id == group.creatorId
+                            val isGrpAdmin = isCreator || groupMeta.adminIds.contains(m.id)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -1512,14 +1630,68 @@ private fun FacebookStyleGroupDetailPage(
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(m.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text(
+                                            m.displayName,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         VerifiedBadgeIcon(isVerified = verifiedMap[m.id]?.isVerified == true, size = 13.dp)
                                     }
                                     Text(
-                                        text = if (m.id == group.creatorId) "Quản trị viên nhóm • @${m.username}" else "@${m.username}",
+                                        text = when {
+                                            isCreator -> "Trưởng nhóm • @${m.username}"
+                                            isGrpAdmin -> "Quản trị viên nhóm • @${m.username}"
+                                            else -> "@${m.username}"
+                                        },
                                         fontSize = 11.sp,
-                                        color = if (m.id == group.creatorId) FacebookBlue else Color(0xFF65676B)
+                                        color = if (isGrpAdmin) FacebookBlue else Color(0xFF65676B)
                                     )
+                                }
+                                if (canManageGroup && !isCreator && m.id != currentUser.id) {
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val makeAdmin = !groupMeta.adminIds.contains(m.id)
+                                                V7FeaturesRepository.toggleGroupAdmin(group.id, m.id, makeAdmin)
+                                                    .onSuccess {
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (makeAdmin) "Đã bổ nhiệm ${m.displayName} làm QTV nhóm"
+                                                            else "Đã gỡ quyền QTV của ${m.displayName}",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isGrpAdmin) Icons.Default.AdminPanelSettings else Icons.Default.Shield,
+                                            contentDescription = "Quyền QTV",
+                                            tint = if (isGrpAdmin) FacebookBlue else Color(0xFF94A3B8),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                V7FeaturesRepository.kickMemberFromCommunityGroup(group.id, m.id)
+                                                    .onSuccess {
+                                                        Toast.makeText(context, "Đã mời ${m.displayName} ra khỏi nhóm", Toast.LENGTH_SHORT).show()
+                                                    }
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PersonRemove,
+                                            contentDescription = "Xóa khỏi nhóm",
+                                            tint = DangerRed,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1624,6 +1796,156 @@ private fun FacebookStyleGroupDetailPage(
         )
     }
 
+    // Hộp thoại Duyệt yêu cầu tham gia nhóm riêng tư
+    if (showJoinRequestsDialog && canManageGroup) {
+        AlertDialog(
+            onDismissRequest = { showJoinRequestsDialog = false },
+            title = { Text("Yêu cầu tham gia (${joinRequests.size})", fontWeight = FontWeight.Bold) },
+            text = {
+                if (joinRequests.isEmpty()) {
+                    Text("Hiện không có yêu cầu tham gia nào đang chờ duyệt.", fontSize = 13.sp, color = Color(0xFF65676B))
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                    ) {
+                        items(joinRequests, key = { it.id }) { req ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                UserAvatarView(avatarData = req.userAvatar, size = 36.dp, emojiFontSize = 15.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(req.userName, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(formatGroupRelativeTime(req.timestamp), fontSize = 11.sp, color = Color(0xFF65676B))
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        scope.launch {
+                                            V7FeaturesRepository.approveGroupJoinRequest(req)
+                                                .onSuccess { Toast.makeText(context, "Đã duyệt ${req.userName} vào nhóm!", Toast.LENGTH_SHORT).show() }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = FacebookBlue, contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) { Text("Duyệt", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                Spacer(Modifier.width(4.dp))
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            V7FeaturesRepository.rejectGroupJoinRequest(req.id)
+                                                .onSuccess { Toast.makeText(context, "Đã từ chối yêu cầu", Toast.LENGTH_SHORT).show() }
+                                        }
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Từ chối", tint = DangerRed, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showJoinRequestsDialog = false }) { Text("Đóng") }
+            }
+        )
+    }
+
+    // Hộp thoại Chỉnh sửa thông tin nhóm
+    if (showEditGroupDialog && canManageGroup) {
+        var editName by remember(group.id, group.name) { mutableStateOf(group.name) }
+        var editDesc by remember(group.id, group.description) { mutableStateOf(group.description) }
+        var editPrivacy by remember(group.id, group.privacy) { mutableStateOf(group.privacy) }
+        AlertDialog(
+            onDismissRequest = { showEditGroupDialog = false },
+            title = { Text("Chỉnh sửa thông tin nhóm", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text("Tên nhóm") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editDesc,
+                        onValueChange = { editDesc = it },
+                        label = { Text("Mô tả nhóm") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = editPrivacy == "PUBLIC",
+                            onClick = { editPrivacy = "PUBLIC" },
+                            leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Công khai", fontSize = 12.sp) }
+                        )
+                        FilterChip(
+                            selected = editPrivacy == "PRIVATE",
+                            onClick = { editPrivacy = "PRIVATE" },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Riêng tư", fontSize = 12.sp) }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = editName.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            V7FeaturesRepository.updateCommunityGroupInfo(group.id, editName, editDesc, editPrivacy)
+                                .onSuccess {
+                                    showEditGroupDialog = false
+                                    Toast.makeText(context, "Đã cập nhật thông tin nhóm!", Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure { Toast.makeText(context, it.message ?: "Lỗi cập nhật", Toast.LENGTH_SHORT).show() }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FacebookBlue)
+                ) { Text("Lưu", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditGroupDialog = false }) { Text("Hủy") }
+            }
+        )
+    }
+
+    // Xác nhận Xóa nhóm
+    if (showDeleteGroupConfirm && isGroupCreatorOrSystemAdmin) {
+        AlertDialog(
+            onDismissRequest = { showDeleteGroupConfirm = false },
+            title = { Text("Xóa nhóm ${group.name}?", fontWeight = FontWeight.Bold, color = DangerRed) },
+            text = { Text("Hành động này sẽ xóa vĩnh viễn nhóm khỏi cộng đồng. Bạn có chắc muốn tiếp tục?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteGroupConfirm = false
+                        scope.launch {
+                            V7FeaturesRepository.deleteCommunityGroup(group.id)
+                                .onSuccess {
+                                    Toast.makeText(context, "Đã xóa nhóm ${group.name}", Toast.LENGTH_SHORT).show()
+                                    onBack()
+                                }
+                                .onFailure { Toast.makeText(context, it.message ?: "Lỗi xóa nhóm", Toast.LENGTH_SHORT).show() }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                ) { Text("Xóa nhóm", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteGroupConfirm = false }) { Text("Hủy") }
+            }
+        )
+    }
+
     if (viewerImages != null) {
         FullScreenZoomImageDialog(
             images = viewerImages!!.first,
@@ -1640,6 +1962,10 @@ private fun FacebookGroupPostCard(
     currentUser: UserAccount,
     isVerifiedAuthor: Boolean,
     isFollowingAuthor: Boolean,
+    isPinned: Boolean = false,
+    canManagePin: Boolean = false,
+    canModerateDelete: Boolean = false,
+    onTogglePin: () -> Unit = {},
     onClickAuthor: () -> Unit,
     onToggleFollowAuthor: () -> Unit,
     onToggleLike: () -> Unit,
@@ -1650,7 +1976,7 @@ private fun FacebookGroupPostCard(
     onOpenImages: (List<String>, Int) -> Unit
 ) {
     val isMine = post.authorId == currentUser.id
-    val canDelete = isMine || currentUser.role == UserRole.ADMIN
+    val canDelete = isMine || currentUser.role == UserRole.ADMIN || canModerateDelete
     val isLiked = post.likedBy.contains(currentUser.id)
     var showMenu by remember { mutableStateOf(false) }
     var isExpanded by remember(post.id) { mutableStateOf(false) }
@@ -1670,6 +1996,16 @@ private fun FacebookGroupPostCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            if (isPinned) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 14.dp, top = 8.dp)
+                ) {
+                    Icon(Icons.Default.PushPin, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Bài viết đã ghim trong nhóm", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FacebookBlue)
+                }
+            }
             // Header: Avatar viền xanh | Tên tác giả • Theo dõi / 4 giờ • 🌐 | •••
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1738,6 +2074,16 @@ private fun FacebookGroupPostCard(
                         Icon(Icons.Default.MoreHoriz, contentDescription = "Tùy chọn", tint = Color(0xFF65676B))
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        if (canManagePin) {
+                            DropdownMenuItem(
+                                text = { Text(if (isPinned) "Bỏ ghim bài viết" else "Ghim bài viết lên đầu nhóm", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null, tint = FacebookBlue) },
+                                onClick = {
+                                    showMenu = false
+                                    onTogglePin()
+                                }
+                            )
+                        }
                         if (!isMine) {
                             DropdownMenuItem(
                                 text = { Text("Báo cáo bài viết", color = AmberAccent, fontWeight = FontWeight.SemiBold) },

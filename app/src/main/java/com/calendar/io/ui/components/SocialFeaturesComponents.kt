@@ -426,22 +426,29 @@ fun StoryViewerDialog(
     currentUser: UserAccount,
     allUsers: List<UserAccount>,
     onDismiss: () -> Unit,
-    onDeleteStory: (String) -> Unit
+    onDeleteStory: (String) -> Unit,
+    onReplyStory: (String) -> Unit = {},
+    onSaveHighlight: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var progress by remember(story.id) { mutableFloatStateOf(0f) }
     var showViewersSheet by remember { mutableStateOf(false) }
-    val canDelete = story.authorId == currentUser.id || currentUser.role == UserRole.ADMIN
+    var showSaveHighlightDialog by remember { mutableStateOf(false) }
+    var replyText by remember(story.id) { mutableStateOf("") }
+    val isMine = story.authorId == currentUser.id
+    val canDelete = isMine || currentUser.role == UserRole.ADMIN
     val timeStr = remember(story.createdAt) {
         SimpleDateFormat("HH:mm dd/MM", Locale.getDefault()).format(Date(story.createdAt))
     }
 
+    val isPaused = showViewersSheet || showSaveHighlightDialog || replyText.isNotBlank()
     LaunchedEffect(story.id) {
         SocialRepository.markStoryViewed(story.id, currentUser.id)
         val steps = 60
         var step = 0
         while (step < steps) {
             delay(100L)
-            if (!showViewersSheet) {
+            if (!isPaused) {
                 step++
                 progress = step / steps.toFloat()
             }
@@ -509,6 +516,11 @@ fun StoryViewerDialog(
                         Text(story.authorName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(timeStr, color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
                     }
+                    if (isMine) {
+                        IconButton(onClick = { showSaveHighlightDialog = true }) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = "Lưu Tin nổi bật", tint = Color(0xFFFBBF24))
+                        }
+                    }
                     if (canDelete) {
                         IconButton(onClick = { onDeleteStory(story.id) }) {
                             Icon(Icons.Default.Delete, contentDescription = "Xóa tin", tint = Color.White)
@@ -520,25 +532,124 @@ fun StoryViewerDialog(
                 }
             }
 
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.5f),
+            Column(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(16.dp)
-                    .clickable { showViewersSheet = true }
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("${story.viewerIds.size} người xem", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.5f),
+                        modifier = Modifier.clickable { showViewersSheet = true }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("${story.viewerIds.size} người xem", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (!isMine) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("❤️", "😂", "😮", "😢", "👏", "🔥").forEach { emoji ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.45f),
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clickable {
+                                            onReplyStory("Đã thả cảm xúc $emoji vào Tin 24h của bạn")
+                                            Toast.makeText(context, "Đã gửi $emoji tới ${story.authorName}!", Toast.LENGTH_SHORT).show()
+                                        }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(emoji, fontSize = 17.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!isMine) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it },
+                            placeholder = { Text("Trả lời tin của ${story.authorName}...", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
+                                focusedContainerColor = Color.Black.copy(alpha = 0.4f),
+                                unfocusedContainerColor = Color.Black.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        FilledIconButton(
+                            enabled = replyText.isNotBlank(),
+                            onClick = {
+                                val msg = replyText.trim()
+                                replyText = ""
+                                onReplyStory(msg)
+                                Toast.makeText(context, "Đã trả lời Tin 24h!", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = IndigoPrimary)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gửi", tint = Color.White)
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (showSaveHighlightDialog) {
+        var hlTitle by remember { mutableStateOf("Tin nổi bật") }
+        AlertDialog(
+            onDismissRequest = { showSaveHighlightDialog = false },
+            title = { Text("Lưu vào Tin nổi bật", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = hlTitle,
+                    onValueChange = { if (it.length <= 28) hlTitle = it },
+                    label = { Text("Tên mục nổi bật") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSaveHighlightDialog = false
+                        onSaveHighlight(hlTitle.trim().ifBlank { "Tin nổi bật" })
+                        Toast.makeText(context, "Đã lưu vào Tin nổi bật trên Trang cá nhân!", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
+                ) { Text("Lưu") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveHighlightDialog = false }) { Text("Hủy") }
+            }
+        )
     }
 
     if (showViewersSheet) {
@@ -948,6 +1059,20 @@ fun NestedCommentsBottomSheet(
                 }
             }
 
+            val context = LocalContext.current
+            var selectedCommentImage by remember { mutableStateOf("") }
+            var showStickerBar by remember { mutableStateOf(false) }
+            val commentImagePicker = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.GetContent()
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    scope.launch {
+                        val enc = withContext(Dispatchers.IO) { encodeUriToPostImageDataUrl(context, uri, 520) }
+                        if (enc != null) selectedCommentImage = enc
+                    }
+                }
+            }
+
             if (mentionSuggestions.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -989,25 +1114,78 @@ fun NestedCommentsBottomSheet(
                 }
             }
 
+            if (selectedCommentImage.isNotBlank()) {
+                Box(modifier = Modifier.padding(top = 6.dp).size(68.dp)) {
+                    Base64ImageView(
+                        imageData = selectedCommentImage,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(20.dp)
+                            .clickable { selectedCommentImage = "" }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+            }
+
+            if (showStickerBar) {
+                StickerPickerRow(
+                    onSelectSticker = { st ->
+                        val targetReply = replyingTo
+                        replyingTo = null
+                        showStickerBar = false
+                        scope.launch {
+                            SocialRepository.addNestedComment(
+                                postId = post.id,
+                                parentCommentId = targetReply?.id.orEmpty(),
+                                replyToName = targetReply?.authorName.orEmpty(),
+                                authorId = currentUser.id,
+                                authorName = currentUser.displayName.ifBlank { "Thành viên" },
+                                authorAvatar = currentUser.avatarUrl.ifBlank { "😀" },
+                                content = "",
+                                sticker = st
+                            )
+                            onAddLegacyComment(st)
+                        }
+                    }
+                )
+            }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)
             ) {
+                IconButton(onClick = { commentImagePicker.launch("image/*") }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Image, contentDescription = "Ảnh", tint = Color(0xFF16A34A), modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = { showStickerBar = !showStickerBar }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.EmojiEmotions, contentDescription = "Sticker", tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
+                }
                 OutlinedTextField(
                     value = commentInput,
                     onValueChange = { commentInput = it },
-                    placeholder = { Text("Viết bình luận (dùng @ để nhắc tên)...", fontSize = 13.sp) },
+                    placeholder = { Text("Viết bình luận (@nhắc tên)...", fontSize = 13.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(6.dp))
                 FilledIconButton(
-                    enabled = commentInput.isNotBlank(),
+                    enabled = commentInput.isNotBlank() || selectedCommentImage.isNotBlank(),
                     onClick = {
                         val text = commentInput.trim()
+                        val img = selectedCommentImage
                         val targetReply = replyingTo
                         commentInput = ""
+                        selectedCommentImage = ""
                         replyingTo = null
                         scope.launch {
                             SocialRepository.addNestedComment(
@@ -1017,9 +1195,10 @@ fun NestedCommentsBottomSheet(
                                 authorId = currentUser.id,
                                 authorName = currentUser.displayName.ifBlank { "Thành viên" },
                                 authorAvatar = currentUser.avatarUrl.ifBlank { "😀" },
-                                content = text
+                                content = text,
+                                imageUrl = img
                             )
-                            onAddLegacyComment(text)
+                            onAddLegacyComment(text.ifBlank { "📷 Hình ảnh" })
                         }
                     },
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = IndigoPrimary)
@@ -1042,6 +1221,8 @@ private fun SingleNestedCommentRow(
     onReply: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isLiked = comment.likedBy.contains(currentUser.id)
     val canDelete = comment.authorId == currentUser.id || currentUser.role == UserRole.ADMIN
     val timeStr = remember(comment.timestamp) {
@@ -1082,7 +1263,23 @@ private fun SingleNestedCommentRow(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    Text(comment.content, fontSize = 13.sp)
+                    if (comment.content.isNotBlank()) {
+                        Text(comment.content, fontSize = 13.sp)
+                    }
+                    if (comment.sticker.isNotBlank()) {
+                        Text(comment.sticker, fontSize = 32.sp, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    if (comment.imageUrl.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Base64ImageView(
+                            imageData = comment.imageUrl,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .heightIn(max = 150.dp)
+                                .fillMaxWidth(0.75f)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    }
                 }
             }
             Row(
@@ -1105,6 +1302,28 @@ private fun SingleNestedCommentRow(
                     color = Color(0xFF64748B),
                     modifier = Modifier.clickable { onReply() }
                 )
+                if (comment.authorId != currentUser.id) {
+                    Text(
+                        text = "Báo cáo",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFF59E0B),
+                        modifier = Modifier.clickable {
+                            scope.launch {
+                                SocialRepository.submitContentReport(
+                                    targetType = "POST",
+                                    targetId = comment.postId,
+                                    targetOwnerId = comment.authorId,
+                                    targetLabel = "Bình luận của ${comment.authorName}: ${comment.content.ifBlank { "[Ảnh/Sticker]" }}",
+                                    reporterId = currentUser.id,
+                                    reporterName = currentUser.displayName,
+                                    reason = "Bình luận vi phạm tiêu chuẩn cộng đồng"
+                                )
+                                Toast.makeText(context, "Đã báo cáo bình luận tới Quản trị viên", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                }
                 if (canDelete) {
                     Text(
                         text = "Xóa",

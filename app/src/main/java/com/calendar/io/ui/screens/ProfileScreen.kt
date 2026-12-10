@@ -108,9 +108,11 @@ fun ProfileScreen(
     val isFriend = liveSelf.friendIds.contains(profileUser.id)
     val isFollowing = profileUser.followerIds.contains(liveSelf.id)
     val totalFollowers = profileUser.followerIds.size + profileUser.boostedFollowers
-    val mutualFriendsCount = remember(liveSelf.friendIds, profileUser.friendIds, isSelf) {
-        if (isSelf) 0 else profileUser.friendIds.count { liveSelf.friendIds.contains(it) }
+    val mutualFriendsList = remember(allUsers, liveSelf.friendIds, profileUser.friendIds, isSelf) {
+        if (isSelf) emptyList()
+        else allUsers.filter { profileUser.friendIds.contains(it.id) && liveSelf.friendIds.contains(it.id) }
     }
+    val mutualFriendsCount = mutualFriendsList.size
     val isBlockedByMe = liveSelf.blockedIds.contains(profileUser.id)
     val isBlockedByThem = profileUser.blockedIds.contains(liveSelf.id)
     val incomingReq = friendRequests.find { it.fromUserId == profileUser.id && it.toUserId == liveSelf.id && it.status == "PENDING" }
@@ -140,6 +142,15 @@ fun ProfileScreen(
         }.sortedByDescending { if (it.id == pinnedPostId) Long.MAX_VALUE else it.timestamp }
     }
 
+    val allProfilePhotos = remember(userPosts, postExtrasMap) {
+        userPosts.flatMap { p ->
+            buildList {
+                if (p.imageUrl.isNotBlank()) add(p.imageUrl)
+                postExtrasMap[p.id]?.extraImages?.forEach { if (it.isNotBlank()) add(it) }
+            }
+        }
+    }
+
     val bookmarkedPosts = remember(allPosts, bookmarkedIds, postExtrasMap, liveSelf.blockedIds, liveSelf.friendIds, liveSelf.id, liveSelf.role) {
         allPosts.filter { post ->
             if (!bookmarkedIds.contains(post.id)) return@filter false
@@ -157,19 +168,27 @@ fun ProfileScreen(
         }
     }
 
-    // 0: Tất cả | 1: Ảnh | 2: Đã lưu (chỉ hiện với chính mình)
+    // 0: Tất cả | 1: Ảnh (Lưới 3 cột) | 2: Đã lưu (chỉ hiện với chính mình)
     var postFilterTab by remember { mutableIntStateOf(0) }
     val displayedPosts = remember(userPosts, bookmarkedPosts, postFilterTab, isSelf) {
         when {
-            postFilterTab == 1 -> userPosts.filter { it.imageUrl.isNotBlank() }
+            postFilterTab == 1 -> userPosts.filter { it.imageUrl.isNotBlank() || !postExtrasMap[it.id]?.extraImages.isNullOrEmpty() }
             postFilterTab == 2 && isSelf -> bookmarkedPosts
             else -> userPosts
         }
     }
 
+    val storyHighlights by remember(profileUser.id) {
+        V7FeaturesRepository.observeStoryHighlights(profileUser.id)
+    }.collectAsState(initial = emptyList())
+    val feedPollsMap by remember { V7FeaturesRepository.observeAllFeedPolls() }.collectAsState(initial = emptyMap())
+
     var showQuickEditDialog by remember { mutableStateOf(false) }
     var showConnectionsDialog by remember { mutableStateOf(false) }
     var connectionsInitialTab by remember { mutableIntStateOf(0) }
+    var showMutualFriendsDialog by remember { mutableStateOf(false) }
+    var viewingHighlight by remember { mutableStateOf<StoryHighlight?>(null) }
+    var reactionBreakdownPost by remember { mutableStateOf<SocialPost?>(null) }
     var showReportUserDialog by remember { mutableStateOf(false) }
     var showUnfriendConfirm by remember { mutableStateOf(false) }
     var showBlockConfirm by remember { mutableStateOf(false) }
@@ -439,10 +458,11 @@ fun ProfileScreen(
                     if (!isSelf && mutualFriendsCount > 0) {
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "$mutualFriendsCount bạn chung",
+                            text = "$mutualFriendsCount bạn chung • Xem",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF64748B)
+                            fontWeight = FontWeight.SemiBold,
+                            color = IndigoPrimary,
+                            modifier = Modifier.clickable { showMutualFriendsDialog = true }
                         )
                     }
 
@@ -583,9 +603,21 @@ fun ProfileScreen(
                                             shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1877F2))
                                         ) {
-                                            Icon(Icons.Default.PersonAddAlt1, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Chấp nhận", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            Icon(Icons.Default.PersonAddAlt1, contentDescription = null, modifier = Modifier.size(17.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Chấp nhận", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    storage.cancelOrDeclineFriendRequestOnline(incomingReq.id)
+                                                    Toast.makeText(context, "Đã từ chối lời mời kết bạn", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.weight(0.85f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Từ chối", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                         }
                                     }
                                     outgoingReq != null -> {
@@ -628,7 +660,7 @@ fun ProfileScreen(
                                     }
                                 }
 
-                                if (!isBlockedByMe) {
+                                if (!isBlockedByMe && incomingReq == null) {
                                     val canMessage = isFriend && !isBlockedByThem
                                     Button(
                                         onClick = {
@@ -660,31 +692,59 @@ fun ProfileScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                if (!isBlockedByMe && !isBlockedByThem) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                V7FeaturesRepository.sendPoke(liveSelf, profileUser.id)
+                                                    .onSuccess {
+                                                        Toast.makeText(context, "Bạn vừa chọc ${profileUser.displayName} 👋", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    .onFailure {
+                                                        Toast.makeText(context, it.message ?: "Không thể chọc lúc này", Toast.LENGTH_SHORT).show()
+                                                    }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("👋 Chọc", color = IndigoPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
                                 if (!isBlockedByMe) {
                                     OutlinedButton(
                                         onClick = { showBlockConfirm = true },
                                         modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                                     ) {
-                                        Icon(Icons.Default.Block, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(Icons.Default.Block, contentDescription = null, tint = DangerRed, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
                                         Text("Chặn", color = DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                 }
                                 OutlinedButton(
                                     onClick = { showReportUserDialog = true },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                                 ) {
-                                    Icon(Icons.Default.Flag, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(Icons.Default.Flag, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text("Báo cáo", color = AmberAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    StoryHighlightsRow(
+                        highlights = storyHighlights,
+                        isSelf = isSelf,
+                        onOpenHighlight = { viewingHighlight = it }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
                         modifier = Modifier
@@ -700,7 +760,7 @@ fun ProfileScreen(
                         FilterChip(
                             selected = postFilterTab == 1,
                             onClick = { postFilterTab = 1 },
-                            label = { Text("Ảnh", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            label = { Text("Ảnh (${allProfilePhotos.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                         )
                         if (isSelf) {
                             FilterChip(
@@ -831,6 +891,7 @@ fun ProfileScreen(
         item {
             Text(
                 text = when {
+                    postFilterTab == 1 -> "Kho ảnh của ${profileUser.displayName} (${allProfilePhotos.size})"
                     postFilterTab == 2 && isSelf -> "Bài viết bạn đã lưu (${displayedPosts.size})"
                     isSelf -> "Quản lý bài viết của bạn (${displayedPosts.size})"
                     else -> "Bài viết của ${profileUser.displayName} (${displayedPosts.size})"
@@ -842,7 +903,14 @@ fun ProfileScreen(
             )
         }
 
-        if (displayedPosts.isEmpty()) {
+        if (postFilterTab == 1) {
+            item(key = "profile_photos_grid") {
+                ProfilePhotosGrid(
+                    images = allProfilePhotos,
+                    onOpenImages = { imgs, idx -> viewerImages = imgs to idx }
+                )
+            }
+        } else if (displayedPosts.isEmpty()) {
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -922,7 +990,12 @@ fun ProfileScreen(
                         onReportPost = if (post.authorId != liveSelf.id) {
                             { reportingPost = post }
                         } else null,
-                        onOpenImages = { imgs, idx -> viewerImages = imgs to idx }
+                        onOpenImages = { imgs, idx -> viewerImages = imgs to idx },
+                        feedPoll = feedPollsMap[post.id],
+                        onVoteFeedPoll = { optId ->
+                            scope.launch { V7FeaturesRepository.voteFeedPoll(post.id, optId, liveSelf.id) }
+                        },
+                        onOpenReactionsList = { reactionBreakdownPost = post }
                     )
                 }
             }
@@ -1137,6 +1210,49 @@ fun ProfileScreen(
                     }
                 }
             }
+        )
+    }
+
+    if (showMutualFriendsDialog) {
+        MutualFriendsDialog(
+            mutualFriends = mutualFriendsList,
+            verifiedMap = userMetaMap,
+            onOpenProfile = { uid ->
+                showMutualFriendsDialog = false
+                onOpenOtherProfile?.invoke(uid)
+            },
+            onDismiss = { showMutualFriendsDialog = false }
+        )
+    }
+
+    val activeHighlight = viewingHighlight
+    if (activeHighlight != null) {
+        HighlightViewerDialog(
+            highlight = activeHighlight,
+            canDelete = isSelf || liveSelf.role == UserRole.ADMIN,
+            onDelete = {
+                scope.launch {
+                    V7FeaturesRepository.deleteStoryHighlight(activeHighlight.id)
+                    viewingHighlight = null
+                    Toast.makeText(context, "Đã xóa tin nổi bật", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { viewingHighlight = null }
+        )
+    }
+
+    val activeBreakdown = reactionBreakdownPost
+    if (activeBreakdown != null) {
+        ReactionBreakdownBottomSheet(
+            post = activeBreakdown,
+            postExtra = postExtrasMap[activeBreakdown.id],
+            allUsers = allUsers,
+            verifiedMap = userMetaMap,
+            onOpenProfile = { uid ->
+                reactionBreakdownPost = null
+                onOpenOtherProfile?.invoke(uid)
+            },
+            onDismiss = { reactionBreakdownPost = null }
         )
     }
 

@@ -24,6 +24,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calendar.io.data.AppStorage
+import com.calendar.io.data.V7FeaturesRepository
 import com.calendar.io.model.AppNotification
 import com.calendar.io.model.UserAccount
 import com.calendar.io.ui.components.UserAvatarView
@@ -41,7 +42,8 @@ fun NotificationsScreen(
     currentUser: UserAccount,
     onOpenUserProfile: (String) -> Unit,
     onOpenPrivateChat: (String) -> Unit,
-    onOpenFeed: () -> Unit
+    onOpenFeed: () -> Unit,
+    onOpenPost: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -226,8 +228,16 @@ fun NotificationsScreen(
                         }
                         when (item.type) {
                             "MESSAGE" -> onOpenPrivateChat(item.actorId)
-                            "FRIEND_ACCEPTED" -> onOpenUserProfile(item.actorId)
+                            "FRIEND_ACCEPTED", "FOLLOW" -> onOpenUserProfile(item.actorId)
+                            "LIKE", "COMMENT", "SHARE" -> {
+                                if (item.targetId.isNotBlank()) onOpenPost(item.targetId) else onOpenFeed()
+                            }
                             else -> onOpenFeed()
+                        }
+                    },
+                    onDelete = {
+                        scope.launch {
+                            V7FeaturesRepository.deleteNotification(currentUser.id, item.id)
                         }
                     }
                 )
@@ -236,23 +246,38 @@ fun NotificationsScreen(
     }
 }
 
+private fun formatRelativeNotifTime(timestamp: Long): String {
+    if (timestamp <= 0L) return ""
+    val diffMs = (System.currentTimeMillis() - timestamp).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hrs = mins / 60L
+    val days = hrs / 24L
+    return when {
+        mins < 1L -> "Vừa xong"
+        mins < 60L -> "$mins phút trước"
+        hrs < 24L -> "$hrs giờ trước"
+        days < 7L -> "$days ngày trước"
+        else -> SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(timestamp))
+    }
+}
+
 @Composable
 private fun NotificationRowCard(
     item: AppNotification,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val (badgeBg, badgeIcon, actionText) = when (item.type) {
         "LIKE" -> Triple(Color(0xFF2563EB), Icons.Default.ThumbUp, "đã thích bài viết của bạn")
         "COMMENT" -> Triple(EmeraldPrimary, Icons.Default.ChatBubble, "đã bình luận bài viết của bạn")
         "SHARE" -> Triple(AmberAccent, Icons.Default.Share, "đã chia sẻ bài viết của bạn")
+        "FOLLOW" -> Triple(Color(0xFF8B5CF6), Icons.Default.RssFeed, "đã bắt đầu theo dõi bạn")
         "MESSAGE" -> Triple(IndigoPrimary, Icons.Default.MarkChatUnread, "đã gửi tin nhắn riêng cho bạn")
         "FRIEND_ACCEPTED" -> Triple(Color(0xFF16A34A), Icons.Default.HowToReg, "đã chấp nhận lời mời kết bạn")
         else -> Triple(IndigoPrimary, Icons.Default.Notifications, "có hoạt động mới")
     }
 
-    val timeStr = remember(item.timestamp) {
-        SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(item.timestamp))
-    }
+    val timeStr = remember(item.timestamp) { formatRelativeNotifTime(item.timestamp) }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -329,8 +354,19 @@ private fun NotificationRowCard(
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
+                        .size(9.dp)
                         .background(Color(0xFF2563EB), CircleShape)
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Xóa thông báo",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
