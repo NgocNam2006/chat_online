@@ -1,5 +1,5 @@
-import * as fb from "./firebase-service.js?v=7.3.4";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.4";
+import * as fb from "./firebase-service.js?v=7.3.5";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.5";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -346,8 +346,12 @@ function renderApiKeySetup() {
   };
 }
 
+let regDraft = null; // { username, displayName, email, password, sentAt }
+
 function renderAuthScreen() {
   const isLogin = state.authTab === "login";
+  const isRegOtpStep = !isLogin && regDraft != null;
+
   $app().innerHTML = `
     <div class="auth-page"><div class="auth-card">
       <div class="auth-brand"><h1>Chat Online</h1><p>hongocnam.id.vn • Đồng bộ Cloud với Android</p></div>
@@ -355,34 +359,112 @@ function renderAuthScreen() {
         <button class="auth-tab ${isLogin ? "active" : ""}" id="tab-login">Đăng nhập</button>
         <button class="auth-tab ${!isLogin ? "active" : ""}" id="tab-register">Đăng ký</button>
       </div>
-      <form id="auth-form">
-        <div class="form-group"><label class="form-label">${isLogin ? "Tên đăng nhập hoặc Email" : "Tên đăng nhập"}</label><input id="auth-user" class="input" required /></div>
-        ${!isLogin ? `
-          <div class="form-group"><label class="form-label">Tên hiển thị</label><input id="auth-name" class="input" required /></div>
-          <div class="form-group"><label class="form-label">Email (tùy chọn)</label><input id="auth-email" type="email" class="input" /></div>` : ""}
-        <div class="form-group"><label class="form-label">Mật khẩu</label><input id="auth-pass" type="password" class="input" required /></div>
-        <button type="submit" class="btn btn-primary btn-full" id="auth-submit-btn">${isLogin ? "Đăng nhập" : "Tạo tài khoản"}</button>
-      </form>
+
+      ${isRegOtpStep ? `
+        <div class="card-inner" style="margin-bottom:14px;">
+          <div style="font-weight:700;color:#38bdf8;margin-bottom:4px;">📧 Xác minh Email đăng ký</div>
+          <div style="font-size:12.5px;color:var(--text-muted);">
+            Mã xác nhận 6 số đã được gửi tới <strong>${esc(regDraft.email)}</strong> (kiểm tra cả hộp thư Rác/Spam).
+          </div>
+        </div>
+        <form id="reg-otp-form">
+          <div class="form-group">
+            <label class="form-label">Mã xác nhận 6 số</label>
+            <input id="reg-otp-code" class="input" maxlength="6" inputmode="numeric" placeholder="Nhập 6 chữ số..." required style="letter-spacing:4px;font-weight:800;text-align:center;font-size:18px;" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-full" id="reg-otp-verify-btn">Xác nhận & Tạo tài khoản</button>
+        </form>
+        <div style="display:flex;gap:8px;margin-top:10px;">
+          <button class="btn btn-outline btn-sm" style="flex:1;" id="reg-otp-resend">Gửi lại mã</button>
+          <button class="btn btn-soft btn-sm" style="flex:1;" id="reg-otp-back">Sửa thông tin</button>
+        </div>
+      ` : `
+        <form id="auth-form">
+          <div class="form-group"><label class="form-label">${isLogin ? "Tên đăng nhập hoặc Email" : "Tên đăng nhập"}</label><input id="auth-user" class="input" required placeholder="vd: ngocnam" /></div>
+          ${!isLogin ? `
+            <div class="form-group"><label class="form-label">Tên hiển thị</label><input id="auth-name" class="input" required placeholder="vd: Hồ Ngọc Nam" /></div>
+            <div class="form-group"><label class="form-label">Email nhận mã xác nhận (bắt buộc)</label><input id="auth-email" type="email" class="input" required placeholder="email@gmail.com" /></div>` : ""}
+          <div class="form-group"><label class="form-label">Mật khẩu</label><input id="auth-pass" type="password" class="input" required placeholder="Tối thiểu 6 ký tự" /></div>
+          <button type="submit" class="btn btn-primary btn-full" id="auth-submit-btn">${isLogin ? "Đăng nhập" : "Gửi mã xác nhận về Email"}</button>
+        </form>
+        ${isLogin ? `
+          <div style="text-align:center;margin-top:10px;">
+            <button type="button" id="btn-forgot-pass" style="border:none;background:transparent;color:#38bdf8;font-weight:700;font-size:13px;cursor:pointer;">Quên mật khẩu? Gửi mã qua Email</button>
+          </div>` : ""}
+      `}
+
       <div style="margin:14px 0;text-align:center;color:var(--text-muted);font-size:12px;">— hoặc —</div>
       <button id="guest-login-btn" class="btn btn-outline btn-full" style="color:var(--emerald);border-color:var(--emerald);">
         <span class="material-symbols-rounded" style="font-size:18px;">explore</span> Vào nhanh bằng chế độ Khách (Guest)
       </button>
     </div></div>`;
 
-  document.getElementById("tab-login").onclick = () => { state.authTab = "login"; render(); };
+  document.getElementById("tab-login").onclick = () => { regDraft = null; state.authTab = "login"; render(); };
   document.getElementById("tab-register").onclick = () => { state.authTab = "register"; render(); };
-  document.getElementById("auth-form").onsubmit = async (e) => {
-    e.preventDefault();
-    try {
-      const u = document.getElementById("auth-user").value, p = document.getElementById("auth-pass").value;
-      state.user = isLogin
-        ? await fb.loginOnline(u, p)
-        : await fb.registerOnline(u, document.getElementById("auth-name").value, document.getElementById("auth-email").value, p);
-      toast(`Chào mừng ${state.user.displayName}!`);
-      startSubscriptions();
-      render();
-    } catch (err) { toast(err.message || "Lỗi đăng nhập"); }
-  };
+
+  if (isRegOtpStep) {
+    document.getElementById("reg-otp-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("reg-otp-verify-btn");
+      btn.disabled = true;
+      try {
+        await fb.verifyEmailOtp(regDraft.email, "REGISTER", document.getElementById("reg-otp-code").value);
+        const created = await fb.registerOnline(regDraft.username, regDraft.displayName, regDraft.email, regDraft.password);
+        await fb.markEmailVerifiedForUser(created.id, regDraft.email);
+        regDraft = null;
+        state.user = created;
+        toast(`Đăng ký thành công! Chào mừng ${created.displayName}!`);
+        startSubscriptions();
+        render();
+      } catch (err) {
+        toast(err.message || "Lỗi xác minh OTP");
+        btn.disabled = false;
+      }
+    };
+    document.getElementById("reg-otp-resend").onclick = async () => {
+      const elapsed = Math.floor((Date.now() - (regDraft.sentAt || 0)) / 1000);
+      if (elapsed < 45) return toast(`Vui lòng đợi ${45 - elapsed} giây để gửi lại mã!`);
+      try {
+        await fb.requestEmailOtp(regDraft.email, "REGISTER", regDraft.displayName);
+        regDraft.sentAt = Date.now();
+        toast("Đã gửi lại mã xác nhận 6 số về Email!");
+      } catch (err) { toast(err.message); }
+    };
+    document.getElementById("reg-otp-back").onclick = () => { regDraft = null; render(); };
+  } else {
+    document.getElementById("auth-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("auth-submit-btn");
+      btn.disabled = true;
+      try {
+        const u = document.getElementById("auth-user").value;
+        const p = document.getElementById("auth-pass").value;
+        if (isLogin) {
+          state.user = await fb.loginOnline(u, p);
+          toast(`Chào mừng ${state.user.displayName}!`);
+          startSubscriptions();
+          render();
+        } else {
+          const name = document.getElementById("auth-name").value.trim();
+          const email = document.getElementById("auth-email").value.trim().toLowerCase();
+          if (name.length < 2) throw new Error("Tên hiển thị tối thiểu 2 ký tự");
+          if (p.length < 6) throw new Error("Mật khẩu tối thiểu 6 ký tự");
+          const { cleanUser, cleanEmail } = await fb.checkRegisterAvailability(u, email);
+          await fb.requestEmailOtp(cleanEmail, "REGISTER", name);
+          regDraft = { username: cleanUser, displayName: name, email: cleanEmail, password: p, sentAt: Date.now() };
+          toast(`Đã gửi mã xác nhận 6 số tới ${cleanEmail}!`);
+          render();
+        }
+      } catch (err) {
+        toast(err.message || "Lỗi xác thực");
+        btn.disabled = false;
+      }
+    };
+
+    const fpBtn = document.getElementById("btn-forgot-pass");
+    if (fpBtn) fpBtn.onclick = showForgotPasswordModal;
+  }
+
   document.getElementById("guest-login-btn").onclick = async () => {
     try {
       state.user = await fb.loginAsGuestOnline();
@@ -391,6 +473,91 @@ function renderAuthScreen() {
       render();
     } catch (err) { toast(err.message); }
   };
+}
+
+function showForgotPasswordModal() {
+  let found = null;
+  let lastSentAt = 0;
+
+  const drawStep1 = () => {
+    openModal("Quên mật khẩu • Gửi mã qua Email", `
+      <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">
+        Nhập tên đăng nhập hoặc Email đã liên kết để nhận mã khôi phục 6 số qua Email.
+      </p>
+      <div class="form-group">
+        <label class="form-label">Tên đăng nhập hoặc Email</label>
+        <input id="fp-id" class="input" placeholder="vd: admin hoặc email@gmail.com" />
+      </div>
+      <button id="fp-send-btn" class="btn btn-primary btn-full">Gửi mã khôi phục về Email</button>
+    `, () => {
+      document.getElementById("fp-send-btn").onclick = async () => {
+        const btn = document.getElementById("fp-send-btn");
+        btn.disabled = true;
+        try {
+          found = await fb.findAccountForPasswordReset(document.getElementById("fp-id").value);
+          await fb.requestEmailOtp(found.email, "RESET_PASSWORD", found.displayName);
+          lastSentAt = Date.now();
+          toast(`Đã gửi mã 6 số tới ${found.maskedEmail}!`);
+          drawStep2();
+        } catch (err) {
+          toast(err.message);
+          btn.disabled = false;
+        }
+      };
+    });
+  };
+
+  const drawStep2 = () => {
+    openModal("Đặt lại mật khẩu mới", `
+      <div class="card-inner" style="margin-bottom:12px;">
+        <div style="font-weight:700;color:#38bdf8;">Tài khoản: ${esc(found.displayName)} (@${esc(found.username)})</div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">Mã khôi phục 6 số đã gửi tới <strong>${esc(found.maskedEmail)}</strong></div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Mã xác nhận 6 số</label>
+        <input id="fp-otp" class="input" maxlength="6" inputmode="numeric" placeholder="Nhập 6 chữ số..." style="letter-spacing:4px;font-weight:800;text-align:center;font-size:18px;" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+        <input id="fp-new-pass" type="password" class="input" placeholder="Nhập mật khẩu mới..." />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Xác nhận mật khẩu mới</label>
+        <input id="fp-confirm-pass" type="password" class="input" placeholder="Nhập lại mật khẩu mới..." />
+      </div>
+      <button id="fp-confirm-btn" class="btn btn-emerald btn-full">Xác nhận đổi mật khẩu</button>
+      <button id="fp-resend-btn" class="btn btn-outline btn-sm btn-full" style="margin-top:8px;">Gửi lại mã về Email</button>
+    `, () => {
+      document.getElementById("fp-confirm-btn").onclick = async () => {
+        const btn = document.getElementById("fp-confirm-btn");
+        btn.disabled = true;
+        try {
+          const p1 = document.getElementById("fp-new-pass").value;
+          const p2 = document.getElementById("fp-confirm-pass").value;
+          if (p1.length < 6) throw new Error("Mật khẩu mới tối thiểu 6 ký tự!");
+          if (p1 !== p2) throw new Error("Xác nhận mật khẩu không khớp!");
+          await fb.verifyEmailOtp(found.email, "RESET_PASSWORD", document.getElementById("fp-otp").value);
+          await fb.resetPasswordWithVerifiedEmail(found.userId, p1);
+          closeModal();
+          toast("🎉 Đổi mật khẩu thành công! Bạn có thể đăng nhập ngay.");
+        } catch (err) {
+          toast(err.message);
+          btn.disabled = false;
+        }
+      };
+      document.getElementById("fp-resend-btn").onclick = async () => {
+        const elapsed = Math.floor((Date.now() - lastSentAt) / 1000);
+        if (elapsed < 45) return toast(`Vui lòng đợi ${45 - elapsed} giây để gửi lại mã!`);
+        try {
+          await fb.requestEmailOtp(found.email, "RESET_PASSWORD", found.displayName);
+          lastSentAt = Date.now();
+          toast(`Đã gửi lại mã tới ${found.maskedEmail}!`);
+        } catch (err) { toast(err.message); }
+      };
+    });
+  };
+
+  drawStep1();
 }
 
 // ============================================================================

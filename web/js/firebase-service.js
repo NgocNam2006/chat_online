@@ -1019,3 +1019,153 @@ export async function createPageAd(user, page, { headline, bodyText, budgetVnd, 
     impressions: 0, clicks: 0, createdAt: Date.now()
   });
 }
+
+
+// ============================================================================
+// EMAIL OTP (ĐĂNG KÝ & QUÊN MẬT KHẨU)
+// ============================================================================
+
+export function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((email || "").trim());
+}
+
+export function maskEmail(email) {
+  const clean = (email || "").trim();
+  const parts = clean.split("@");
+  if (parts.length !== 2) return clean;
+  const local = parts[0];
+  const visible = local.length <= 2 ? local[0] : local.slice(0, 2);
+  return `${visible}***@${parts[1]}`;
+}
+
+export async function checkRegisterAvailability(username, email) {
+  const firestore = getDb();
+  const cleanUser = (username || "").trim().toLowerCase().replace(/[^a-z0-9._]/g, "");
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (cleanUser.length < 3) throw new Error("Tên đăng nhập tối thiểu 3 ký tự (chữ thường, số, ., _)");
+  if (!isValidEmail(cleanEmail)) throw new Error("Vui lòng nhập địa chỉ Email hợp lệ!");
+
+  const exUser = await getDocs(query(collection(firestore, "users"), where("username", "==", cleanUser), limit(1)));
+  if (!exUser.empty) throw new Error("Tên đăng nhập đã tồn tại!");
+
+  const exEmail = await getDocs(query(collection(firestore, "users"), where("email", "==", cleanEmail), limit(1)));
+  if (!exEmail.empty) throw new Error("Email này đã được đăng ký cho tài khoản khác!");
+
+  const exSec = await getDocs(query(collection(firestore, "user_security"), where("email", "==", cleanEmail), limit(1)));
+  if (!exSec.empty) throw new Error("Email này đã được liên kết với tài khoản khác!");
+
+  return { cleanUser, cleanEmail };
+}
+
+export async function findAccountForPasswordReset(identifier) {
+  const firestore = getDb();
+  const clean = (identifier || "").trim().toLowerCase();
+  if (!clean) throw new Error("Vui lòng nhập tên đăng nhập hoặc Email");
+
+  let userDoc = null;
+  let email = "";
+
+  const byUser = await getDocs(query(collection(firestore, "users"), where("username", "==", clean), limit(1)));
+  if (!byUser.empty) {
+    userDoc = byUser.docs[0];
+    email = (userDoc.data().email || "").trim().toLowerCase();
+    if (!isValidEmail(email)) {
+      const secSnap = await getDoc(doc(firestore, "user_security", userDoc.id));
+      if (secSnap.exists()) email = (secSnap.data().email || "").trim().toLowerCase();
+    }
+  } else if (clean.includes("@")) {
+    const byEmail = await getDocs(query(collection(firestore, "users"), where("email", "==", clean), limit(1)));
+    if (!byEmail.empty) {
+      userDoc = byEmail.docs[0];
+      email = clean;
+    } else {
+      const bySec = await getDocs(query(collection(firestore, "user_security"), where("email", "==", clean), limit(1)));
+      if (!bySec.empty) {
+        const uid = bySec.docs[0].id;
+        const uSnap = await getDoc(doc(firestore, "users", uid));
+        if (uSnap.exists()) {
+          userDoc = uSnap;
+          email = clean;
+        }
+      }
+    }
+  }
+
+  if (!userDoc) throw new Error("Không tìm thấy tài khoản phù hợp!");
+  const d = userDoc.data();
+  if (d.role === "GUEST") throw new Error("Tài khoản Khách không hỗ trợ khôi phục mật khẩu!");
+  if (!isValidEmail(email)) throw new Error("Tài khoản này chưa liên kết Email. Vui lòng liên hệ Admin!");
+
+  return {
+    userId: userDoc.id,
+    username: d.username || "",
+    displayName: d.displayName || d.username || "Bạn",
+    email,
+    maskedEmail: maskEmail(email)
+  };
+}
+
+export async function requestEmailOtp(email, purpose, recipientName = "Bạn") {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) throw new Error("Địa chỉ Email không hợp lệ!");
+
+  const otp = String(Math.floor(100000 + Math.random() * 900000));
+  const otpHash = await hashPassword(`${purpose}:${cleanEmail}:${otp}`);
+  const docId = `${purpose}_${cleanEmail.replace(/[^a-z0-9]/g, "_")}`;
+
+  await setDoc(doc(getDb(), "email_otp_codes", docId), {
+    email: cleanEmail,
+    purpose,
+    otpHash,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+    used: false,
+    createdAt: Date.now()
+  });
+
+  const resp = await fetch("api/send-otp.php", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: cleanEmail, otp, purpose, recipientName })
+  });
+  const json = await resp.json().catch(() => ({ ok: false, error: "Phản hồi máy chủ không hợp lệ" }));
+  if (!resp.ok || !json.ok) {
+    throw new Error(json.error || "Không gửi được mã xác nhận qua Email!");
+  }
+  return true;
+}
+
+export async function verifyEmailOtp(email, purpose, rawCode) {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  const code = (rawCode || "").replace(/[^0-9]/g, "");
+  if (code.length !== 6) throw new Error("Mã xác nhận phải gồm 6 chữ số!");
+
+  const docId = `${purpose}_${cleanEmail.replace(/[^a-z0-9]/g, "_")}`;
+  const ref = doc(getDb(), "email_otp_codes", docId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error("Chưa có mã xác nhận hoặc mã đã hết hạn!");
+
+  const d = snap.data();
+  if (d.used) throw new Error("Mã xác nhận này đã được sử dụng!");
+  if (Date.now() > Number(d.expiresAt || 0)) throw new Error("Mã xác nhận đã hết hạn (quá 5 phút). Vui lòng gửi lại mã mới!");
+
+  const expectedHash = await hashPassword(`${purpose}:${cleanEmail}:${code}`);
+  if (d.otpHash !== expectedHash) throw new Error("Mã xác nhận không chính xác!");
+
+  await updateDoc(ref, { used: true, verifiedAt: Date.now() }).catch(() => {});
+  return true;
+}
+
+export async function resetPasswordWithVerifiedEmail(userId, newPassword) {
+  if (!newPassword || newPassword.length < 6) throw new Error("Mật khẩu mới tối thiểu 6 ký tự");
+  const newHash = await hashPassword(newPassword);
+  await updateDoc(doc(getDb(), "users", userId), { passwordHash: newHash });
+  await setDoc(doc(getDb(), "user_security", userId), { lastPasswordChangeAt: Date.now(), updatedAt: Date.now() }, { merge: true }).catch(() => {});
+}
+
+export async function markEmailVerifiedForUser(userId, email) {
+  await setDoc(
+    doc(getDb(), "user_security", userId),
+    { userId, email: email.trim().toLowerCase(), emailVerified: true, updatedAt: Date.now() },
+    { merge: true }
+  ).catch(() => {});
+}
