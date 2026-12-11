@@ -1,6 +1,7 @@
-import * as fb from "./firebase-service.js?v=7.3.13";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.13";
-import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.13";
+import * as fb from "./firebase-service.js?v=7.3.14";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.14";
+import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.14";
+import { buildGamesOverlayHtml, renderDiceCubeHtml } from "./game-views.js?v=7.3.14";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -24,6 +25,30 @@ const state = {
   showPagesOverlay: false,
   showReelsOverlay: false,
   showGroupsOverlay: false,
+  showGamesOverlay: false,
+  doden: {
+    roundId: Math.floor(Date.now() / fb.DODEN_CONFIG.ROUND_DURATION_MS),
+    phase: "BETTING",
+    countdownSec: fb.DODEN_CONFIG.BETTING_SECONDS,
+    displayDice: [3, 4, 5],
+    settledRoundId: -1,
+    liveRound: { totalTaiVnd: 0, totalXiuVnd: 0, taiBetsCount: 0, xiuBetsCount: 0, settled: false },
+    sharedHistory: [],
+    announcements: [],
+    chatMessages: [],
+    selectedSide: "TAI",
+    betInput: "10000",
+    betOnTai: 0,
+    betOnXiu: 0,
+    isPlacingBet: false,
+    lastSettlement: null,
+    chatDraft: "",
+    timer: null,
+    roundUnsub: null,
+    recentUnsub: null,
+    annUnsub: null,
+    chatUnsub: null
+  },
   onlyBookmarked: false,
   dismissedAnnouncement: "",
   viewingProfileId: null,
@@ -199,7 +224,137 @@ function stopSubscriptions() {
   if (state.pageAdsUnsub) { try { state.pageAdsUnsub(); } catch {} state.pageAdsUnsub = null; }
   if (state.commGroupPostsUnsub) { try { state.commGroupPostsUnsub(); } catch {} state.commGroupPostsUnsub = null; }
   if (state.commGroupReqUnsub) { try { state.commGroupReqUnsub(); } catch {} state.commGroupReqUnsub = null; }
+  stopDoDenLoop();
   if (state.heartbeatTimer) { clearInterval(state.heartbeatTimer); state.heartbeatTimer = null; }
+}
+
+function stopDoDenLoop() {
+  const g = state.doden;
+  if (g.timer) { clearInterval(g.timer); g.timer = null; }
+  if (g.roundUnsub) { try { g.roundUnsub(); } catch {} g.roundUnsub = null; }
+  if (g.recentUnsub) { try { g.recentUnsub(); } catch {} g.recentUnsub = null; }
+  if (g.annUnsub) { try { g.annUnsub(); } catch {} g.annUnsub = null; }
+  if (g.chatUnsub) { try { g.chatUnsub(); } catch {} g.chatUnsub = null; }
+}
+
+function startDoDenLoop() {
+  stopDoDenLoop();
+  const g = state.doden;
+  const subscribeCurRound = (rid) => {
+    if (g.roundUnsub) { try { g.roundUnsub(); } catch {} }
+    g.roundUnsub = fb.subscribeDoDenRound(rid, (r) => {
+      g.liveRound = r;
+      if (state.showGamesOverlay) {
+        const tEl = document.getElementById("dd-tai-total");
+        const xEl = document.getElementById("dd-xiu-total");
+        if (tEl) tEl.textContent = `Tổng bàn: ${Number(r.totalTaiVnd || 0).toLocaleString("vi-VN")}đ (${r.taiBetsCount || 0})`;
+        if (xEl) xEl.textContent = `Tổng bàn: ${Number(r.totalXiuVnd || 0).toLocaleString("vi-VN")}đ (${r.xiuBetsCount || 0})`;
+      }
+    });
+  };
+
+  g.roundId = Math.floor(Date.now() / fb.DODEN_CONFIG.ROUND_DURATION_MS);
+  subscribeCurRound(g.roundId);
+  g.recentUnsub = fb.subscribeDoDenRecentRounds((list) => { g.sharedHistory = list; if (state.showGamesOverlay) render(); });
+  g.annUnsub = fb.subscribeDoDenAnnouncements((list) => { g.announcements = list; if (state.showGamesOverlay) render(); });
+  g.chatUnsub = fb.subscribeDoDenChat((list) => {
+    g.chatMessages = list;
+    if (state.showGamesOverlay) {
+      render();
+      const box = document.getElementById("dd-chat-list");
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+  });
+
+  const bettingMs = fb.DODEN_CONFIG.BETTING_SECONDS * 1000;
+  const rollingEndMs = bettingMs + fb.DODEN_CONFIG.ROLLING_MS;
+
+  g.timer = setInterval(async () => {
+    if (!state.showGamesOverlay) return;
+    const now = Date.now();
+    const rid = Math.floor(now / fb.DODEN_CONFIG.ROUND_DURATION_MS);
+    const elapsed = now % fb.DODEN_CONFIG.ROUND_DURATION_MS;
+
+    if (rid !== g.roundId) {
+      g.roundId = rid;
+      g.betOnTai = 0;
+      g.betOnXiu = 0;
+      g.liveRound = { roundId: rid, totalTaiVnd: 0, totalXiuVnd: 0, taiBetsCount: 0, xiuBetsCount: 0, settled: false };
+      subscribeCurRound(rid);
+      g.phase = "BETTING";
+      g.countdownSec = fb.DODEN_CONFIG.BETTING_SECONDS;
+      render();
+      return;
+    }
+
+    if (elapsed < bettingMs) {
+      const remSec = Math.max(1, Math.min(fb.DODEN_CONFIG.BETTING_SECONDS, Math.ceil((bettingMs - elapsed) / 1000)));
+      const phaseChanged = g.phase !== "BETTING";
+      g.phase = "BETTING";
+      g.countdownSec = remSec;
+      if (phaseChanged) {
+        render();
+      } else {
+        const pill = document.getElementById("dd-status-pill");
+        const bar = document.getElementById("dd-timer-bar");
+        const txt = document.getElementById("dd-timer-text");
+        const col = remSec <= 3 ? "#ef4444" : "#10b981";
+        if (pill) { pill.textContent = `ĐANG ĐẶT CƯỢC • ${remSec}s`; pill.style.borderColor = col; pill.style.background = `${col}33`; }
+        if (bar) { bar.style.width = `${Math.round((remSec / fb.DODEN_CONFIG.BETTING_SECONDS) * 100)}%`; bar.style.background = remSec <= 3 ? "#ef4444" : "#f59e0b"; }
+        if (txt) txt.textContent = `Còn ${remSec} giây để đặt cược chung bàn...`;
+      }
+    } else if (elapsed < rollingEndMs) {
+      const phaseChanged = g.phase !== "ROLLING";
+      g.phase = "ROLLING";
+      g.countdownSec = 0;
+      g.displayDice = [Math.floor(Math.random() * 6) + 1, Math.floor(Math.random() * 6) + 1, Math.floor(Math.random() * 6) + 1];
+      if (phaseChanged) {
+        render();
+      } else {
+        const diceRow = document.getElementById("dd-dice-row");
+        if (diceRow) diceRow.innerHTML = g.displayDice.map((f) => renderDiceCubeHtml(f, true)).join("");
+      }
+    } else {
+      const phaseChanged = g.phase !== "RESULT";
+      g.phase = "RESULT";
+      g.countdownSec = 0;
+      if (g.settledRoundId !== rid) {
+        g.settledRoundId = rid;
+        let res = null;
+        try { res = await fb.ensureDoDenRoundResult(rid); } catch {}
+        const finalDice = res && res.d1 ? [res.d1, res.d2, res.d3] : [Math.floor(Math.random() * 6) + 1, Math.floor(Math.random() * 6) + 1, Math.floor(Math.random() * 6) + 1];
+        const total = finalDice.reduce((a, b) => a + b, 0);
+        const isTai = total >= 11;
+        g.displayDice = finalDice;
+
+        const stakedTai = g.betOnTai;
+        const stakedXiu = g.betOnXiu;
+        const totalStaked = stakedTai + stakedXiu;
+        const shortNo = rid % 100000;
+        const sideTxt = isTai ? "TÀI" : "XỈU";
+        if (totalStaked > 0) {
+          const winStake = isTai ? stakedTai : stakedXiu;
+          const payout = winStake * 2;
+          if (payout > 0) {
+            await fb.payoutDoDenWin(liveSelf(), payout, rid, finalDice);
+            const net = payout - totalStaked;
+            g.lastSettlement = {
+              won: true,
+              msg: `Phiên #${shortNo} ra ${sideTxt} (${total} điểm) • Nhận +${payout.toLocaleString("vi-VN")}đ (Lãi ${net >= 0 ? "+" : ""}${net.toLocaleString("vi-VN")}đ)`
+            };
+          } else {
+            g.lastSettlement = {
+              won: false,
+              msg: `Phiên #${shortNo} ra ${sideTxt} (${total} điểm) • Thua -${totalStaked.toLocaleString("vi-VN")}đ`
+            };
+          }
+        }
+        render();
+      } else if (phaseChanged) {
+        render();
+      }
+    }
+  }, 120);
 }
 
 function startSubscriptions() {
@@ -232,8 +387,8 @@ function startSubscriptions() {
     fb.subscribeLoginSessions(me.id, (ls) => { state.loginSessions = ls; if (state.showSecurityOverlay) render(); }),
     fb.subscribeEmailLogs(me.id, (el) => { state.emailLogs = el; if (state.showSecurityOverlay) render(); }),
     fb.subscribeAllWallets((w) => { state.allWallets = w; if (state.tab === "admin") render(); }),
-    fb.subscribeWallet(me.id, (w) => { state.wallet = w; if (state.showOrdersOverlay) render(); }),
-    fb.subscribeWalletTransactions(me.id, (t) => { state.walletTx = t; if (state.showOrdersOverlay) render(); }),
+    fb.subscribeWallet(me.id, (w) => { state.wallet = w; if (state.showOrdersOverlay || state.showGamesOverlay) render(); }),
+    fb.subscribeWalletTransactions(me.id, (t) => { state.walletTx = t; if (state.showOrdersOverlay || state.showGamesOverlay) render(); }),
     fb.subscribeWalletOrders(me.id, (o) => { state.walletOrders = o; if (state.showOrdersOverlay) render(); }),
     fb.subscribeVouchers((v) => { state.vouchers = v; if (state.tab === "admin") render(); }),
     fb.subscribeContentReports((r) => { state.contentReports = r; if (state.tab === "admin") render(); }),
@@ -343,6 +498,7 @@ function render() {
         <div class="dd-item" id="dd-pages"><span class="material-symbols-rounded" style="color:#f97316;">flag</span> Trang</div>
         <div class="dd-item ${guestCls}" id="dd-orders"><span class="material-symbols-rounded" style="color:#10b981;">account_balance_wallet</span> Đơn hàng và thanh toán</div>
         <div class="dd-item ${guestCls}" id="dd-voucher"><span class="material-symbols-rounded" style="color:#9333ea;">confirmation_number</span> Nhập Voucher</div>
+        <div class="dd-item ${guestCls}" id="dd-games"><span class="material-symbols-rounded" style="color:#ef4444;">sports_esports</span> Trò chơi</div>
         <div class="dd-item ${guestCls}" id="dd-groups"><span class="material-symbols-rounded" style="color:#1877f2;">groups</span> Hội nhóm cộng đồng</div>
         <div class="dd-item" id="dd-saved"><span class="material-symbols-rounded" style="color:#f59e0b;">bookmark</span> Bài viết đã lưu</div>
         <div class="dd-item" id="dd-settings"><span class="material-symbols-rounded">settings</span> Cài đặt & Bảo mật</div>
@@ -356,6 +512,7 @@ function render() {
     ${state.showPagesOverlay ? buildFullPagesOverlayHtml(state, helpers) : ""}
     ${state.showReelsOverlay ? buildReelsOverlayHtml() : ""}
     ${state.showGroupsOverlay ? buildGroupsOverlayHtml() : ""}
+    ${state.showGamesOverlay ? buildGamesOverlayHtml(state, helpers) : ""}
   `;
 
   wireAllEvents();
@@ -1307,6 +1464,68 @@ function wireAllEvents() {
   byId("dd-pages", () => { state.showHeaderMenu = false; state.showPagesOverlay = true; state.viewingPageId = null; render(); });
   byId("dd-orders", () => { state.showHeaderMenu = false; if (!guardGuest()) { state.showOrdersOverlay = true; render(); } });
   byId("dd-voucher", () => { state.showHeaderMenu = false; showVoucherModal(); });
+  byId("dd-games", () => {
+    state.showHeaderMenu = false;
+    if (!guardGuest()) {
+      state.showGamesOverlay = true;
+      startDoDenLoop();
+      render();
+    }
+  });
+  byId("games-ov-close", () => {
+    state.showGamesOverlay = false;
+    stopDoDenLoop();
+    render();
+  });
+  if (state.showGamesOverlay) {
+    const g = state.doden;
+    byId("dd-pick-tai", () => { g.selectedSide = "TAI"; render(); });
+    byId("dd-pick-xiu", () => { g.selectedSide = "XIU"; render(); });
+    byId("dd-allin-btn", () => { g.betInput = String(Math.floor(Number(state.wallet.balanceVnd || 0))); render(); });
+    const ddBetInp = document.getElementById("dd-bet-input");
+    if (ddBetInp) ddBetInp.oninput = (e) => { g.betInput = e.target.value; };
+    document.querySelectorAll("[data-dd-chip]").forEach((el) => {
+      el.onclick = () => { g.betInput = el.dataset.ddChip; render(); };
+    });
+    byId("dd-place-bet-btn", async () => {
+      if (guardGuest() || g.isPlacingBet) return;
+      const amt = Math.floor(Number(String(document.getElementById("dd-bet-input")?.value ?? g.betInput).replace(/[^0-9]/g, "") || 0));
+      if (g.phase !== "BETTING") return toast("Đang khóa cược, vui lòng chờ phiên mới!");
+      if (amt < 1000) return toast("Mức cược tối thiểu là 1.000đ!");
+      g.isPlacingBet = true;
+      render();
+      try {
+        const side = g.selectedSide;
+        const prevTotal = side === "TAI" ? g.betOnTai : g.betOnXiu;
+        await fb.placeDoDenBet(me, side, amt, g.roundId, prevTotal);
+        if (side === "TAI") g.betOnTai += amt; else g.betOnXiu += amt;
+        toast(`🎲 Đã cược ${amt.toLocaleString("vi-VN")}đ vào cửa ${side === "TAI" ? "TÀI" : "XỈU"}!`);
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        g.isPlacingBet = false;
+        render();
+      }
+    });
+    const ddChatInp = document.getElementById("dd-chat-input");
+    if (ddChatInp) ddChatInp.oninput = (e) => { g.chatDraft = e.target.value; };
+    const ddChatForm = document.getElementById("dd-chat-form");
+    if (ddChatForm) {
+      ddChatForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const inp = document.getElementById("dd-chat-input");
+        const txt = (inp ? inp.value : g.chatDraft || "").trim();
+        if (!txt) return;
+        try {
+          g.chatDraft = "";
+          if (inp) inp.value = "";
+          await fb.sendDoDenChat(me, txt);
+        } catch (err) {
+          toast(err.message);
+        }
+      };
+    }
+  }
   byId("dd-groups", () => { state.showHeaderMenu = false; if (!guardGuest()) { state.showGroupsOverlay = true; state.viewingGroupId = null; render(); } });
   byId("dd-saved", () => { state.showHeaderMenu = false; state.viewingProfileId = null; state.tab = "feed"; state.onlyBookmarked = !state.onlyBookmarked; render(); });
   byId("dd-settings", () => { state.showHeaderMenu = false; state.viewingProfileId = null; state.tab = "settings"; render(); });

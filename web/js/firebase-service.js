@@ -16,7 +16,8 @@ import {
   onSnapshot,
   arrayUnion,
   arrayRemove,
-  increment
+  increment,
+  runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const API_KEY_STORAGE = "chat_online_firebase_apikey";
@@ -1378,5 +1379,184 @@ export async function transferMoney(sender, recipient, rawAmount, note = "") {
   );
   return { newBalance: newSBal };
 }
+
+// ============================================================================
+// TRÒ CHƠI: ĐỎ ĐEN ONLINE (TÀI XỈU ĐỒNG BỘ TOÀN SERVER 1:1 VỚI ANDROID v7.3.8)
+// ============================================================================
+
+export const DODEN_CONFIG = {
+  BETTING_SECONDS: 20,
+  ROLLING_MS: 1200,
+  RESULT_MS: 2800,
+  ROUND_DURATION_MS: 24000,
+  HIGH_ROLLER_THRESHOLD_VND: 50000000
+};
+
+export function subscribeDoDenRound(roundId, cb) {
+  return onSnapshot(doc(getDb(), "doden_rounds", String(roundId)), (snap) => {
+    cb(snap.exists() ? { roundId, ...snap.data() } : { roundId, totalTaiVnd: 0, totalXiuVnd: 0, taiBetsCount: 0, xiuBetsCount: 0, settled: false });
+  });
+}
+
+export function subscribeDoDenRecentRounds(cb) {
+  const q = query(collection(getDb(), "doden_rounds"), where("settled", "==", true), limit(40));
+  return onSnapshot(q, (snap) => {
+    const list = snap.docs
+      .map((d) => ({ roundId: Number(d.data().roundId || d.id || 0), ...d.data() }))
+      .sort((a, b) => b.roundId - a.roundId)
+      .slice(0, 16);
+    cb(list);
+  });
+}
+
+export async function ensureDoDenRoundResult(roundId) {
+  const db = getDb();
+  const ref = doc(db, "doden_rounds", String(roundId));
+  const now = Date.now();
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists() && snap.data().settled === true) {
+      return { roundId, ...snap.data() };
+    }
+    const d1 = Math.floor(Math.random() * 6) + 1;
+    const d2 = Math.floor(Math.random() * 6) + 1;
+    const d3 = Math.floor(Math.random() * 6) + 1;
+    const total = d1 + d2 + d3;
+    const isTai = total >= 11;
+    const payload = { roundId, d1, d2, d3, total, isTai, settled: true, timestamp: now };
+    tx.set(ref, payload, { merge: true });
+    return { ...(snap.exists() ? snap.data() : {}), ...payload };
+  });
+}
+
+async function postDoDenAnnouncement(type, user, side, amountVnd, roundId, message) {
+  await addDoc(collection(getDb(), "doden_announcements"), {
+    type, userId: user.id, userName: user.displayName, side, amountVnd, roundId, message, timestamp: Date.now()
+  }).catch(() => {});
+}
+
+export async function placeDoDenBet(user, side, rawAmount, roundId, prevSideTotal = 0) {
+  if (!user || user.role === "GUEST") throw new Error("Tài khoản Khách không thể chơi Đỏ Đen!");
+  const amountVnd = Math.floor(Number(rawAmount || 0));
+  if (!Number.isFinite(amountVnd) || amountVnd < 1000) throw new Error("Mức cược tối thiểu là 1.000đ!");
+
+  const db = getDb();
+  const now = Date.now();
+  const wRef = doc(db, "user_wallets", user.id);
+  const wSnap = await getDoc(wRef);
+  const w = wSnap.exists() ? wSnap.data() : {};
+  const bal = Number(w.balanceVnd || 0);
+  const debt = Number(w.debtVnd || 0);
+  const due = Number(w.debtDueAt || 0);
+  const isOverdue = debt > 0 && (Boolean(w.badDebtFlag) || (due > 0 && now > due + 86400000));
+  if (isOverdue) {
+    await setDoc(wRef, { userId: user.id, badDebtFlag: true, updatedAt: now }, { merge: true });
+    throw new Error(`Tài khoản đang bị hạn chế do trễ hạn trả góp quá 1 ngày. Vui lòng thanh toán đủ nợ ${debt.toLocaleString("vi-VN")}đ trước!`);
+  }
+  if (bal < amountVnd) throw new Error(`Số dư không đủ để cược ${amountVnd.toLocaleString("vi-VN")}đ (hiện có ${bal.toLocaleString("vi-VN")}đ)!`);
+
+  const newBal = bal - amountVnd;
+  await setDoc(wRef, { userId: user.id, balanceVnd: newBal, updatedAt: now }, { merge: true });
+  const shortNo = roundId % 100000;
+  const sideLabel = side === "TAI" ? "TÀI" : "XỈU";
+  await recordTx(
+    user.id,
+    "DEBIT",
+    amountVnd,
+    newBal,
+    debt,
+    `Cược Đỏ Đen • ${sideLabel} (Phiên #${shortNo})`,
+    `Đặt cược ${amountVnd.toLocaleString("vi-VN")}đ vào cửa ${sideLabel}`,
+    user.displayName
+  );
+
+  const rRef = doc(db, "doden_rounds", String(roundId));
+  const patch = { roundId, timestamp: now };
+  if (side === "TAI") {
+    patch.totalTaiVnd = increment(amountVnd);
+    patch.taiBetsCount = increment(1);
+  } else {
+    patch.totalXiuVnd = increment(amountVnd);
+    patch.xiuBetsCount = increment(1);
+  }
+  await setDoc(rRef, patch, { merge: true }).catch(() => {});
+
+  const cumulative = prevSideTotal + amountVnd;
+  if (amountVnd >= DODEN_CONFIG.HIGH_ROLLER_THRESHOLD_VND || cumulative >= DODEN_CONFIG.HIGH_ROLLER_THRESHOLD_VND) {
+    const showAmt = Math.max(amountVnd, cumulative);
+    await postDoDenAnnouncement(
+      "BIG_BET",
+      user,
+      side,
+      showAmt,
+      roundId,
+      `🔥 ĐẠI GIA ${user.displayName} vừa đặt cược ${showAmt.toLocaleString("vi-VN")}đ vào cửa ${sideLabel} (Phiên #${shortNo})!`
+    );
+  }
+  return { newBalance: newBal };
+}
+
+export async function payoutDoDenWin(user, payoutVnd, roundId, dice) {
+  if (!payoutVnd || payoutVnd <= 0) return;
+  const db = getDb();
+  const now = Date.now();
+  const wRef = doc(db, "user_wallets", user.id);
+  const wSnap = await getDoc(wRef);
+  const w = wSnap.exists() ? wSnap.data() : {};
+  const bal = Number(w.balanceVnd || 0);
+  const debt = Number(w.debtVnd || 0);
+  const newBal = bal + payoutVnd;
+  await setDoc(wRef, { userId: user.id, balanceVnd: newBal, updatedAt: now }, { merge: true });
+
+  const total = dice.reduce((a, b) => a + b, 0);
+  const isTai = total >= 11;
+  const resLabel = isTai ? "TÀI" : "XỈU";
+  const shortNo = roundId % 100000;
+  await recordTx(
+    user.id,
+    "CREDIT",
+    payoutVnd,
+    newBal,
+    debt,
+    `Thắng Đỏ Đen • ${resLabel} (Phiên #${shortNo})`,
+    `Xí ngầu: ${dice.join("-")} = ${total} (${resLabel})`,
+    user.displayName
+  );
+  if (payoutVnd >= DODEN_CONFIG.HIGH_ROLLER_THRESHOLD_VND) {
+    await postDoDenAnnouncement(
+      "BIG_WIN",
+      user,
+      isTai ? "TAI" : "XIU",
+      payoutVnd,
+      roundId,
+      `🏆 NỔ HŨ! ${user.displayName} vừa thắng lớn +${payoutVnd.toLocaleString("vi-VN")}đ cửa ${resLabel} (Phiên #${shortNo})!`
+    );
+  }
+}
+
+export function subscribeDoDenAnnouncements(cb) {
+  const q = query(collection(getDb(), "doden_announcements"), orderBy("timestamp", "desc"), limit(8));
+  return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
+}
+
+export function subscribeDoDenChat(cb) {
+  const q = query(collection(getDb(), "doden_chat"), orderBy("timestamp", "desc"), limit(40));
+  return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).reverse()));
+}
+
+export async function sendDoDenChat(user, content) {
+  if (!user || user.role === "GUEST") throw new Error("Tài khoản Khách không thể chat trong phòng chơi!");
+  if (user.isChatBanned && user.role !== "ADMIN") throw new Error("Bạn đang bị cấm chat!");
+  const clean = (content || "").trim().slice(0, 240);
+  if (!clean) throw new Error("Vui lòng nhập nội dung tin nhắn!");
+  await addDoc(collection(getDb(), "doden_chat"), {
+    senderId: user.id,
+    senderName: user.displayName,
+    senderAvatar: user.avatarUrl || "😀",
+    content: clean,
+    timestamp: Date.now()
+  });
+}
+
 
 
