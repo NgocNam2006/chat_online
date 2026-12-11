@@ -1154,4 +1154,67 @@ object WalletRepository {
         )
         updated
     }
+
+    /**
+     * Thu tiền cược ván bài Tiến Lên cho người chơi thật và ghi lịch sử DEBIT.
+     */
+    suspend fun placeTienLenBet(
+        userId: String,
+        userName: String,
+        betAmountVnd: Long,
+        roomCode: String
+    ): Result<UserWallet> = runCatching {
+        if (betAmountVnd <= 0L) return@runCatching getWalletOnce(userId)
+        val now = System.currentTimeMillis()
+        val cur = getWalletOnce(userId)
+        if (cur.isMoneyRestricted(now)) {
+            writeWallet(cur.copy(badDebtFlag = true, updatedAt = now))
+            error("Tài khoản $userName đang bị hạn chế do nợ quá hạn trả góp!")
+        }
+        require(cur.balanceVnd >= betAmountVnd) {
+            "$userName không đủ số dư (${formatVnd(cur.balanceVnd)} < ${formatVnd(betAmountVnd)})!"
+        }
+        val newBal = cur.balanceVnd - betAmountVnd
+        val updated = cur.copy(balanceVnd = newBal, updatedAt = now)
+        writeWallet(updated)
+        recordTransaction(
+            userId = userId,
+            type = "DEBIT",
+            amountVnd = betAmountVnd,
+            balanceAfterVnd = newBal,
+            debtAfterVnd = cur.debtVnd,
+            title = "Cược Tiến Lên • Phòng $roomCode",
+            note = "Vào ván Tiến Lên cược ${formatVnd(betAmountVnd)}",
+            actorName = userName
+        )
+        updated
+    }
+
+    /**
+     * Trả thưởng cho người thắng ván bài Tiến Lên và ghi lịch sử CREDIT.
+     */
+    suspend fun payoutTienLenWin(
+        userId: String,
+        userName: String,
+        payoutVnd: Long,
+        roomCode: String
+    ): Result<UserWallet> = runCatching {
+        if (payoutVnd <= 0L) return@runCatching getWalletOnce(userId)
+        val now = System.currentTimeMillis()
+        val cur = getWalletOnce(userId)
+        val newBal = cur.balanceVnd + payoutVnd
+        val updated = cur.copy(balanceVnd = newBal, updatedAt = now)
+        writeWallet(updated)
+        recordTransaction(
+            userId = userId,
+            type = "CREDIT",
+            amountVnd = payoutVnd,
+            balanceAfterVnd = newBal,
+            debtAfterVnd = cur.debtVnd,
+            title = "Thắng Tiến Lên • Phòng $roomCode",
+            note = "Nhất ván bài Tiến Lên (+${formatVnd(payoutVnd)})",
+            actorName = userName
+        )
+        updated
+    }
 }

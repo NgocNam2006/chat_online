@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -78,6 +79,7 @@ fun GamesHubDialog(
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss dd/MM", Locale.getDefault()) }
     val chatFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val isRestricted = wallet.isMoneyRestricted()
+    var activeGameTab by remember { mutableIntStateOf(0) } // 0: Đỏ Đen | 1: Tiến Lên
 
     var currentRoundId by remember { mutableLongStateOf(DoDenGameRepository.currentRoundId()) }
     var phase by remember { mutableStateOf(DoDenPhase.BETTING) }
@@ -223,13 +225,13 @@ fun GamesHubDialog(
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Trò chơi • Đỏ Đen Online",
+                            text = if (activeGameTab == 0) "Trò chơi • Đỏ Đen Online" else "Trò chơi • Tiến Lên",
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 17.sp,
                             color = Color.White
                         )
                         Text(
-                            text = "Đồng bộ toàn server • 20 giây / phiên",
+                            text = if (activeGameTab == 0) "Đồng bộ toàn server • 20 giây / phiên" else "Tạo phòng • 2/3/4 người • Bot & Player",
                             fontSize = 11.5.sp,
                             color = Color(0xFF94A3B8)
                         )
@@ -260,6 +262,34 @@ fun GamesHubDialog(
                     }
                 }
 
+                // Thanh chuyển trò chơi: Đỏ Đen | Tiến Lên
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF111827))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    FilterChip(
+                        selected = activeGameTab == 0,
+                        onClick = { activeGameTab = 0 },
+                        leadingIcon = { Icon(Icons.Default.Casino, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Đỏ Đen (Tài Xỉu)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp) }
+                    )
+                    FilterChip(
+                        selected = activeGameTab == 1,
+                        onClick = { activeGameTab = 1 },
+                        leadingIcon = { Icon(Icons.Default.Style, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Đánh bài Tiến Lên", fontWeight = FontWeight.Bold, fontSize = 12.5.sp) }
+                    )
+                }
+
+                if (activeGameTab == 1) {
+                    TienLenGameView(
+                        currentUser = currentUser,
+                        wallet = wallet
+                    )
+                } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(14.dp),
@@ -967,6 +997,7 @@ fun GamesHubDialog(
                             }
                         }
                     }
+                }
                 }
             }
         }
