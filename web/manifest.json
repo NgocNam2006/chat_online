@@ -1,0 +1,10 @@
+{
+  "name": "Chat Online — hongocnam.id.vn",
+  "short_name": "Chat Online",
+  "description": "Mạng xã hội & Nhắn tin trực tuyến đồng bộ thời gian thực với ứng dụng Chat Online Android.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F0F2F5",
+  "theme_color": "#1877F2",
+  "lang": "vi"
+}
