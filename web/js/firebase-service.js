@@ -1260,3 +1260,53 @@ export async function toggleLikeCommunityGroupPost(post, user) {
 export async function deleteCommunityGroupPost(postId) {
   await deleteDoc(doc(getDb(), "community_group_posts", postId));
 }
+
+export async function updateCommunityGroup(groupId, patch) {
+  await updateDoc(doc(getDb(), "community_groups", groupId), patch);
+}
+
+export async function deleteCommunityGroup(groupId) {
+  await deleteDoc(doc(getDb(), "community_groups", groupId));
+}
+
+export async function inviteMemberToCommunityGroup(groupId, targetUserId) {
+  await updateDoc(doc(getDb(), "community_groups", groupId), {
+    memberIds: arrayUnion(targetUserId)
+  });
+}
+
+export function subscribeCommunityGroupJoinRequests(groupId, cb) {
+  const q = query(collection(getDb(), "community_group_join_requests"), where("groupId", "==", groupId));
+  return onSnapshot(q, (snap) => {
+    cb(
+      snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((r) => r.status === "PENDING")
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    );
+  });
+}
+
+export async function requestJoinCommunityGroup(group, user) {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  const docId = `${group.id}_${user.id}`;
+  await setDoc(doc(getDb(), "community_group_join_requests", docId), {
+    id: docId,
+    groupId: group.id,
+    userId: user.id,
+    userName: user.displayName,
+    userAvatar: user.avatarUrl || "😀",
+    status: "PENDING",
+    timestamp: Date.now()
+  });
+}
+
+export async function approveGroupJoinRequest(req) {
+  await updateDoc(doc(getDb(), "community_group_join_requests", req.id), { status: "APPROVED" });
+  await updateDoc(doc(getDb(), "community_groups", req.groupId), { memberIds: arrayUnion(req.userId) });
+}
+
+export async function rejectGroupJoinRequest(requestId) {
+  await updateDoc(doc(getDb(), "community_group_join_requests", requestId), { status: "REJECTED" });
+}
+
