@@ -1087,4 +1087,71 @@ object WalletRepository {
         )
         updatedSender
     }
+
+    /**
+     * Đặt cược trò chơi Đỏ Đen (Tài Xỉu): trừ tiền ngay từ ví và ghi lịch sử DEBIT.
+     */
+    suspend fun placeDoDenBet(
+        user: UserAccount,
+        side: String, // "TAI" | "XIU"
+        amountVnd: Long,
+        roundNumber: Int
+    ): Result<UserWallet> = runCatching {
+        require(user.role != UserRole.GUEST) { "Tài khoản Khách không thể chơi Đỏ Đen!" }
+        require(amountVnd >= 1_000L) { "Mức cược tối thiểu là 1.000đ!" }
+        val now = System.currentTimeMillis()
+        val cur = getWalletOnce(user.id)
+        if (cur.isMoneyRestricted(now)) {
+            writeWallet(cur.copy(badDebtFlag = true, updatedAt = now))
+            error("Tài khoản đang bị hạn chế do trễ hạn trả góp quá 1 ngày. Vui lòng thanh toán đủ nợ ${formatVnd(cur.debtVnd)} trước!")
+        }
+        require(cur.balanceVnd >= amountVnd) {
+            "Số dư không đủ để cược ${formatVnd(amountVnd)} (hiện có ${formatVnd(cur.balanceVnd)})!"
+        }
+        val newBal = cur.balanceVnd - amountVnd
+        val updated = cur.copy(balanceVnd = newBal, updatedAt = now)
+        writeWallet(updated)
+        val sideLabel = if (side == "TAI") "TÀI" else "XỈU"
+        recordTransaction(
+            userId = user.id,
+            type = "DEBIT",
+            amountVnd = amountVnd,
+            balanceAfterVnd = newBal,
+            debtAfterVnd = cur.debtVnd,
+            title = "Cược Đỏ Đen • $sideLabel (Phiên #$roundNumber)",
+            note = "Đặt cược ${formatVnd(amountVnd)} vào cửa $sideLabel",
+            actorName = user.displayName
+        )
+        updated
+    }
+
+    /**
+     * Trả thưởng khi thắng trò chơi Đỏ Đen (Tài Xỉu): cộng tiền thắng (x2 tiền cược) vào ví và ghi lịch sử CREDIT.
+     */
+    suspend fun payoutDoDenWin(
+        user: UserAccount,
+        payoutVnd: Long,
+        roundNumber: Int,
+        dice: List<Int>
+    ): Result<UserWallet> = runCatching {
+        require(payoutVnd > 0L) { "Số tiền thưởng không hợp lệ" }
+        val now = System.currentTimeMillis()
+        val cur = getWalletOnce(user.id)
+        val newBal = cur.balanceVnd + payoutVnd
+        val updated = cur.copy(balanceVnd = newBal, updatedAt = now)
+        writeWallet(updated)
+        val total = dice.sum()
+        val resLabel = if (total >= 11) "TÀI" else "XỈU"
+        recordTransaction(
+            userId = user.id,
+            type = "CREDIT",
+            amountVnd = payoutVnd,
+            balanceAfterVnd = newBal,
+            debtAfterVnd = cur.debtVnd,
+            title = "Thắng Đỏ Đen • $resLabel (Phiên #$roundNumber)",
+            note = "Xí ngầu: ${dice.joinToString("-")} = $total ($resLabel)",
+            actorName = user.displayName
+        )
+        updated
+    }
 }

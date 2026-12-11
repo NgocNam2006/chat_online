@@ -50,6 +50,7 @@ import com.calendar.io.model.UserAccount
 import com.calendar.io.model.UserRole
 import com.calendar.io.ui.components.FanpagesHubDialog
 import com.calendar.io.ui.components.GUEST_RESTRICTION_ALPHA
+import com.calendar.io.ui.components.GamesHubDialog
 import com.calendar.io.ui.components.OrdersAndPaymentsDialog
 import com.calendar.io.ui.components.RedeemVoucherDialog
 import com.calendar.io.ui.components.UserAvatarView
@@ -317,6 +318,7 @@ fun MainAppScaffold(
     var showReelsDialog by remember { mutableStateOf(false) }
     var showFanpagesDialog by remember { mutableStateOf(false) }
     var showOrdersPaymentsDialog by remember { mutableStateOf(false) }
+    var showGamesDialog by remember { mutableStateOf(false) }
     var showRedeemVoucherDialog by remember { mutableStateOf(false) }
     var viewingPostId by remember { mutableStateOf<String?>(null) }
     var viewingProfileUserId by remember { mutableStateOf<String?>(null) }
@@ -557,6 +559,21 @@ fun MainAppScaffold(
                                         showGuestRestrictionToast(context)
                                     } else {
                                         showRedeemVoucherDialog = true
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Trò chơi", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.SportsEsports, contentDescription = null, tint = Color(0xFFEF4444))
+                                },
+                                modifier = Modifier.alpha(guestMenuAlpha),
+                                onClick = {
+                                    showHeaderMenu = false
+                                    if (isGuest) {
+                                        showGuestRestrictionToast(context)
+                                    } else {
+                                        showGamesDialog = true
                                     }
                                 }
                             )
@@ -1041,6 +1058,13 @@ fun MainAppScaffold(
         RedeemVoucherDialog(
             currentUser = liveSelf,
             onDismiss = { showRedeemVoucherDialog = false }
+        )
+    }
+
+    if (showGamesDialog) {
+        GamesHubDialog(
+            currentUser = liveSelf,
+            onDismiss = { showGamesDialog = false }
         )
     }
 
