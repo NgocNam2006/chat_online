@@ -188,8 +188,8 @@ private fun TienLenLobbyView(
                     OutlinedTextField(
                         value = betInput,
                         onValueChange = { raw -> betInput = raw.filter { it.isDigit() }.take(10) },
-                        label = { Text("Số tiền cược mỗi ván (VNĐ, 0 = Chơi vui)", color = Color(0xFF94A3B8)) },
-                        suffix = { Text("đ", color = Color.White, fontWeight = FontWeight.Bold) },
+                        label = { Text("Số tiền cược mỗi ván (Coin, 0 = Chơi vui)", color = Color(0xFF94A3B8)) },
+                        suffix = { Text("Coin", color = Color.White, fontWeight = FontWeight.Bold) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -209,7 +209,7 @@ private fun TienLenLobbyView(
                                 onClick = { betInput = amt.toString() },
                                 label = {
                                     Text(
-                                        text = if (amt == 0L) "Chơi vui (0đ)" else WalletRepository.formatVnd(amt),
+                                        text = if (amt == 0L) "Chơi vui (0 Coin)" else WalletRepository.formatVnd(amt),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.5.sp
                                     )
@@ -370,7 +370,7 @@ private fun TienLenLobbyView(
                                 }
                             }
                             Text(
-                                text = "Người chơi: ${room.players.size}/${room.maxPlayers} • ${room.botCount} Bot • Cược: ${if (room.betAmountVnd > 0L) WalletRepository.formatVnd(room.betAmountVnd) else "Vui (0đ)"}",
+                                text = "Người chơi: ${room.players.size}/${room.maxPlayers} • ${room.botCount} Bot • Cược: ${if (room.betAmountVnd > 0L) WalletRepository.formatVnd(room.betAmountVnd) else "Vui (0 Coin)"}",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 11.5.sp
                             )

@@ -324,7 +324,7 @@ fun GamesHubDialog(
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
-                                        text = "THÔNG BÁO TỔNG ĐỎ ĐEN (≥ 50.000.000đ)",
+                                        text = "THÔNG BÁO TỔNG ĐỎ ĐEN (≥ 50.000.000 Coin)",
                                         color = Color(0xFFFDE047),
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 12.sp
@@ -332,7 +332,7 @@ fun GamesHubDialog(
                                 }
                                 if (announcements.isEmpty()) {
                                     Text(
-                                        text = "Chưa có đại gia nào cược hoặc thắng trên 50.000.000đ. Hãy là người đầu tiên lên bảng vàng!",
+                                        text = "Chưa có đại gia nào cược hoặc thắng trên 50.000.000 Coin. Hãy là người đầu tiên lên bảng vàng!",
                                         color = Color(0xFFFEF3C7).copy(alpha = 0.85f),
                                         fontSize = 12.sp
                                     )
@@ -664,8 +664,8 @@ fun GamesHubDialog(
                                 OutlinedTextField(
                                     value = betInput,
                                     onValueChange = { raw -> betInput = raw.filter { it.isDigit() }.take(11) },
-                                    label = { Text("Nhập số tiền cược (VNĐ)", color = Color(0xFF94A3B8)) },
-                                    suffix = { Text("đ", color = Color.White, fontWeight = FontWeight.Bold) },
+                                    label = { Text("Nhập số tiền cược (Coin)", color = Color(0xFF94A3B8)) },
+                                    suffix = { Text("Coin", color = Color.White, fontWeight = FontWeight.Bold) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     colors = OutlinedTextFieldDefaults.colors(

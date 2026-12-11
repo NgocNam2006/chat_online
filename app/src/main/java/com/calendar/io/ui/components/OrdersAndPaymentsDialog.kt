@@ -434,6 +434,35 @@ fun OrdersAndPaymentsDialog(
                 }
                 HorizontalDivider()
 
+                // Cảnh báo tiền ảo (hiển thị xuyên suốt mục Đơn hàng và thanh toán)
+                Surface(
+                    color = AmberAccent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = AmberAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Cảnh báo: đây là tiền ảo không liên quan đến tiền thật, nếu mất tiền chúng tôi không chịu trách nhiệm",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
                 when (activeTab) {
                     0 -> WalletTopUpTab(
                         currentUser = currentUser,
@@ -517,7 +546,7 @@ fun OrdersAndPaymentsDialog(
                     OutlinedTextField(
                         value = payInput,
                         onValueChange = { raw -> payInput = raw.filter { it.isDigit() }.take(10) },
-                        label = { Text("Số tiền muốn thanh toán (VNĐ)") },
+                        label = { Text("Số tiền muốn thanh toán (Coin)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1147,19 +1176,19 @@ private fun ServicesStoreTab(
                         FilterChip(
                             selected = buffService == "FOLLOW",
                             onClick = { buffService = "FOLLOW" },
-                            label = { Text("Follow (100đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("Follow (100 Coin)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
                             selected = buffService == "LIKE",
                             onClick = { buffService = "LIKE" },
-                            label = { Text("Like (50đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("Like (50 Coin)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
                             selected = buffService == "SHARE",
                             onClick = { buffService = "SHARE" },
-                            label = { Text("Share (1đ)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("Share (1 Coin)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -1771,10 +1800,10 @@ private fun TransferMoneyTab(
                             amountInput = raw.filter { it.isDigit() }.take(11)
                             lastStatus = null
                         },
-                        label = { Text("Số tiền chuyển (VNĐ)") },
-                        placeholder = { Text("Tối thiểu 1.000đ") },
+                        label = { Text("Số tiền chuyển (Coin)") },
+                        placeholder = { Text("Tối thiểu 1.000 Coin") },
                         leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) },
-                        suffix = { Text("đ", fontWeight = FontWeight.Bold) },
+                        suffix = { Text("Coin", fontWeight = FontWeight.Bold) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),

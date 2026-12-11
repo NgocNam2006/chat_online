@@ -78,7 +78,7 @@ private enum class FanpageTabFilter(val label: String) {
 
 private fun formatVndDot(amount: Int): String {
     val symbols = DecimalFormatSymbols(Locale.US).apply { groupingSeparator = '.' }
-    return DecimalFormat("#,###", symbols).format(amount.coerceAtLeast(0)) + "đ"
+    return DecimalFormat("#,###", symbols).format(amount.coerceAtLeast(0)) + " Coin"
 }
 
 private fun formatFacebookVietnameseDate(timestamp: Long): String {

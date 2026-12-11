@@ -114,7 +114,7 @@ object WalletRepository {
 
     fun formatVnd(amount: Long): String {
         val nf = NumberFormat.getInstance(Locale("vi", "VN"))
-        return "${nf.format(amount)}đ"
+        return "${nf.format(amount)} Coin"
     }
 
     fun interestRatePercentForMonths(months: Int): Double = when (months) {
@@ -1038,7 +1038,7 @@ object WalletRepository {
         require(recipient.role != UserRole.GUEST) { "Không thể chuyển tiền cho tài khoản Khách!" }
         require(sender.id.isNotBlank() && recipient.id.isNotBlank()) { "Thông tin tài khoản không hợp lệ!" }
         require(sender.id != recipient.id) { "Bạn không thể tự chuyển tiền cho chính mình!" }
-        require(amountVnd >= 1_000L) { "Số tiền chuyển tối thiểu là 1.000đ!" }
+        require(amountVnd >= 1_000L) { "Số tiền chuyển tối thiểu là 1.000 Coin!" }
 
         val now = System.currentTimeMillis()
         val senderWallet = getWalletOnce(sender.id)
@@ -1098,7 +1098,7 @@ object WalletRepository {
         roundNumber: Int
     ): Result<UserWallet> = runCatching {
         require(user.role != UserRole.GUEST) { "Tài khoản Khách không thể chơi Đỏ Đen!" }
-        require(amountVnd >= 1_000L) { "Mức cược tối thiểu là 1.000đ!" }
+        require(amountVnd >= 1_000L) { "Mức cược tối thiểu là 1.000 Coin!" }
         val now = System.currentTimeMillis()
         val cur = getWalletOnce(user.id)
         if (cur.isMoneyRestricted(now)) {

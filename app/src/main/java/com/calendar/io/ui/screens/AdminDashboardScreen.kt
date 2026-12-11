@@ -1075,7 +1075,7 @@ fun AdminDashboardScreen(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { raw -> amountText = raw.filter { it.isDigit() }.take(10) },
-                        label = { Text("Số tiền (VNĐ)") },
+                        label = { Text("Số tiền (Coin)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1410,7 +1410,7 @@ private fun AdminVoucherTabPane(
                         text = when (voucherType) {
                             "CREDIT_WALLET" -> "Chỉ nhập tại mục riêng \"Nhập Voucher\" (Menu 3 gạch ≡) để cộng thẳng tiền vào ví."
                             "DISCOUNT_PERCENT" -> "Nhập tại bước thanh toán (Tick xanh, Buff, Quảng cáo) để giảm theo % hóa đơn (1–100%)."
-                            else -> "Nhập tại bước thanh toán (Tick xanh, Buff, Quảng cáo) để trừ trực tiếp số tiền VNĐ cụ thể."
+                            else -> "Nhập tại bước thanh toán (Tick xanh, Buff, Quảng cáo) để trừ trực tiếp số tiền Coin cụ thể."
                         },
                         fontSize = 11.5.sp,
                         color = Color(0xFF64748B)
@@ -1421,7 +1421,7 @@ private fun AdminVoucherTabPane(
                             value = valueInput,
                             onValueChange = { raw -> valueInput = raw.filter { it.isDigit() }.take(10) },
                             label = {
-                                Text(if (voucherType == "DISCOUNT_PERCENT") "Phần trăm (%)" else "Số tiền (VNĐ)")
+                                Text(if (voucherType == "DISCOUNT_PERCENT") "Phần trăm (%)" else "Số tiền (Coin)")
                             },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
