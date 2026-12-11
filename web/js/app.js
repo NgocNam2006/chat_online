@@ -1,6 +1,6 @@
-import * as fb from "./firebase-service.js?v=7.3.7";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.7";
-import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.7";
+import * as fb from "./firebase-service.js?v=7.3.8";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.8";
+import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.8";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -758,12 +758,35 @@ function buildNotificationsHtml() {
 }
 
 function buildDonateHtml() {
+  const qrUrl = "https://img.vietqr.io/image/VCB-1070305973-qr_only.png?accountName=HO%20NGOC%20NAM";
   return `
-    <div class="card card-pad" style="text-align:center;padding:28px 18px;">
-      <div style="font-size:46px;">❤️</div>
-      <h2 style="margin:8px 0;font-weight:800;">Ủng hộ phát triển Chat Online</h2>
-      <p style="color:var(--text-muted);font-size:13.5px;margin-bottom:16px;">Cảm ơn bạn đã đồng hành cùng Chat Online tại <strong>hongocnam.id.vn</strong>!</p>
-      ${state.sysConfig.adminZaloPhone ? `<a href="https://zalo.me/${esc(state.sysConfig.adminZaloPhone.replace(/[^0-9]/g, ""))}" target="_blank" class="btn btn-primary" style="text-decoration:none;">Liên hệ Zalo Admin (${esc(state.sysConfig.adminZaloPhone)})</a>` : ""}
+    <div style="background:#ffffff;color:#0f172a;border-radius:26px;padding:22px 20px;box-shadow:0 10px 28px rgba(0,0,0,0.28);max-width:460px;width:100%;margin:6px auto;">
+      <div style="display:flex;align-items:center;gap:14px;margin-bottom:20px;">
+        <img src="assets/ic_vcb.png" alt="Vietcombank" style="width:56px;height:56px;object-fit:contain;border-radius:12px;flex-shrink:0;" />
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:21px;font-weight:800;color:#006838;line-height:1.2;">Vietcombank</div>
+          <div style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+            <strong style="font-size:15px;color:#0f172a;">STK: 1070305973</strong>
+            <button id="donate-copy-stk" title="Sao chép STK" style="border:none;background:transparent;color:#4f46e5;cursor:pointer;padding:2px;display:inline-flex;align-items:center;">
+              <span class="material-symbols-rounded" style="font-size:18px;">content_copy</span>
+            </button>
+          </div>
+          <div style="font-size:13.5px;font-weight:700;color:#64748b;margin-top:2px;">CTK: HO NGOC NAM</div>
+        </div>
+      </div>
+
+      <div style="background:#f1f5f9;border-radius:22px;padding:18px;width:252px;height:252px;margin:0 auto 18px;display:flex;align-items:center;justify-content:center;">
+        <img src="${qrUrl}" alt="VietQR Vietcombank 1070305973" style="width:216px;height:216px;object-fit:contain;border-radius:14px;background:#fff;padding:6px;" />
+      </div>
+
+      <div style="text-align:center;font-size:12.5px;font-weight:600;color:#64748b;margin-bottom:18px;">
+        Quét mã VietQR để tự động điền Ngân hàng &amp; STK
+      </div>
+
+      <button id="donate-transfer-btn" style="width:100%;border:none;border-radius:99px;padding:14px 18px;background:linear-gradient(90deg,#6366f1,#14b8a6);color:#ffffff;font-size:16px;font-weight:800;font-family:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 6px 16px rgba(99,102,241,0.32);">
+        <span class="material-symbols-rounded" style="font-size:21px;">account_balance</span>
+        Chuyển khoản
+      </button>
     </div>`;
 }
 
@@ -1058,6 +1081,15 @@ function wireAllEvents() {
   byId("btn-top-search", () => { state.viewingProfileId = null; state.tab = "feed"; state.searchExpanded = !state.searchExpanded; render(); });
   byId("btn-top-chat", () => { state.viewingProfileId = null; state.tab = "chat"; render(); });
   byId("btn-dismiss-banner", () => { state.dismissedAnnouncement = state.sysConfig.announcement; render(); });
+  byId("donate-copy-stk", () => {
+    navigator.clipboard?.writeText("1070305973").catch(() => {});
+    toast("Đã sao chép STK: 1070305973");
+  });
+  byId("donate-transfer-btn", () => {
+    navigator.clipboard?.writeText("1070305973").catch(() => {});
+    toast("Đã sao chép STK 1070305973! Mở app Ngân hàng để dán.");
+    window.open("https://dl.vietqr.io/pay?app=vcb", "_blank");
+  });
 
   document.querySelectorAll("[data-nav]").forEach((el) => {
     el.onclick = () => { state.viewingProfileId = null; state.showHeaderMenu = false; state.tab = el.dataset.nav; render(); };
