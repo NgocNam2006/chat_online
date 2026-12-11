@@ -22,6 +22,14 @@ import {
 const API_KEY_STORAGE = "chat_online_firebase_apikey";
 const SESSION_STORAGE = "chat_online_user_session";
 
+export const PRICES = {
+  VERIFY_USER: 100000,
+  VERIFY_PAGE: 150000,
+  FOLLOW: 100,
+  LIKE: 50,
+  SHARE: 1
+};
+
 let db = null;
 
 export function getResolvedFirebaseConfig() {
@@ -58,7 +66,6 @@ export function getDb() {
   return db || initFirebase();
 }
 
-// SHA-256 hex lowercase — 100% compatible with Android AppStorage.hashPassword()
 export async function hashPassword(raw) {
   const bytes = new TextEncoder().encode(raw);
   if (window.crypto && window.crypto.subtle) {
@@ -71,66 +78,39 @@ export async function hashPassword(raw) {
 }
 
 function sha256Fallback(ascii) {
-  const rightRotate = (value, amount) => (value >>> amount) | (value << (32 - amount));
-  const mathPow = Math.pow;
-  const maxWord = mathPow(2, 32);
-  let result = "";
-  const words = [];
-  const asciiBitLength = ascii.length * 8;
-  let hash = [];
-  const k = [];
-  let primeCounter = 0;
-  const isComposite = {};
-  for (let candidate = 2; primeCounter < 64; candidate++) {
-    if (!isComposite[candidate]) {
-      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;
-      hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
-      k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
+  const rr = (v, a) => (v >>> a) | (v << (32 - a));
+  const pow = Math.pow, maxW = pow(2, 32);
+  let res = "", words = [], len = ascii.length * 8, hash = [], k = [], pc = 0, comp = {};
+  for (let c = 2; pc < 64; c++) {
+    if (!comp[c]) {
+      for (let i = 0; i < 313; i += c) comp[i] = c;
+      hash[pc] = (pow(c, 0.5) * maxW) | 0;
+      k[pc++] = (pow(c, 1 / 3) * maxW) | 0;
     }
   }
   ascii += "\x80";
   while ((ascii.length % 64) - 56) ascii += "\x00";
-  for (let i = 0; i < ascii.length; i++) {
-    const j = ascii.charCodeAt(i);
-    words[i >> 2] |= j << (((3 - i) % 4) * 8);
-  }
-  words[words.length] = (asciiBitLength / maxWord) | 0;
-  words[words.length] = asciiBitLength;
+  for (let i = 0; i < ascii.length; i++) words[i >> 2] |= ascii.charCodeAt(i) << (((3 - i) % 4) * 8);
+  words[words.length] = (len / maxW) | 0;
+  words[words.length] = len;
   for (let j = 0; j < words.length; ) {
-    const w = words.slice(j, (j += 16));
-    const oldHash = hash;
+    const w = words.slice(j, (j += 16)), oh = hash;
     hash = hash.slice(0, 8);
     for (let i = 0; i < 64; i++) {
-      const w15 = w[i - 15], w2 = w[i - 2];
-      const a = hash[0], e = hash[4];
-      const temp1 =
-        hash[7] +
-        (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
-        ((e & hash[5]) ^ (~e & hash[6])) +
-        k[i] +
-        (w[i] =
-          i < 16
-            ? w[i]
-            : (w[i - 16] +
-                (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
-                w[i - 7] +
-                (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) |
-              0);
-      const temp2 =
-        (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
-        ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
-      hash = [(temp1 + temp2) | 0].concat(hash);
-      hash[4] = (hash[4] + temp1) | 0;
+      const w15 = w[i - 15], w2 = w[i - 2], a = hash[0], e = hash[4];
+      const t1 = hash[7] + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & hash[5]) ^ (~e & hash[6])) + k[i] +
+        (w[i] = i < 16 ? w[i] : (w[i - 16] + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))) | 0);
+      const t2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+      hash = [(t1 + t2) | 0].concat(hash);
+      hash[4] = (hash[4] + t1) | 0;
     }
-    for (let i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0;
+    for (let i = 0; i < 8; i++) hash[i] = (hash[i] + oh[i]) | 0;
   }
-  for (let i = 0; i < 8; i++) {
-    for (let j = 3; j + 1; j--) {
-      const b = (hash[i] >> (j * 8)) & 255;
-      result += (b < 16 ? "0" : "") + b.toString(16);
-    }
+  for (let i = 0; i < 8; i++) for (let j = 3; j + 1; j--) {
+    const b = (hash[i] >> (j * 8)) & 255;
+    res += (b < 16 ? "0" : "") + b.toString(16);
   }
-  return result;
+  return res;
 }
 
 export function uuid() {
@@ -145,9 +125,7 @@ export function getSavedSession() {
   try {
     const raw = localStorage.getItem(SESSION_STORAGE);
     return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 export function setSavedSession(user) {
@@ -185,8 +163,28 @@ export function parseUser(docSnap) {
   };
 }
 
+export function parseWallet(id, d = {}) {
+  const debtVnd = Number(d.debtVnd || 0);
+  const debtDueAt = Number(d.debtDueAt || 0);
+  const badDebtFlag = Boolean(d.badDebtFlag);
+  const isOverdueBadDebt = debtVnd > 0 && (badDebtFlag || (debtDueAt > 0 && Date.now() > debtDueAt + 86400000));
+  return {
+    userId: id,
+    balanceVnd: Number(d.balanceVnd || 0),
+    debtVnd,
+    debtDueAt,
+    debtMonthsTotal: Number(d.debtMonthsTotal || 0),
+    debtMonthsRemaining: Number(d.debtMonthsRemaining || 0),
+    debtMonthlyDueVnd: Number(d.debtMonthlyDueVnd || 0),
+    debtInterestRatePercent: Number(d.debtInterestRatePercent || 0),
+    badDebtFlag,
+    isOverdueBadDebt,
+    updatedAt: Number(d.updatedAt || 0)
+  };
+}
+
 // ============================================================================
-// AUTHENTICATION
+// AUTH
 // ============================================================================
 
 export async function loginOnline(identifier, password) {
@@ -217,13 +215,12 @@ export async function registerOnline(username, displayName, email, password) {
   const cleanUser = username.trim().toLowerCase().replace(/[^a-z0-9._]/g, "");
   const cleanName = displayName.trim();
   const cleanEmail = email.trim().toLowerCase();
-  if (cleanUser.length < 3) throw new Error("Tên đăng nhập tối thiểu 3 ký tự (chữ thường, số, ., _)");
+  if (cleanUser.length < 3) throw new Error("Tên đăng nhập tối thiểu 3 ký tự");
   if (cleanName.length < 2) throw new Error("Tên hiển thị tối thiểu 2 ký tự");
   if (password.length < 6) throw new Error("Mật khẩu tối thiểu 6 ký tự");
 
   const existing = await getDocs(query(collection(firestore, "users"), where("username", "==", cleanUser), limit(1)));
   if (!existing.empty) throw new Error("Tên đăng nhập đã tồn tại!");
-
   if (cleanEmail) {
     const exEmail = await getDocs(query(collection(firestore, "users"), where("email", "==", cleanEmail), limit(1)));
     if (!exEmail.empty) throw new Error("Email này đã được sử dụng!");
@@ -233,33 +230,13 @@ export async function registerOnline(username, displayName, email, password) {
   const role = allCheck.empty ? "ADMIN" : "USER";
   const newId = uuid();
   const now = Date.now();
-  const hashed = await hashPassword(password);
-
   const payload = {
-    username: cleanUser,
-    passwordHash: hashed,
-    displayName: cleanName,
-    email: cleanEmail,
-    avatarUrl: "😀",
-    coverUrl: "",
-    thoughtNote: "",
-    bio: "",
-    currentCity: "",
-    hometown: "",
-    relationshipStatus: "",
-    education: "",
-    gender: "Chưa cập nhật",
-    birthday: "",
-    socialLinks: [],
-    friendIds: [],
-    followerIds: [],
-    boostedFollowers: 0,
-    blockedIds: [],
-    role,
-    isBanned: false,
-    isChatBanned: false,
-    lastActive: now,
-    createdAt: now
+    username: cleanUser, passwordHash: await hashPassword(password), displayName: cleanName,
+    email: cleanEmail, avatarUrl: "😀", coverUrl: "", thoughtNote: "", bio: "",
+    currentCity: "", hometown: "", relationshipStatus: "", education: "",
+    gender: "Chưa cập nhật", birthday: "", socialLinks: [], friendIds: [],
+    followerIds: [], boostedFollowers: 0, blockedIds: [], role,
+    isBanned: false, isChatBanned: false, lastActive: now, createdAt: now
   };
   await setDoc(doc(firestore, "users", newId), payload);
   const account = { id: newId, ...payload };
@@ -277,25 +254,10 @@ export async function loginAsGuestOnline() {
   const guestId = "guest_" + uuid();
   const now = Date.now();
   const payload = {
-    username: `khach_${suffix}`,
-    passwordHash: "",
-    displayName: `Khách #${suffix}`,
-    avatarUrl: "🧭",
-    coverUrl: "",
-    thoughtNote: "",
-    bio: "",
-    gender: "Chưa cập nhật",
-    birthday: "",
-    socialLinks: [],
-    friendIds: [],
-    followerIds: [],
-    boostedFollowers: 0,
-    blockedIds: [],
-    role: "GUEST",
-    isBanned: false,
-    isChatBanned: false,
-    lastActive: now,
-    createdAt: now
+    username: `khach_${suffix}`, passwordHash: "", displayName: `Khách #${suffix}`,
+    avatarUrl: "🧭", coverUrl: "", thoughtNote: "", bio: "", gender: "Chưa cập nhật",
+    birthday: "", socialLinks: [], friendIds: [], followerIds: [], boostedFollowers: 0,
+    blockedIds: [], role: "GUEST", isBanned: false, isChatBanned: false, lastActive: now, createdAt: now
   };
   await setDoc(doc(firestore, "users", guestId), payload);
   const account = { id: guestId, ...payload };
@@ -307,12 +269,12 @@ export async function deleteGuestAccountComplete(userId) {
   if (!userId) return;
   const firestore = getDb();
   if (!firestore) return;
-  const tryDel = (ref) => deleteDoc(ref).catch(() => {});
+  const del = (r) => deleteDoc(r).catch(() => {});
   await Promise.all([
-    tryDel(doc(firestore, "users", userId)),
-    tryDel(doc(firestore, "user_social_meta", userId)),
-    tryDel(doc(firestore, "user_security", userId)),
-    tryDel(doc(firestore, "user_wallets", userId))
+    del(doc(firestore, "users", userId)),
+    del(doc(firestore, "user_social_meta", userId)),
+    del(doc(firestore, "user_security", userId)),
+    del(doc(firestore, "user_wallets", userId))
   ]);
   try {
     const out = await getDocs(query(collection(firestore, "friend_requests"), where("fromUserId", "==", userId)));
@@ -330,7 +292,7 @@ export async function updateHeartbeat(userId) {
 }
 
 // ============================================================================
-// REAL-TIME SUBSCRIPTIONS
+// REAL-TIME SUBSCRIPTIONS (100% Android Schema Parity)
 // ============================================================================
 
 export function subscribeSystemConfig(cb) {
@@ -339,7 +301,7 @@ export function subscribeSystemConfig(cb) {
     cb({
       announcement: d.announcement || "",
       maintenanceEnabled: Boolean(d.maintenanceEnabled),
-      maintenanceMessage: d.maintenanceMessage || "Hệ thống đang bảo trì. Vui lòng quay lại sau!",
+      maintenanceMessage: d.maintenanceMessage || "Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau!",
       guestLoginEnabled: d.guestLoginEnabled !== false,
       adminZaloPhone: d.adminZaloPhone || ""
     });
@@ -347,9 +309,7 @@ export function subscribeSystemConfig(cb) {
 }
 
 export function subscribeAllUsers(cb) {
-  return onSnapshot(collection(getDb(), "users"), (snap) => {
-    cb(snap.docs.map(parseUser));
-  });
+  return onSnapshot(collection(getDb(), "users"), (snap) => cb(snap.docs.map(parseUser)));
 }
 
 export function subscribeUserMeta(cb) {
@@ -360,11 +320,75 @@ export function subscribeUserMeta(cb) {
   });
 }
 
+export function subscribeUserSecurity(userId, cb) {
+  return onSnapshot(doc(getDb(), "user_security", userId), (snap) => {
+    const d = snap.exists() ? snap.data() : {};
+    cb({
+      userId,
+      email: d.email || "",
+      emailVerified: Boolean(d.emailVerified),
+      twoFactorEnabled: Boolean(d.twoFactorEnabled),
+      authenticatorEnabled: Boolean(d.authenticatorEnabled),
+      savedLoginEnabled: d.savedLoginEnabled !== false
+    });
+  });
+}
+
+export function subscribeAllWallets(cb) {
+  return onSnapshot(collection(getDb(), "user_wallets"), (snap) => {
+    const map = {};
+    snap.docs.forEach((d) => { map[d.id] = parseWallet(d.id, d.data()); });
+    cb(map);
+  });
+}
+
+export function subscribeWallet(userId, cb) {
+  return onSnapshot(doc(getDb(), "user_wallets", userId), (snap) => {
+    cb(parseWallet(userId, snap.exists() ? snap.data() : {}));
+  });
+}
+
+export function subscribeWalletTransactions(userId, cb) {
+  const q = query(collection(getDb(), "wallet_transactions"), where("userId", "==", userId));
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
+  });
+}
+
+export function subscribeWalletOrders(userId, cb) {
+  const q = query(collection(getDb(), "wallet_orders"), where("userId", "==", userId));
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
+  });
+}
+
+export function subscribeVouchers(cb) {
+  return onSnapshot(collection(getDb(), "vouchers"), (snap) => {
+    cb(snap.docs.map((d) => ({ code: d.id, ...d.data() })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+  });
+}
+
+export function subscribeContentReports(cb) {
+  return onSnapshot(collection(getDb(), "content_reports"), (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+  });
+}
+
+export function subscribeVerificationRequests(cb) {
+  return onSnapshot(collection(getDb(), "verification_requests"), (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
+  });
+}
+
+export function subscribeBuffRequests(cb) {
+  return onSnapshot(collection(getDb(), "buff_requests"), (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
+  });
+}
+
 export function subscribeSocialPosts(cb) {
   const q = query(collection(getDb(), "social_posts"), orderBy("timestamp", "desc"), limit(120));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+  return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
 }
 
 export function subscribePostExtras(cb) {
@@ -379,51 +403,29 @@ export function subscribeStories(cb) {
   const q = query(collection(getDb(), "stories"), orderBy("createdAt", "desc"), limit(40));
   return onSnapshot(q, (snap) => {
     const now = Date.now();
-    cb(
-      snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .filter((s) => !s.expiresAt || s.expiresAt > now)
-    );
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((s) => !s.expiresAt || s.expiresAt > now));
   });
 }
 
 export function subscribeGlobalChat(cb) {
   const q = query(collection(getDb(), "global_chat"), orderBy("timestamp", "asc"), limit(150));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+  return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
 }
 
-export function buildPrivateRoomId(a, b) {
-  return [a, b].sort().join("_");
-}
+export function buildPrivateRoomId(a, b) { return [a, b].sort().join("_"); }
 
 export function subscribePrivateChat(roomId, cb) {
-  const q = query(
-    collection(getDb(), "private_chats", roomId, "messages"),
-    orderBy("timestamp", "asc"),
-    limit(150)
-  );
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+  const q = query(collection(getDb(), "private_chats", roomId, "messages"), orderBy("timestamp", "asc"), limit(150));
+  return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
 }
 
 export function subscribeNotifications(userId, cb) {
-  const q = query(
-    collection(getDb(), "users", userId, "notifications"),
-    orderBy("timestamp", "desc"),
-    limit(60)
-  );
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+  const q = query(collection(getDb(), "users", userId, "notifications"), orderBy("timestamp", "desc"), limit(60));
+  return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
 }
 
 export function subscribeFriendRequests(cb) {
-  return onSnapshot(collection(getDb(), "friend_requests"), (snap) => {
-    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+  return onSnapshot(collection(getDb(), "friend_requests"), (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
 }
 
 export function subscribeFanpages(cb) {
@@ -439,40 +441,15 @@ export function subscribeFanpagePosts(pageId, cb) {
   });
 }
 
-export function subscribeWallet(userId, cb) {
-  return onSnapshot(doc(getDb(), "user_wallets", userId), (snap) => {
-    const d = snap.exists() ? snap.data() : {};
-    cb({
-      userId,
-      balance: Number(d.balance || 0),
-      debtAmount: Number(d.debtAmount || 0),
-      isBadDebt: Boolean(d.isBadDebt)
-    });
-  });
-}
-
-export function subscribeWalletTransactions(userId, cb) {
-  const q = query(collection(getDb(), "wallet_transactions"), where("userId", "==", userId));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
-  });
-}
-
 // ============================================================================
-// MUTATIONS
+// SOCIAL & CHAT MUTATIONS
 // ============================================================================
 
 export async function pushNotification(targetUserId, type, actor, targetId, previewText) {
   if (!targetUserId || targetUserId === actor.id) return;
   await setDoc(doc(getDb(), "users", targetUserId, "notifications", uuid()), {
-    type,
-    actorId: actor.id,
-    actorName: actor.displayName,
-    actorAvatar: actor.avatarUrl || "😀",
-    targetId,
-    previewText,
-    isRead: false,
-    timestamp: Date.now()
+    type, actorId: actor.id, actorName: actor.displayName, actorAvatar: actor.avatarUrl || "😀",
+    targetId, previewText, isRead: false, timestamp: Date.now()
   }).catch(() => {});
 }
 
@@ -480,16 +457,8 @@ export async function createPost(user, content, imageUrl = "") {
   if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
   const id = uuid();
   await setDoc(doc(getDb(), "social_posts", id), {
-    authorId: user.id,
-    authorName: user.displayName,
-    authorAvatar: user.avatarUrl || "😀",
-    content: content.trim(),
-    imageUrl,
-    likedBy: [],
-    boostedLikes: 0,
-    commentCount: 0,
-    shareCount: 0,
-    timestamp: Date.now()
+    authorId: user.id, authorName: user.displayName, authorAvatar: user.avatarUrl || "😀",
+    content: content.trim(), imageUrl, likedBy: [], boostedLikes: 0, commentCount: 0, shareCount: 0, timestamp: Date.now()
   });
   return id;
 }
@@ -503,33 +472,21 @@ export async function toggleLikePost(post, user) {
   if (!liked) await pushNotification(post.authorId, "LIKE", user, post.id, "đã thích bài viết của bạn");
 }
 
-export async function deletePost(postId) {
-  await deleteDoc(doc(getDb(), "social_posts", postId));
-}
+export async function deletePost(postId) { await deleteDoc(doc(getDb(), "social_posts", postId)); }
 
 export async function sharePost(post, user) {
   if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
-  const newId = uuid();
-  await setDoc(doc(getDb(), "social_posts", newId), {
-    authorId: user.id,
-    authorName: user.displayName,
-    authorAvatar: user.avatarUrl || "😀",
+  await setDoc(doc(getDb(), "social_posts", uuid()), {
+    authorId: user.id, authorName: user.displayName, authorAvatar: user.avatarUrl || "😀",
     content: `🔁 Chia sẻ bài viết của ${post.authorName}:\n${post.content || ""}`,
-    imageUrl: post.imageUrl || "",
-    likedBy: [],
-    boostedLikes: 0,
-    commentCount: 0,
-    shareCount: 0,
-    timestamp: Date.now()
+    imageUrl: post.imageUrl || "", likedBy: [], boostedLikes: 0, commentCount: 0, shareCount: 0, timestamp: Date.now()
   });
   await updateDoc(doc(getDb(), "social_posts", post.id), { shareCount: increment(1) });
   await pushNotification(post.authorId, "SHARE", user, post.id, "đã chia sẻ bài viết của bạn");
 }
 
 export async function fetchPostComments(postId) {
-  const snap = await getDocs(
-    query(collection(getDb(), "social_posts", postId, "comments"), orderBy("timestamp", "asc"))
-  );
+  const snap = await getDocs(query(collection(getDb(), "social_posts", postId, "comments"), orderBy("timestamp", "asc")));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
@@ -537,14 +494,9 @@ export async function addPostComment(post, user, content) {
   if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
   const text = content.trim();
   if (!text) return;
-  const cid = uuid();
-  await setDoc(doc(getDb(), "social_posts", post.id, "comments", cid), {
-    postId: post.id,
-    authorId: user.id,
-    authorName: user.displayName,
-    authorAvatar: user.avatarUrl || "😀",
-    content: text,
-    timestamp: Date.now()
+  await setDoc(doc(getDb(), "social_posts", post.id, "comments", uuid()), {
+    postId: post.id, authorId: user.id, authorName: user.displayName, authorAvatar: user.avatarUrl || "😀",
+    content: text, timestamp: Date.now()
   });
   await updateDoc(doc(getDb(), "social_posts", post.id), { commentCount: increment(1) });
   await pushNotification(post.authorId, "COMMENT", user, post.id, `đã bình luận: "${text.slice(0, 50)}"`);
@@ -554,32 +506,18 @@ export async function createStory(user, textContent, imageUrl = "", bgColorHex =
   if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
   const now = Date.now();
   await addDoc(collection(getDb(), "stories"), {
-    authorId: user.id,
-    authorName: user.displayName,
-    authorAvatar: user.avatarUrl || "😀",
-    textContent: textContent.trim(),
-    imageUrl,
-    bgColorHex,
-    viewerIds: [user.id],
-    createdAt: now,
-    expiresAt: now + 24 * 60 * 60 * 1000
+    authorId: user.id, authorName: user.displayName, authorAvatar: user.avatarUrl || "😀",
+    textContent: textContent.trim(), imageUrl, bgColorHex, viewerIds: [user.id],
+    createdAt: now, expiresAt: now + 86400000
   });
 }
 
 export async function sendGlobalMessage(user, content, imageUrl = "") {
   if (user.isChatBanned && user.role !== "ADMIN") throw new Error("Bạn đã bị cấm chat!");
   await setDoc(doc(getDb(), "global_chat", uuid()), {
-    senderId: user.id,
-    senderName: user.displayName,
-    senderAvatar: user.avatarUrl || "😀",
-    senderRole: user.role || "USER",
-    content: content.trim(),
-    imageUrl,
-    reactions: {},
-    pollQuestion: "",
-    pollOptions: [],
-    timestamp: Date.now(),
-    isPinned: false
+    senderId: user.id, senderName: user.displayName, senderAvatar: user.avatarUrl || "😀",
+    senderRole: user.role || "USER", content: content.trim(), imageUrl, reactions: {},
+    pollQuestion: "", pollOptions: [], timestamp: Date.now(), isPinned: false
   });
 }
 
@@ -587,15 +525,8 @@ export async function sendPrivateMessage(sender, receiver, content, imageUrl = "
   if (sender.isChatBanned && sender.role !== "ADMIN") throw new Error("Bạn đã bị cấm chat!");
   const roomId = buildPrivateRoomId(sender.id, receiver.id);
   await setDoc(doc(getDb(), "private_chats", roomId, "messages", uuid()), {
-    senderId: sender.id,
-    senderName: sender.displayName,
-    receiverId: receiver.id,
-    content: content.trim(),
-    imageUrl,
-    reactions: {},
-    pollQuestion: "",
-    pollOptions: [],
-    timestamp: Date.now()
+    senderId: sender.id, senderName: sender.displayName, receiverId: receiver.id,
+    content: content.trim(), imageUrl, reactions: {}, pollQuestion: "", pollOptions: [], timestamp: Date.now()
   });
   await pushNotification(receiver.id, "MESSAGE", sender, sender.id, content.trim() || "📷 Hình ảnh");
 }
@@ -611,14 +542,9 @@ export async function toggleFollowUser(actor, targetUser) {
 }
 
 export async function sendFriendRequest(actor, targetUserId) {
-  const reqId = `${actor.id}_${targetUserId}`;
-  await setDoc(doc(getDb(), "friend_requests", reqId), {
-    fromUserId: actor.id,
-    fromUserName: actor.displayName,
-    fromUserAvatar: actor.avatarUrl || "😀",
-    toUserId: targetUserId,
-    status: "PENDING",
-    timestamp: Date.now()
+  await setDoc(doc(getDb(), "friend_requests", `${actor.id}_${targetUserId}`), {
+    fromUserId: actor.id, fromUserName: actor.displayName, fromUserAvatar: actor.avatarUrl || "😀",
+    toUserId: targetUserId, status: "PENDING", timestamp: Date.now()
   });
 }
 
@@ -629,9 +555,7 @@ export async function acceptFriendRequest(req, myUser) {
   await pushNotification(req.fromUserId, "FRIEND_ACCEPT", myUser, myUser.id, "đã chấp nhận lời mời kết bạn");
 }
 
-export async function declineFriendRequest(reqId) {
-  await deleteDoc(doc(getDb(), "friend_requests", reqId));
-}
+export async function declineFriendRequest(reqId) { await deleteDoc(doc(getDb(), "friend_requests", reqId)); }
 
 export async function updateProfile(user, fields) {
   if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
@@ -639,41 +563,27 @@ export async function updateProfile(user, fields) {
 }
 
 export async function updateProfileModes(userId, { isProfileLocked, isProfessionalMode, professionalCategory }) {
-  await setDoc(
-    doc(getDb(), "user_social_meta", userId),
-    {
-      isProfileLocked: Boolean(isProfileLocked),
-      isProfessionalMode: Boolean(isProfessionalMode),
-      professionalCategory: professionalCategory || "Người sáng tạo nội dung số"
-    },
-    { merge: true }
-  );
+  await setDoc(doc(getDb(), "user_social_meta", userId), {
+    isProfileLocked: Boolean(isProfileLocked),
+    isProfessionalMode: Boolean(isProfessionalMode),
+    professionalCategory: professionalCategory || "Người sáng tạo nội dung số"
+  }, { merge: true });
 }
 
 export async function changePassword(userId, oldPass, newPass) {
   if (newPass.length < 6) throw new Error("Mật khẩu mới tối thiểu 6 ký tự");
   const snap = await getDoc(doc(getDb(), "users", userId));
   if (!snap.exists()) throw new Error("Không tìm thấy tài khoản");
-  const oldHash = await hashPassword(oldPass);
-  if (snap.data().passwordHash !== oldHash) throw new Error("Mật khẩu hiện tại không đúng!");
-  const newHash = await hashPassword(newPass);
-  await updateDoc(doc(getDb(), "users", userId), { passwordHash: newHash });
+  if (snap.data().passwordHash !== (await hashPassword(oldPass))) throw new Error("Mật khẩu hiện tại không đúng!");
+  await updateDoc(doc(getDb(), "users", userId), { passwordHash: await hashPassword(newPass) });
 }
 
 export async function createFanpage(user, name, category, bio) {
   if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
   const ref = await addDoc(collection(getDb(), "fanpages"), {
-    name: name.trim(),
-    category: category.trim() || "Cộng đồng",
-    bio: bio.trim(),
-    avatarUrl: "🚩",
-    coverUrl: "",
-    creatorId: user.id,
-    creatorName: user.displayName,
-    followerIds: [user.id],
-    boostedFollowers: 0,
-    isVerified: false,
-    createdAt: Date.now()
+    name: name.trim(), category: category.trim() || "Cộng đồng", bio: bio.trim(),
+    avatarUrl: "🚩", coverUrl: "", creatorId: user.id, creatorName: user.displayName,
+    followerIds: [user.id], boostedFollowers: 0, isVerified: false, createdAt: Date.now()
   });
   return ref.id;
 }
@@ -689,18 +599,9 @@ export async function toggleFollowPage(page, user) {
 
 export async function createFanpagePost(page, user, content, imageUrl = "") {
   await addDoc(collection(getDb(), "fanpage_posts"), {
-    pageId: page.id,
-    pageName: page.name,
-    pageAvatar: page.avatarUrl || "🚩",
-    authorId: user.id,
-    content: content.trim(),
-    imageUrl,
-    extraImages: [],
-    likedBy: [],
-    boostedLikes: 0,
-    commentCount: 0,
-    shareCount: 0,
-    timestamp: Date.now()
+    pageId: page.id, pageName: page.name, pageAvatar: page.avatarUrl || "🚩",
+    authorId: user.id, content: content.trim(), imageUrl, extraImages: [],
+    likedBy: [], boostedLikes: 0, commentCount: 0, shareCount: 0, timestamp: Date.now()
   });
 }
 
@@ -712,61 +613,157 @@ export async function toggleLikeFanpagePost(post, user) {
   });
 }
 
+// ============================================================================
+// WALLET, VOUCHERS, TICK XANH & BUFF (100% Android Field Parity)
+// ============================================================================
+
+async function recordTx(userId, type, amountVnd, balanceAfterVnd, debtAfterVnd, title, note = "", actorName = "") {
+  await addDoc(collection(getDb(), "wallet_transactions"), {
+    userId, type, amountVnd, balanceAfterVnd, debtAfterVnd, title, note, actorName, timestamp: Date.now()
+  });
+}
+
+async function recordOrder(user, orderType, targetId, targetName, serviceDetail, quantity, amountVnd, status = "COMPLETED") {
+  await addDoc(collection(getDb(), "wallet_orders"), {
+    userId: user.id, userName: user.displayName, orderType, targetId, targetName,
+    serviceDetail, quantity, amountVnd, paymentMode: "BALANCE", status, timestamp: Date.now()
+  });
+}
+
+export async function previewDiscountVoucher(userId, rawCode, originalAmountVnd) {
+  const code = (rawCode || "").trim().toUpperCase();
+  if (!code) throw new Error("Nhập mã Voucher");
+  const snap = await getDoc(doc(getDb(), "vouchers", code));
+  if (!snap.exists()) throw new Error("Mã Voucher không tồn tại!");
+  const v = snap.data();
+  if (v.isActive === false) throw new Error("Mã Voucher đã bị tắt!");
+  if (v.type === "CREDIT_WALLET") throw new Error("Voucher cộng tiền phải nhập ở mục Nhập Voucher!");
+  const used = Array.isArray(v.usedByUserIds) ? v.usedByUserIds : [];
+  if (used.includes(userId)) throw new Error("Bạn đã dùng mã Voucher này rồi!");
+  if (v.maxUses > 0 && used.length >= v.maxUses) throw new Error("Mã Voucher đã hết lượt!");
+  const discount = v.type === "DISCOUNT_PERCENT"
+    ? Math.round((originalAmountVnd * Math.min(100, Number(v.value || 0))) / 100)
+    : Math.min(originalAmountVnd, Number(v.value || 0));
+  return { code, discount, finalAmount: Math.max(0, originalAmountVnd - discount) };
+}
+
 export async function redeemCreditVoucher(user, rawCode) {
   if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
-  const code = rawCode.trim().toUpperCase();
+  const code = (rawCode || "").trim().toUpperCase();
   if (!code) throw new Error("Vui lòng nhập mã Voucher");
   const vRef = doc(getDb(), "vouchers", code);
   const vSnap = await getDoc(vRef);
   if (!vSnap.exists()) throw new Error("Mã Voucher không tồn tại!");
   const v = vSnap.data();
   if (v.isActive === false) throw new Error("Mã Voucher đã bị tắt!");
-  if (v.type !== "CREDIT_WALLET") throw new Error("Voucher này là mã giảm giá khi thanh toán, không phải mã cộng tiền!");
-  const usedBy = Array.isArray(v.usedBy) ? v.usedBy : [];
-  if (usedBy.includes(user.id)) throw new Error("Bạn đã sử dụng mã Voucher này rồi!");
-  if (v.maxUses > 0 && usedBy.length >= v.maxUses) throw new Error("Mã Voucher đã hết lượt sử dụng!");
+  if (v.type !== "CREDIT_WALLET") throw new Error("Voucher này là mã giảm giá khi thanh toán, không phải cộng tiền ví!");
+  const used = Array.isArray(v.usedByUserIds) ? v.usedByUserIds : [];
+  if (used.includes(user.id)) throw new Error("Bạn đã sử dụng mã Voucher này rồi!");
+  if (v.maxUses > 0 && used.length >= v.maxUses) throw new Error("Mã Voucher đã hết lượt sử dụng!");
 
   const amount = Number(v.value || 0);
   const wRef = doc(getDb(), "user_wallets", user.id);
   const wSnap = await getDoc(wRef);
-  const curBal = wSnap.exists() ? Number(wSnap.data().balance || 0) : 0;
-  const newBal = curBal + amount;
+  const w = parseWallet(user.id, wSnap.exists() ? wSnap.data() : {});
+  const newBal = w.balanceVnd + amount;
 
-  await setDoc(wRef, { userId: user.id, balance: newBal, updatedAt: Date.now() }, { merge: true });
-  await updateDoc(vRef, { usedBy: arrayUnion(user.id) });
-  await addDoc(collection(getDb(), "wallet_transactions"), {
-    userId: user.id,
-    type: "TOPUP",
-    amount,
-    description: `Nhập Voucher cộng tiền ${code}`,
-    balanceAfter: newBal,
-    timestamp: Date.now()
-  });
+  await setDoc(wRef, { userId: user.id, balanceVnd: newBal, updatedAt: Date.now() }, { merge: true });
+  await updateDoc(vRef, { usedByUserIds: arrayUnion(user.id) });
+  await recordTx(user.id, "CREDIT", amount, newBal, w.debtVnd, `Nhập Voucher ${code}`, v.description || "Cộng tiền vào ví", user.displayName);
   return amount;
 }
 
-export async function purchaseTickXanhInstant(user, price = 50000) {
+export async function purchaseTickXanhInstant(user, targetType, targetId, targetName, voucherCode = "") {
   if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
-  const metaSnap = await getDoc(doc(getDb(), "user_social_meta", user.id));
-  if (metaSnap.exists() && metaSnap.data().isVerified) {
-    throw new Error("Tài khoản của bạn đã có Tick xanh rồi!");
+  if (targetType === "PAGE") {
+    const pSnap = await getDoc(doc(getDb(), "fanpages", targetId));
+    if (pSnap.exists() && pSnap.data().isVerified) throw new Error("Trang này đã có Tick xanh rồi!");
+  } else {
+    const mSnap = await getDoc(doc(getDb(), "user_social_meta", targetId));
+    if (mSnap.exists() && mSnap.data().isVerified) throw new Error("Tài khoản này đã có Tick xanh rồi!");
   }
-  const wRef = doc(getDb(), "user_wallets", user.id);
-  const wSnap = await getDoc(wRef);
-  const curBal = wSnap.exists() ? Number(wSnap.data().balance || 0) : 0;
-  if (curBal < price) throw new Error(`Số dư ví không đủ! Cần ${price.toLocaleString("vi-VN")}đ (hiện có ${curBal.toLocaleString("vi-VN")}đ).`);
 
-  const newBal = curBal - price;
-  await setDoc(wRef, { userId: user.id, balance: newBal, updatedAt: Date.now() }, { merge: true });
-  await setDoc(doc(getDb(), "user_social_meta", user.id), { isVerified: true }, { merge: true });
-  await addDoc(collection(getDb(), "wallet_transactions"), {
-    userId: user.id,
-    type: "PURCHASE",
-    amount: -price,
-    description: "Mua Tick xanh cá nhân (kích hoạt ngay)",
-    balanceAfter: newBal,
-    timestamp: Date.now()
-  });
+  const basePrice = targetType === "PAGE" ? PRICES.VERIFY_PAGE : PRICES.VERIFY_USER;
+  let finalPrice = basePrice, note = "Cấp Tick xanh trực tiếp sau thanh toán";
+  let appliedCode = "";
+  if (voucherCode.trim()) {
+    const prev = await previewDiscountVoucher(user.id, voucherCode, basePrice);
+    finalPrice = prev.finalAmount;
+    appliedCode = prev.code;
+    note = `Voucher ${prev.code} (-${prev.discount.toLocaleString("vi-VN")}đ)`;
+  }
+
+  const wRef = doc(getDb(), "user_wallets", user.id);
+  const w = parseWallet(user.id, (await getDoc(wRef)).data() || {});
+  if (w.isOverdueBadDebt) throw new Error("Tài khoản đang có nợ xấu quá hạn. Vui lòng thanh toán nợ trước!");
+  if (w.balanceVnd < finalPrice) throw new Error(`Số dư ví không đủ! Cần ${finalPrice.toLocaleString("vi-VN")}đ`);
+
+  const newBal = w.balanceVnd - finalPrice;
+  await setDoc(wRef, { userId: user.id, balanceVnd: newBal, updatedAt: Date.now() }, { merge: true });
+  if (appliedCode) await updateDoc(doc(getDb(), "vouchers", appliedCode), { usedByUserIds: arrayUnion(user.id) });
+
+  if (targetType === "PAGE") {
+    await updateDoc(doc(getDb(), "fanpages", targetId), { isVerified: true });
+  } else {
+    await setDoc(doc(getDb(), "user_social_meta", targetId), { isVerified: true }, { merge: true });
+  }
+  await recordTx(user.id, "DEBIT", finalPrice, newBal, w.debtVnd, `Mua & kích hoạt Tick xanh (${targetType === "PAGE" ? "Trang" : "tài khoản"} ${targetName})`, note, user.displayName);
+  await recordOrder(user, targetType === "PAGE" ? "VERIFY_PAGE" : "VERIFY_USER", targetId, targetName, "Cấp Tick xanh ngay", 1, finalPrice);
+}
+
+export async function purchaseBuffService(user, targetScope, metric, targetId, targetName, quantity, voucherCode = "") {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  const qty = Math.max(1, Number(quantity || 0));
+  const unitPrice = metric === "FOLLOW" ? PRICES.FOLLOW : metric === "LIKE" ? PRICES.LIKE : PRICES.SHARE;
+  const basePrice = qty * unitPrice;
+  let finalPrice = basePrice, note = `Mục tiêu: ${targetName}`, appliedCode = "";
+
+  if (voucherCode.trim()) {
+    const prev = await previewDiscountVoucher(user.id, voucherCode, basePrice);
+    finalPrice = prev.finalAmount;
+    appliedCode = prev.code;
+    note = `Mục tiêu: ${targetName} • Voucher ${prev.code} (-${prev.discount.toLocaleString("vi-VN")}đ)`;
+  }
+
+  const wRef = doc(getDb(), "user_wallets", user.id);
+  const w = parseWallet(user.id, (await getDoc(wRef)).data() || {});
+  if (w.isOverdueBadDebt) throw new Error("Tài khoản đang có nợ xấu quá hạn!");
+  if (w.balanceVnd < finalPrice) throw new Error(`Số dư ví không đủ! Cần ${finalPrice.toLocaleString("vi-VN")}đ`);
+
+  const newBal = w.balanceVnd - finalPrice;
+  await setDoc(wRef, { userId: user.id, balanceVnd: newBal, updatedAt: Date.now() }, { merge: true });
+  if (appliedCode) await updateDoc(doc(getDb(), "vouchers", appliedCode), { usedByUserIds: arrayUnion(user.id) });
+
+  if (targetScope === "USER") {
+    if (metric === "FOLLOW") await updateDoc(doc(getDb(), "users", targetId), { boostedFollowers: increment(qty) });
+    else if (metric === "LIKE") await updateDoc(doc(getDb(), "social_posts", targetId), { boostedLikes: increment(qty) });
+    else await updateDoc(doc(getDb(), "social_posts", targetId), { shareCount: increment(qty) });
+  } else {
+    if (metric === "FOLLOW") await updateDoc(doc(getDb(), "fanpages", targetId), { boostedFollowers: increment(qty) });
+    else if (metric === "LIKE") await updateDoc(doc(getDb(), "fanpage_posts", targetId), { boostedLikes: increment(qty) });
+    else await updateDoc(doc(getDb(), "fanpage_posts", targetId), { shareCount: increment(qty) });
+  }
+
+  const label = metric === "FOLLOW" ? "Follow" : metric === "LIKE" ? "Like" : "Share";
+  await recordTx(user.id, "DEBIT", finalPrice, newBal, w.debtVnd, `Mua Buff +${qty} ${label} (${targetName})`, note, user.displayName);
+  await recordOrder(user, targetScope === "PAGE" ? "BUFF_PAGE" : "BUFF_USER", targetId, targetName, `+${qty} ${label}`, qty, finalPrice);
+}
+
+export async function repayDebtFromBalance(user, payAmountVnd) {
+  const wRef = doc(getDb(), "user_wallets", user.id);
+  const w = parseWallet(user.id, (await getDoc(wRef)).data() || {});
+  if (w.debtVnd <= 0) throw new Error("Bạn không có dư nợ cần thanh toán!");
+  const amt = Math.min(w.debtVnd, Math.max(1, Number(payAmountVnd || w.debtVnd)));
+  if (w.balanceVnd < amt) throw new Error("Số dư ví không đủ để thanh toán nợ!");
+  const newBal = w.balanceVnd - amt;
+  const newDebt = w.debtVnd - amt;
+  await setDoc(wRef, {
+    userId: user.id, balanceVnd: newBal, debtVnd: newDebt,
+    badDebtFlag: newDebt > 0 ? w.badDebtFlag : false,
+    debtMonthsRemaining: newDebt > 0 ? Math.max(1, w.debtMonthsRemaining - 1) : 0,
+    updatedAt: Date.now()
+  }, { merge: true });
+  await recordTx(user.id, "DEBT_REPAY", amt, newBal, newDebt, "Thanh toán kỳ nợ trả góp", `Còn nợ lại: ${newDebt.toLocaleString("vi-VN")}đ`, user.displayName);
 }
 
 // ============================================================================
@@ -776,38 +773,78 @@ export async function purchaseTickXanhInstant(user, price = 50000) {
 export async function adminUpdateSystemConfig(fields) {
   await setDoc(doc(getDb(), "system", "config"), fields, { merge: true });
 }
-
 export async function adminUpdateUser(userId, fields) {
   await setDoc(doc(getDb(), "users", userId), fields, { merge: true });
 }
-
+export async function adminResetUserPassword(userId, newPass) {
+  if (newPass.length < 6) throw new Error("Mật khẩu mới tối thiểu 6 ký tự");
+  await updateDoc(doc(getDb(), "users", userId), { passwordHash: await hashPassword(newPass) });
+}
 export async function adminToggleVerified(userId, isVerified) {
   await setDoc(doc(getDb(), "user_social_meta", userId), { isVerified }, { merge: true });
 }
-
+export async function adminTogglePageVerified(pageId, isVerified) {
+  await updateDoc(doc(getDb(), "fanpages", pageId), { isVerified });
+}
 export async function adminDeleteUser(userId) {
   await deleteDoc(doc(getDb(), "users", userId));
 }
-
-export async function adminCreateVoucher({ code, type, value, maxUses }) {
+export async function adminClearGlobalChat() {
+  const snap = await getDocs(collection(getDb(), "global_chat"));
+  await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+}
+export async function adminAdjustWalletBalance(adminUser, targetUserId, deltaVnd, note = "") {
+  const wRef = doc(getDb(), "user_wallets", targetUserId);
+  const w = parseWallet(targetUserId, (await getDoc(wRef)).data() || {});
+  const newBal = Math.max(0, w.balanceVnd + deltaVnd);
+  await setDoc(wRef, { userId: targetUserId, balanceVnd: newBal, updatedAt: Date.now() }, { merge: true });
+  await recordTx(
+    targetUserId, deltaVnd >= 0 ? "CREDIT" : "DEBIT", Math.abs(deltaVnd), newBal, w.debtVnd,
+    deltaVnd >= 0 ? "Admin cộng tiền vào ví" : "Admin trừ tiền từ ví",
+    note || `Thực hiện bởi ${adminUser.displayName}`, adminUser.displayName
+  );
+}
+export async function adminBuffDirect(targetScope, metric, targetId, amount, isSetExact) {
+  const qty = Math.max(0, Number(amount || 0));
+  if (targetScope === "USER") {
+    if (metric === "FOLLOW") await updateDoc(doc(getDb(), "users", targetId), { boostedFollowers: isSetExact ? qty : increment(qty) });
+    else if (metric === "LIKE") await updateDoc(doc(getDb(), "social_posts", targetId), { boostedLikes: isSetExact ? qty : increment(qty) });
+    else await updateDoc(doc(getDb(), "social_posts", targetId), { shareCount: isSetExact ? qty : increment(qty) });
+  } else {
+    if (metric === "FOLLOW") await updateDoc(doc(getDb(), "fanpages", targetId), { boostedFollowers: isSetExact ? qty : increment(qty) });
+    else if (metric === "LIKE") await updateDoc(doc(getDb(), "fanpage_posts", targetId), { boostedLikes: isSetExact ? qty : increment(qty) });
+    else await updateDoc(doc(getDb(), "fanpage_posts", targetId), { shareCount: isSetExact ? qty : increment(qty) });
+  }
+}
+export async function adminResolveReport(reportId, status) {
+  await updateDoc(doc(getDb(), "content_reports", reportId), { status });
+}
+export async function adminHandleVerificationReq(req, approve) {
+  await updateDoc(doc(getDb(), "verification_requests", req.id), { status: approve ? "APPROVED" : "REJECTED" });
+  if (approve) {
+    if (req.targetType === "PAGE") await adminTogglePageVerified(req.targetId, true);
+    else await adminToggleVerified(req.targetId, true);
+  }
+}
+export async function adminCreateVoucher({ code, type, value, maxUses, description, createdBy }) {
   const clean = code.trim().toUpperCase();
   if (!clean) throw new Error("Vui lòng nhập mã Voucher");
   await setDoc(doc(getDb(), "vouchers", clean), {
-    code: clean,
-    type,
-    value: Number(value || 0),
-    maxUses: Number(maxUses || 100),
-    usedBy: [],
-    isActive: true,
-    createdAt: Date.now()
+    code: clean, type, value: Number(value || 0), maxUses: Number(maxUses || 0),
+    usedByUserIds: [], isActive: true, description: (description || "").trim(),
+    createdBy: createdBy || "Admin", createdAt: Date.now()
   });
 }
-
+export async function adminToggleVoucher(code, isActive) {
+  await updateDoc(doc(getDb(), "vouchers", code), { isActive });
+}
+export async function adminDeleteVoucher(code) {
+  await deleteDoc(doc(getDb(), "vouchers", code));
+}
 export async function markNotificationRead(userId, notifId) {
   await updateDoc(doc(getDb(), "users", userId, "notifications", notifId), { isRead: true }).catch(() => {});
 }
 
-// Compress image file to Base64 JPEG (matching Android app Base64 storage)
 export function compressImageFile(file, maxSize = 900, quality = 0.78) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -816,15 +853,13 @@ export function compressImageFile(file, maxSize = 900, quality = 0.78) {
       const img = new Image();
       img.onerror = () => reject(new Error("File không phải hình ảnh hợp lệ"));
       img.onload = () => {
-        let w = img.width;
-        let h = img.height;
+        let w = img.width, h = img.height;
         if (w > maxSize || h > maxSize) {
           if (w > h) { h = Math.round((h * maxSize) / w); w = maxSize; }
           else { w = Math.round((w * maxSize) / h); h = maxSize; }
         }
         const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
+        canvas.width = w; canvas.height = h;
         canvas.getContext("2d").drawImage(img, 0, 0, w, h);
         resolve(canvas.toDataURL("image/jpeg", quality));
       };
