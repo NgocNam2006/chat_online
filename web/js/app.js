@@ -1,6 +1,6 @@
-import * as fb from "./firebase-service.js?v=7.3.8";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.8";
-import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.8";
+import * as fb from "./firebase-service.js?v=7.3.9";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.9";
+import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.9";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -1087,8 +1087,17 @@ function wireAllEvents() {
   });
   byId("donate-transfer-btn", () => {
     navigator.clipboard?.writeText("1070305973").catch(() => {});
-    toast("Đã sao chép STK 1070305973! Mở app Ngân hàng để dán.");
-    window.open("https://dl.vietqr.io/pay?app=vcb", "_blank");
+    toast("Đã sao chép STK 1070305973! Đang mở ứng dụng Vietcombank...");
+    const fallbackUrl = "https://dl.vietqr.io/pay?app=vcb&ba=1070305973@vcb";
+    const isAndroid = /Android/i.test(navigator.userAgent || "");
+    if (isAndroid) {
+      window.location.href =
+        "intent:#Intent;package=com.VCB;S.browser_fallback_url=" +
+        encodeURIComponent(fallbackUrl) +
+        ";end";
+    } else {
+      window.location.href = fallbackUrl;
+    }
   });
 
   document.querySelectorAll("[data-nav]").forEach((el) => {
