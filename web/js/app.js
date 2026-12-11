@@ -1,6 +1,6 @@
-import * as fb from "./firebase-service.js?v=7.3.12";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.12";
-import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.12";
+import * as fb from "./firebase-service.js?v=7.3.13";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.13";
+import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.13";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -69,6 +69,10 @@ const state = {
   woBuffTargetId: "",
   woBuffTargetLabel: "",
   woBuffQty: 100,
+  woTransferSearch: "",
+  woTransferTargetId: "",
+  woTransferAmount: "",
+  woTransferNote: "",
   // Live Cloud data
   sysConfig: { announcement: "", maintenanceEnabled: false, maintenanceMessage: "", guestLoginEnabled: true, adminZaloPhone: "" },
   users: [],
@@ -2248,6 +2252,61 @@ function wireAllEvents() {
       await fb.purchaseBuffService(me, state.woBuffScope, state.woBuffMetric, state.woBuffTargetId, state.woBuffTargetLabel, qty, code);
       toast("🚀 Đã mua & cộng Buff thành công!");
     } catch (err) { toast(err.message); }
+  });
+  const wts = document.getElementById("wo-tr-search");
+  if (wts) wts.oninput = (e) => { state.woTransferSearch = e.target.value; render(); document.getElementById("wo-tr-search")?.focus(); };
+  document.querySelectorAll("[data-wo-tr-pick]").forEach((el) => {
+    el.onclick = () => { state.woTransferTargetId = el.dataset.woTrPick; render(); };
+  });
+  byId("wo-tr-clear-target", () => { state.woTransferTargetId = ""; render(); });
+  const wta = document.getElementById("wo-tr-amount");
+  if (wta) wta.oninput = (e) => { state.woTransferAmount = e.target.value; render(); const el = document.getElementById("wo-tr-amount"); if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); } };
+  const wtn = document.getElementById("wo-tr-note");
+  if (wtn) wtn.oninput = (e) => { state.woTransferNote = e.target.value; };
+  document.querySelectorAll("[data-wo-tr-preset]").forEach((el) => {
+    el.onclick = () => { state.woTransferAmount = el.dataset.woTrPreset; render(); };
+  });
+  byId("wo-tr-submit", () => {
+    if (guardGuest()) return;
+    const recipient = state.users.find((u) => u.id === state.woTransferTargetId);
+    const amount = Math.floor(Number(String(state.woTransferAmount || "").replace(/[^0-9]/g, "") || 0));
+    const note = (document.getElementById("wo-tr-note")?.value ?? state.woTransferNote ?? "").trim();
+    if (!recipient) return toast("Vui lòng chọn người nhận!");
+    if (amount < 1000) return toast("Số tiền chuyển tối thiểu là 1.000đ!");
+    if (Number(state.wallet.balanceVnd || 0) < amount) return toast("Số dư ví không đủ!");
+    openModal("Xác nhận chuyển tiền", `
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+        <div style="font-size:13px;color:var(--text-muted);">Bạn sắp chuyển tiền cho:</div>
+        <div style="font-weight:800;font-size:15px;">${esc(recipient.displayName)} (@${esc(recipient.username)})</div>
+        <div style="font-weight:800;font-size:18px;color:var(--emerald);">Số tiền: ${amount.toLocaleString("vi-VN")}đ</div>
+        ${note ? `<div style="font-size:13px;color:var(--text-muted);">Lời nhắn: "${esc(note)}"</div>` : ""}
+        <div style="font-size:12px;color:var(--text-muted);">Số dư sau giao dịch: ${Math.max(0, Number(state.wallet.balanceVnd || 0) - amount).toLocaleString("vi-VN")}đ</div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button id="wo-tr-cancel" class="btn btn-soft" style="flex:1;">Hủy</button>
+        <button id="wo-tr-confirm" class="btn btn-primary" style="flex:1;background:#059669;">Xác nhận chuyển</button>
+      </div>
+    `, () => {
+      document.getElementById("wo-tr-cancel").onclick = closeModal;
+      document.getElementById("wo-tr-confirm").onclick = async () => {
+        const btn = document.getElementById("wo-tr-confirm");
+        btn.disabled = true;
+        btn.textContent = "Đang chuyển...";
+        try {
+          await fb.transferMoney(me, recipient, amount, note);
+          state.woTransferAmount = "";
+          state.woTransferNote = "";
+          closeModal();
+          toast(`💸 Đã chuyển thành công ${amount.toLocaleString("vi-VN")}đ cho ${recipient.displayName}!`);
+          state.ordersTab = 3;
+          state.ordersHistSub = 0;
+          render();
+        } catch (err) {
+          closeModal();
+          toast(err.message);
+        }
+      };
+    });
   });
 
   // Admin Control Panel (5 tabs)

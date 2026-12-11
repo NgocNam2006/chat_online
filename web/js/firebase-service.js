@@ -1310,3 +1310,73 @@ export async function rejectGroupJoinRequest(requestId) {
   await updateDoc(doc(getDb(), "community_group_join_requests", requestId), { status: "REJECTED" });
 }
 
+export async function transferMoney(sender, recipient, rawAmount, note = "") {
+  if (!sender || sender.role === "GUEST") throw new Error("Tài khoản Khách không thể sử dụng tính năng chuyển tiền!");
+  if (!recipient || recipient.role === "GUEST") throw new Error("Không thể chuyển tiền cho tài khoản Khách!");
+  if (!sender.id || !recipient.id) throw new Error("Thông tin tài khoản không hợp lệ!");
+  if (sender.id === recipient.id) throw new Error("Bạn không thể tự chuyển tiền cho chính mình!");
+
+  const amountVnd = Math.floor(Number(rawAmount || 0));
+  if (!Number.isFinite(amountVnd) || amountVnd < 1000) throw new Error("Số tiền chuyển tối thiểu là 1.000đ!");
+
+  const db = getDb();
+  const now = Date.now();
+  const sRef = doc(db, "user_wallets", sender.id);
+  const rRef = doc(db, "user_wallets", recipient.id);
+  const sSnap = await getDoc(sRef);
+  const sData = sSnap.exists() ? sSnap.data() : {};
+  const sBal = Number(sData.balanceVnd || 0);
+  const sDebt = Number(sData.debtVnd || 0);
+  const sDue = Number(sData.debtDueAt || 0);
+  const isOverdue = sDebt > 0 && (Boolean(sData.badDebtFlag) || (sDue > 0 && now > sDue + 86400000));
+  if (isOverdue) {
+    await setDoc(sRef, { userId: sender.id, badDebtFlag: true, updatedAt: now }, { merge: true });
+    throw new Error(`Tài khoản đang bị hạn chế tạm thời do trễ hạn trả góp quá 1 ngày. Vui lòng thanh toán đủ nợ ${sDebt.toLocaleString("vi-VN")}đ trước!`);
+  }
+  if (sBal < amountVnd) {
+    throw new Error(`Số dư không đủ để chuyển ${amountVnd.toLocaleString("vi-VN")}đ (hiện có ${sBal.toLocaleString("vi-VN")}đ)!`);
+  }
+
+  const rSnap = await getDoc(rRef);
+  const rData = rSnap.exists() ? rSnap.data() : {};
+  const rBal = Number(rData.balanceVnd || 0);
+  const rDebt = Number(rData.debtVnd || 0);
+
+  const newSBal = sBal - amountVnd;
+  const newRBal = rBal + amountVnd;
+
+  await setDoc(sRef, { userId: sender.id, balanceVnd: newSBal, updatedAt: now }, { merge: true });
+  await setDoc(rRef, { userId: recipient.id, balanceVnd: newRBal, updatedAt: now }, { merge: true });
+
+  const cleanNote = (note || "").trim().slice(0, 160);
+  await recordTx(
+    sender.id,
+    "DEBIT",
+    amountVnd,
+    newSBal,
+    sDebt,
+    `Chuyển tiền cho ${recipient.displayName}`,
+    cleanNote || `Chuyển khoản đến @${recipient.username}`,
+    sender.displayName
+  );
+  await recordTx(
+    recipient.id,
+    "CREDIT",
+    amountVnd,
+    newRBal,
+    rDebt,
+    `Nhận tiền từ ${sender.displayName}`,
+    cleanNote || `Nhận chuyển khoản từ @${sender.username}`,
+    sender.displayName
+  );
+  await pushNotification(
+    recipient.id,
+    "SYSTEM",
+    sender,
+    "",
+    `Bạn vừa nhận được +${amountVnd.toLocaleString("vi-VN")}đ từ ${sender.displayName}${cleanNote ? ` — "${cleanNote}"` : ""}.`
+  );
+  return { newBalance: newSBal };
+}
+
+

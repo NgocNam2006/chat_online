@@ -1,4 +1,4 @@
-import * as fb from "./firebase-service.js?v=7.3.12";
+import * as fb from "./firebase-service.js?v=7.3.13";
 
 function vnd(n) {
   return Number(n || 0).toLocaleString("vi-VN") + "đ";
@@ -455,6 +455,82 @@ export function buildOrdersOverlayHtml(state, helpers) {
         </div>
         <button class="btn btn-primary btn-full" id="wo-buy-buff-btn">Thanh toán Buff ngay (${vnd(estTotal)})</button>
       </div>`;
+  } else if (tab === 2) {
+    const { avatarHtml, verifiedHtml } = helpers;
+    const isRestricted = Boolean(w.isOverdueBadDebt);
+    const q = (state.woTransferSearch || "").trim().toLowerCase();
+    const eligible = state.users.filter((u) => u.id !== me.id && u.role !== "GUEST" && !u.isBanned);
+    const filtered = (q
+      ? eligible.filter((u) => (u.displayName || "").toLowerCase().includes(q) || (u.username || "").toLowerCase().includes(q))
+      : eligible
+    ).slice(0, 12);
+    const selUser = eligible.find((u) => u.id === state.woTransferTargetId) || null;
+    const amt = Math.floor(Number(String(state.woTransferAmount || "").replace(/[^0-9]/g, "") || 0));
+    const afterBal = Number(w.balanceVnd || 0) - amt;
+    const presets = [10000, 20000, 50000, 100000, 200000, 500000];
+
+    body = `
+      <div style="background:linear-gradient(135deg,#0f766e,#059669,#10b981);color:#fff;border-radius:16px;padding:16px;">
+        <div style="font-size:16px;font-weight:800;display:flex;align-items:center;gap:6px;">💸 Chuyển tiền nội bộ</div>
+        <div style="font-size:15px;font-weight:700;margin-top:4px;">Số dư khả dụng: ${vnd(w.balanceVnd)}</div>
+        <div style="font-size:12px;opacity:0.9;margin-top:4px;">Miễn phí giao dịch • Tự động ghi vào lịch sử cộng/trừ tiền của cả 2 bên.</div>
+      </div>
+
+      ${isRestricted ? `
+        <div class="debt-card" style="color:var(--danger);font-size:12.5px;font-weight:700;">
+          ⚠️ Tài khoản đang bị hạn chế do trễ hạn trả góp quá 1 ngày. Vui lòng thanh toán đủ nợ ${vnd(w.debtVnd)} trước khi chuyển tiền.
+        </div>` : ""}
+
+      <div class="card card-pad">
+        <div style="font-weight:800;font-size:14.5px;margin-bottom:10px;">1. Chọn người nhận</div>
+        <input id="wo-tr-search" class="input" placeholder="Tìm tên hoặc @username..." value="${esc(state.woTransferSearch || "")}" style="margin-bottom:10px;" />
+        ${selUser ? `
+          <div style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:12px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.45);">
+            ${avatarHtml(selUser.avatarUrl, 36)}
+            <div style="flex:1;min-width:0;">
+              <div style="font-weight:700;font-size:14px;">${esc(selUser.displayName)}${verifiedHtml(selUser.id)}</div>
+              <div style="font-size:12px;color:var(--text-muted);">@${esc(selUser.username)}</div>
+            </div>
+            <button class="btn btn-soft btn-xs" id="wo-tr-clear-target">Đổi</button>
+          </div>` : `
+          <div style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;">
+            ${filtered.length === 0 ? `<div style="font-size:12.5px;color:var(--text-muted);padding:8px 0;">Không tìm thấy người dùng phù hợp.</div>` :
+              filtered.map((u) => `
+                <div class="card-inner" style="padding:8px 10px;display:flex;align-items:center;gap:10px;cursor:pointer;" data-wo-tr-pick="${esc(u.id)}">
+                  ${avatarHtml(u.avatarUrl, 34)}
+                  <div style="flex:1;min-width:0;">
+                    <div style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(u.displayName)}${verifiedHtml(u.id)}</div>
+                    <div style="font-size:11.5px;color:var(--text-muted);">@${esc(u.username)}</div>
+                  </div>
+                  <span class="material-symbols-rounded" style="font-size:18px;color:var(--text-muted);">chevron_right</span>
+                </div>`).join("")}
+          </div>`}
+      </div>
+
+      <div class="card card-pad">
+        <div style="font-weight:800;font-size:14.5px;margin-bottom:10px;">2. Số tiền & lời nhắn</div>
+        <div class="form-group">
+          <label class="form-label">Số tiền chuyển (VNĐ)</label>
+          <input id="wo-tr-amount" type="number" min="1000" step="1000" class="input" placeholder="Tối thiểu 1.000đ" value="${esc(state.woTransferAmount || "")}" />
+        </div>
+        <div class="chips-row" style="margin-bottom:10px;">
+          ${presets.map((p) => `<button class="chip ${amt === p ? "active" : ""}" data-wo-tr-preset="${p}">${vnd(p)}</button>`).join("")}
+        </div>
+        <div class="form-group">
+          <label class="form-label">Lời nhắn (tùy chọn)</label>
+          <input id="wo-tr-note" class="input" maxlength="160" placeholder="VD: Cảm ơn bạn nhé!" value="${esc(state.woTransferNote || "")}" />
+        </div>
+        ${amt > 0 ? `
+          <div style="padding:10px;border-radius:10px;margin-bottom:10px;background:${afterBal >= 0 ? "rgba(24,119,242,0.1)" : "rgba(239,68,68,0.12)"};font-size:12.5px;">
+            <div style="font-weight:800;color:${afterBal >= 0 ? "#38bdf8" : "var(--danger)"};">Số tiền chuyển: ${vnd(amt)}</div>
+            <div style="color:${afterBal >= 0 ? "var(--text-muted)" : "var(--danger)"};margin-top:2px;">
+              ${afterBal >= 0 ? `Số dư còn lại sau khi chuyển: ${vnd(afterBal)}` : `Số dư không đủ (thiếu ${vnd(-afterBal)})`}
+            </div>
+          </div>` : ""}
+        <button class="btn btn-primary btn-full" style="background:#059669;" id="wo-tr-submit" ${isRestricted || !selUser || amt < 1000 || afterBal < 0 ? "disabled" : ""}>
+          💸 Chuyển tiền ngay
+        </button>
+      </div>`;
   } else {
     const histSub = state.ordersHistSub; // 0: Giao dịch, 1: Đơn hàng
     body = `
@@ -504,7 +580,8 @@ export function buildOrdersOverlayHtml(state, helpers) {
           <div class="chips-row">
             <button class="chip ${tab === 0 ? "active" : ""}" data-wo-tab="0">💳 Ví & Nạp tiền</button>
             <button class="chip ${tab === 1 ? "active" : ""}" data-wo-tab="1">🛒 Dịch vụ Tick xanh & Buff</button>
-            <button class="chip ${tab === 2 ? "active" : ""}" data-wo-tab="2">🕒 Lịch sử (${state.walletTx.length})</button>
+            <button class="chip ${tab === 2 ? "active" : ""}" data-wo-tab="2">💸 Chuyển tiền</button>
+            <button class="chip ${tab === 3 ? "active" : ""}" data-wo-tab="3">🕒 Lịch sử (${state.walletTx.length})</button>
           </div>
           ${body}
         </div>
