@@ -51,10 +51,10 @@ data class DoDenChatMessage(
 )
 
 object DoDenGameRepository {
-    const val BETTING_SECONDS = 7
+    const val BETTING_SECONDS = 20
     const val ROLLING_MS = 1_200L
     const val RESULT_MS = 2_800L
-    const val ROUND_DURATION_MS = BETTING_SECONDS * 1_000L + ROLLING_MS + RESULT_MS // 11_000ms
+    const val ROUND_DURATION_MS = BETTING_SECONDS * 1_000L + ROLLING_MS + RESULT_MS // 24_000ms
 
     // Ngưỡng thông báo tổng trong trò chơi: >= 50.000.000đ
     const val HIGH_ROLLER_THRESHOLD_VND = 50_000_000L

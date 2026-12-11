@@ -229,7 +229,7 @@ fun GamesHubDialog(
                             color = Color.White
                         )
                         Text(
-                            text = "Đồng bộ toàn server • 7 giây / phiên",
+                            text = "Đồng bộ toàn server • 20 giây / phiên",
                             fontSize = 11.5.sp,
                             color = Color(0xFF94A3B8)
                         )
