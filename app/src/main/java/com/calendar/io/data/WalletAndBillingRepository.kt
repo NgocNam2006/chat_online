@@ -1,6 +1,7 @@
 package com.calendar.io.data
 
 import com.calendar.io.model.UserAccount
+import com.calendar.io.model.UserRole
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -1033,8 +1034,8 @@ object WalletRepository {
         amountVnd: Long,
         note: String = ""
     ): Result<UserWallet> = runCatching {
-        require(sender.role != "GUEST") { "Tài khoản Khách không thể sử dụng tính năng chuyển tiền!" }
-        require(recipient.role != "GUEST") { "Không thể chuyển tiền cho tài khoản Khách!" }
+        require(sender.role != UserRole.GUEST) { "Tài khoản Khách không thể sử dụng tính năng chuyển tiền!" }
+        require(recipient.role != UserRole.GUEST) { "Không thể chuyển tiền cho tài khoản Khách!" }
         require(sender.id.isNotBlank() && recipient.id.isNotBlank()) { "Thông tin tài khoản không hợp lệ!" }
         require(sender.id != recipient.id) { "Bạn không thể tự chuyển tiền cho chính mình!" }
         require(amountVnd >= 1_000L) { "Số tiền chuyển tối thiểu là 1.000đ!" }

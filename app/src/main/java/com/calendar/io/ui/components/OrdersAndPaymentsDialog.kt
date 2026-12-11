@@ -42,6 +42,7 @@ import com.calendar.io.data.WalletRepository
 import com.calendar.io.data.WalletTransaction
 import com.calendar.io.model.SocialPost
 import com.calendar.io.model.UserAccount
+import com.calendar.io.model.UserRole
 import com.calendar.io.ui.theme.AmberAccent
 import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
@@ -1554,7 +1555,7 @@ private fun TransferMoneyTab(
     var lastStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     val eligibleUsers = remember(allUsers, currentUser.id) {
-        allUsers.filter { it.id != currentUser.id && it.role != "GUEST" && !it.isBanned }
+        allUsers.filter { it.id != currentUser.id && it.role != UserRole.GUEST && !it.isBanned }
     }
     val filteredUsers = remember(eligibleUsers, searchQuery) {
         val q = searchQuery.trim().lowercase()
