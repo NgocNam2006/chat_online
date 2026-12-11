@@ -868,3 +868,154 @@ export function compressImageFile(file, maxSize = 900, quality = 0.78) {
     reader.readAsDataURL(file);
   });
 }
+
+
+// ============================================================================
+// REELS, HỘI NHÓM CỘNG ĐỒNG, CHAT NHÓM, BÀI VIẾT ĐÃ LƯU & QUẢNG CÁO TRANG
+// ============================================================================
+
+export function subscribeReels(cb) {
+  return onSnapshot(collection(getDb(), "reels_videos"), (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || b.timestamp || 0) - (a.createdAt || a.timestamp || 0)));
+  });
+}
+
+export async function createReel(user, caption, videoUrl) {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  const url = (videoUrl || "").trim();
+  if (!url) throw new Error("Vui lòng nhập link video (.mp4 / URL trực tiếp)");
+  await addDoc(collection(getDb(), "reels_videos"), {
+    authorId: user.id, authorName: user.displayName, authorAvatar: user.avatarUrl || "😀",
+    caption: (caption || "").trim(), videoUrl: url, likedBy: [], viewCount: 0, createdAt: Date.now()
+  });
+}
+
+export async function toggleLikeReel(reel, user) {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  const liked = (reel.likedBy || []).includes(user.id);
+  await updateDoc(doc(getDb(), "reels_videos", reel.id), { likedBy: liked ? arrayRemove(user.id) : arrayUnion(user.id) });
+}
+
+export async function deleteReel(reelId) {
+  await deleteDoc(doc(getDb(), "reels_videos", reelId));
+}
+
+export function subscribeCommunityGroups(cb) {
+  return onSnapshot(collection(getDb(), "community_groups"), (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+  });
+}
+
+export async function createCommunityGroup(user, name, description) {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  await addDoc(collection(getDb(), "community_groups"), {
+    name: name.trim(), description: (description || "").trim(), coverEmoji: "👥",
+    creatorId: user.id, creatorName: user.displayName, memberIds: [user.id], createdAt: Date.now()
+  });
+}
+
+export async function toggleJoinCommunityGroup(group, user) {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  const joined = (group.memberIds || []).includes(user.id);
+  await updateDoc(doc(getDb(), "community_groups", group.id), {
+    memberIds: joined ? arrayRemove(user.id) : arrayUnion(user.id)
+  });
+  return !joined;
+}
+
+export function subscribeGroupChats(userId, cb) {
+  return onSnapshot(collection(getDb(), "group_chats"), (snap) => {
+    cb(
+      snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((g) => (g.memberIds || []).includes(userId))
+        .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0))
+    );
+  });
+}
+
+export function subscribeGroupMessages(groupId, cb) {
+  const q = query(collection(getDb(), "group_chats", groupId, "messages"), orderBy("timestamp", "asc"), limit(150));
+  return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
+}
+
+export async function createGroupChat(user, name, memberIds) {
+  const members = Array.from(new Set([user.id, ...(memberIds || [])]));
+  const ref = await addDoc(collection(getDb(), "group_chats"), {
+    name: name.trim(), avatarEmoji: "👥", creatorId: user.id, memberIds: members,
+    lastMessage: `${user.displayName} đã tạo nhóm`, lastTimestamp: Date.now()
+  });
+  return ref.id;
+}
+
+export async function sendGroupMessage(groupId, user, content, imageUrl = "") {
+  if (user.isChatBanned && user.role !== "ADMIN") throw new Error("Bạn đã bị cấm chat!");
+  const now = Date.now();
+  await setDoc(doc(getDb(), "group_chats", groupId, "messages", uuid()), {
+    groupId, senderId: user.id, senderName: user.displayName, senderAvatar: user.avatarUrl || "😀",
+    content: content.trim(), imageUrl, reactions: {}, pollQuestion: "", pollOptions: [], timestamp: now
+  });
+  await updateDoc(doc(getDb(), "group_chats", groupId), {
+    lastMessage: `${user.displayName}: ${content.trim() || "📷 Hình ảnh"}`, lastTimestamp: now
+  }).catch(() => {});
+}
+
+export async function toggleBookmarkPost(userId, postId, currentlyBookmarked) {
+  await updateDoc(doc(getDb(), "users", userId), {
+    bookmarkedPostIds: currentlyBookmarked ? arrayRemove(postId) : arrayUnion(postId)
+  }).catch(async () => {
+    await setDoc(doc(getDb(), "users", userId), { bookmarkedPostIds: currentlyBookmarked ? [] : [postId] }, { merge: true });
+  });
+}
+
+export function subscribeBookmarkedIds(userId, cb) {
+  return onSnapshot(doc(getDb(), "users", userId), (snap) => {
+    const arr = snap.exists() ? snap.data().bookmarkedPostIds : [];
+    cb(new Set(Array.isArray(arr) ? arr : []));
+  });
+}
+
+export const INSTALLMENT_RATES = { 1: 0.5, 3: 2, 5: 6, 7: 11, 9: 15 };
+
+export async function createPageAd(user, page, { headline, bodyText, budgetVnd, paymentMode, months, voucherCode = "" }) {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  const principal = Math.max(10000, Number(budgetVnd || 0));
+  let finalAmount = principal, appliedCode = "";
+  if (voucherCode.trim()) {
+    const prev = await previewDiscountVoucher(user.id, voucherCode, principal);
+    finalAmount = prev.finalAmount;
+    appliedCode = prev.code;
+  }
+
+  const wRef = doc(getDb(), "user_wallets", user.id);
+  const w = parseWallet(user.id, (await getDoc(wRef)).data() || {});
+  if (w.isOverdueBadDebt) throw new Error("Tài khoản đang có nợ xấu quá hạn! Vui lòng thanh toán nợ trước.");
+
+  if (paymentMode === "INSTALLMENT") {
+    const m = [1, 3, 5, 7, 9].includes(Number(months)) ? Number(months) : 1;
+    const rate = INSTALLMENT_RATES[m] || 0.5;
+    const interest = Math.round((finalAmount * rate) / 100);
+    const totalDebtAdd = finalAmount + interest;
+    const monthly = Math.ceil(totalDebtAdd / m);
+    const dueAt = Date.now() + 30 * 86400000;
+    const newDebt = w.debtVnd + totalDebtAdd;
+    await setDoc(wRef, {
+      userId: user.id, debtVnd: newDebt, debtDueAt: dueAt, debtMonthsTotal: m,
+      debtMonthsRemaining: m, debtMonthlyDueVnd: monthly, debtInterestRatePercent: rate, updatedAt: Date.now()
+    }, { merge: true });
+    await recordTx(user.id, "DEBT_ADD", totalDebtAdd, w.balanceVnd, newDebt, `Ghi nợ trả góp quảng cáo ${page.name}`, `Kỳ hạn ${m} tháng (lãi ${rate}%: +${interest.toLocaleString("vi-VN")}đ) • Tổng nợ: ${totalDebtAdd.toLocaleString("vi-VN")}đ`, user.displayName);
+  } else {
+    if (w.balanceVnd < finalAmount) throw new Error(`Số dư ví không đủ! Cần ${finalAmount.toLocaleString("vi-VN")}đ`);
+    const newBal = w.balanceVnd - finalAmount;
+    await setDoc(wRef, { userId: user.id, balanceVnd: newBal, updatedAt: Date.now() }, { merge: true });
+    await recordTx(user.id, "DEBIT", finalAmount, newBal, w.debtVnd, `Chạy quảng cáo Trang ${page.name}`, headline || bodyText, user.displayName);
+  }
+
+  if (appliedCode) await updateDoc(doc(getDb(), "vouchers", appliedCode), { usedByUserIds: arrayUnion(user.id) });
+  await addDoc(collection(getDb(), "fanpage_ads"), {
+    pageId: page.id, pageName: page.name, pageAvatar: page.avatarUrl || "🚩",
+    creatorId: user.id, headline: (headline || page.name).trim(), bodyText: (bodyText || "").trim(),
+    ctaLabel: "Truy cập Trang", budgetVnd: finalAmount, status: "ACTIVE",
+    impressions: 0, clicks: 0, createdAt: Date.now()
+  });
+}

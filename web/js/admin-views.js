@@ -1,4 +1,4 @@
-import * as fb from "./firebase-service.js";
+import * as fb from "./firebase-service.js?v=7.3.4";
 
 function vnd(n) {
   return Number(n || 0).toLocaleString("vi-VN") + "đ";
