@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -40,6 +41,9 @@ import com.calendar.io.ui.theme.DangerRed
 import com.calendar.io.ui.theme.EmeraldPrimary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.random.Random
 
 private enum class DoDenPhase { BETTING, ROLLING, RESULT }
@@ -61,11 +65,17 @@ fun GamesHubDialog(
 
     val wallet by remember(currentUser.id) { WalletRepository.observeWallet(currentUser.id) }
         .collectAsState(initial = UserWallet(userId = currentUser.id))
+    val allTransactions by remember(currentUser.id) { WalletRepository.observeTransactions(currentUser.id) }
+        .collectAsState(initial = emptyList())
+    val betHistory = remember(allTransactions) {
+        allTransactions.filter { it.title.contains("Đỏ Đen", ignoreCase = true) }
+    }
+    val timeFmt = remember { SimpleDateFormat("HH:mm:ss dd/MM", Locale.getDefault()) }
     val isRestricted = wallet.isMoneyRestricted()
 
     var roundNumber by remember { mutableIntStateOf(1) }
     var phase by remember { mutableStateOf(DoDenPhase.BETTING) }
-    var countdownSec by remember { mutableIntStateOf(5) }
+    var countdownSec by remember { mutableIntStateOf(7) }
     var dice by remember { mutableStateOf(listOf(3, 4, 5)) }
     var selectedSide by remember { mutableStateOf("TAI") } // "TAI" | "XIU"
     var betInput by remember { mutableStateOf("10000") }
@@ -79,11 +89,11 @@ fun GamesHubDialog(
     val curXiuBet by rememberUpdatedState(betOnXiu)
     val curUserLatest by rememberUpdatedState(currentUser)
 
-    // Vòng lặp liên tục: 5 giây đặt cược -> văng xí ngầu -> kết toán -> tự động sang phiên mới sau 5 giây
+    // Vòng lặp liên tục: 7 giây đặt cược -> văng xí ngầu -> kết toán -> tự động sang phiên mới
     LaunchedEffect(Unit) {
         while (true) {
             phase = DoDenPhase.BETTING
-            for (sec in 5 downTo 1) {
+            for (sec in 7 downTo 1) {
                 countdownSec = sec
                 delay(1_000L)
             }
@@ -183,7 +193,7 @@ fun GamesHubDialog(
                             color = Color.White
                         )
                         Text(
-                            text = "Tài Xỉu xí ngầu 5 giây / phiên",
+                            text = "Tài Xỉu xí ngầu 7 giây / phiên",
                             fontSize = 11.5.sp,
                             color = Color(0xFF94A3B8)
                         )
@@ -327,7 +337,7 @@ fun GamesHubDialog(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         LinearProgressIndicator(
-                                            progress = { countdownSec / 5f },
+                                            progress = { countdownSec / 7f },
                                             color = if (countdownSec <= 2) Color(0xFFEF4444) else Color(0xFFF59E0B),
                                             trackColor = Color.White.copy(alpha = 0.14f),
                                             modifier = Modifier
@@ -595,6 +605,100 @@ fun GamesHubDialog(
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // Lịch sử đặt cược của người chơi (đồng bộ realtime từ wallet_transactions)
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
+                            border = BorderStroke(1.dp, Color(0xFF1F2937))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.History,
+                                        contentDescription = null,
+                                        tint = AmberAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Lịch sử đặt cược (${betHistory.size})",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                if (betHistory.isEmpty()) {
+                                    Text(
+                                        text = "Chưa có lịch sử đặt cược nào. Hãy chọn cửa TÀI hoặc XỈU để bắt đầu!",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                } else {
+                                    betHistory.take(30).forEach { tx ->
+                                        val isWin = tx.type == "CREDIT"
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color(0xFF0F172A),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isWin) EmeraldPrimary.copy(alpha = 0.35f) else Color(0xFF1E293B)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = tx.title,
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.5.sp
+                                                    )
+                                                    if (tx.note.isNotBlank()) {
+                                                        Text(
+                                                            text = tx.note,
+                                                            color = Color(0xFF94A3B8),
+                                                            fontSize = 11.5.sp
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "${if (tx.timestamp > 0L) timeFmt.format(Date(tx.timestamp)) else ""} • Số dư sau: ${WalletRepository.formatVnd(tx.balanceAfterVnd)}",
+                                                        color = Color(0xFF64748B),
+                                                        fontSize = 10.5.sp
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "${if (isWin) "+" else "-"}${WalletRepository.formatVnd(tx.amountVnd)}",
+                                                    color = if (isWin) EmeraldPrimary else DangerRed,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
