@@ -1,5 +1,6 @@
-import * as fb from "./firebase-service.js?v=7.3.6";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.6";
+import * as fb from "./firebase-service.js?v=7.3.7";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.7";
+import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.7";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -27,6 +28,13 @@ const state = {
   dismissedAnnouncement: "",
   viewingProfileId: null,
   viewingPageId: null,
+  pageSubScreen: "DETAIL", // DETAIL | OPTIONS | AD_CREATOR | AD_MANAGER
+  pageHubTab: 0,
+  pageSearch: "",
+  pageDetailTab: 0,
+  pageAds: [],
+  adDraft: null,
+  pageAdsUnsub: null,
   feedMode: 0,
   searchExpanded: false,
   searchQuery: "",
@@ -162,7 +170,7 @@ function openModal(title, bodyHtml, onMount) {
   if (onMount) onMount($modal());
 }
 
-const helpers = { esc, avatarHtml, verifiedHtml, formatTime, liveSelf };
+const helpers = { esc, avatarHtml, verifiedHtml, formatTime, liveSelf, isGuest };
 
 // ============================================================================
 // SUBSCRIPTIONS
@@ -174,6 +182,7 @@ function stopSubscriptions() {
   if (state.privateUnsub) { try { state.privateUnsub(); } catch {} state.privateUnsub = null; }
   if (state.groupMsgUnsub) { try { state.groupMsgUnsub(); } catch {} state.groupMsgUnsub = null; }
   if (state.pagePostsUnsub) { try { state.pagePostsUnsub(); } catch {} state.pagePostsUnsub = null; }
+  if (state.pageAdsUnsub) { try { state.pageAdsUnsub(); } catch {} state.pageAdsUnsub = null; }
   if (state.heartbeatTimer) { clearInterval(state.heartbeatTimer); state.heartbeatTimer = null; }
 }
 
@@ -325,7 +334,7 @@ function render() {
 
     ${state.showOrdersOverlay ? buildOrdersOverlayHtml(state, helpers) : ""}
     ${state.showSecurityOverlay ? buildSecurityOverlayHtml(state, helpers) : ""}
-    ${state.showPagesOverlay ? buildPagesOverlayHtml() : ""}
+    ${state.showPagesOverlay ? buildFullPagesOverlayHtml(state, helpers) : ""}
     ${state.showReelsOverlay ? buildReelsOverlayHtml() : ""}
     ${state.showGroupsOverlay ? buildGroupsOverlayHtml() : ""}
   `;
@@ -1407,63 +1416,199 @@ function wireAllEvents() {
     catch (err) { toast(err.message); }
   };
 
-  // Pages Overlay
-  byId("pg-ov-close", () => { if (state.viewingPageId) state.viewingPageId = null; else state.showPagesOverlay = false; render(); });
+  // Pages Overlay (Hub + Detail + Options + Ad Creator + Ad Manager)
+  const curPage = state.viewingPageId ? state.fanpages.find((p) => p.id === state.viewingPageId) : null;
+  const openAdCreator = (boostPost = null) => {
+    if (!curPage) return;
+    state.adDraft = createDefaultAdDraft(curPage, boostPost);
+    state.pageSubScreen = "AD_CREATOR";
+    render();
+  };
+  const openPagePostModal = () => {
+    if (!curPage) return;
+    let pImg = "";
+    openModal(`Đăng bài lên Trang • ${curPage.name}`, `
+      <textarea id="pgp-txt" class="textarea" rows="4" placeholder="Viết bài cho Trang ${esc(curPage.name)}..."></textarea>
+      <div style="margin:10px 0;"><label class="btn btn-soft btn-sm">📷 Thêm ảnh <input type="file" id="pgp-file" accept="image/*" hidden /></label> <span id="pgp-st" style="font-size:12px;color:var(--text-muted);"></span></div>
+      <button id="pgp-go" class="btn btn-primary btn-full">Đăng bài Trang</button>
+    `, () => {
+      document.getElementById("pgp-file").onchange = async (e) => {
+        if (!e.target.files[0]) return;
+        pImg = await fb.compressImageFile(e.target.files[0], 900, 0.78);
+        document.getElementById("pgp-st").textContent = "✅ Đã chọn ảnh";
+      };
+      document.getElementById("pgp-go").onclick = async () => {
+        const t = document.getElementById("pgp-txt").value.trim();
+        if (!t && !pImg) return toast("Nhập nội dung hoặc chọn ảnh!");
+        await fb.createFanpagePost(curPage, me, t, pImg);
+        closeModal(); toast("Đã đăng bài lên Trang!");
+      };
+    });
+  };
+
+  byId("pg-ov-close", () => { if (state.viewingPageId) { state.viewingPageId = null; state.pageSubScreen = "DETAIL"; } else state.showPagesOverlay = false; render(); });
+  byId("pg-sub-back", () => { state.pageSubScreen = "DETAIL"; render(); });
+  document.querySelectorAll("[data-pgh-tab]").forEach((el) => { el.onclick = () => { state.pageHubTab = Number(el.dataset.pghTab); render(); }; });
+  const pghs = document.getElementById("pg-hub-search");
+  if (pghs) pghs.oninput = (e) => { state.pageSearch = e.target.value; render(); document.getElementById("pg-hub-search")?.focus(); };
+  document.querySelectorAll("[data-pgd-tab]").forEach((el) => { el.onclick = () => { state.pageDetailTab = Number(el.dataset.pgdTab); render(); }; });
+
   byId("btn-create-page", () => {
     if (guardGuest()) return;
-    openModal("Tạo Trang mới", `<div class="form-group"><input id="pg-n" class="input" placeholder="Tên Trang" /></div><div class="form-group"><input id="pg-c" class="input" value="Cộng đồng" /></div><button id="pg-go" class="btn btn-primary btn-full">Tạo Trang</button>`, () => {
+    openModal("Tạo Trang mới", `
+      <div class="form-group"><label class="form-label">Tên Trang</label><input id="pg-n" class="input" placeholder="vd: Tsuka" /></div>
+      <div class="form-group"><label class="form-label">Danh mục</label><input id="pg-c" class="input" value="Agency mạng xã hội" /></div>
+      <div class="form-group"><label class="form-label">Giới thiệu Trang</label><textarea id="pg-b" class="textarea"></textarea></div>
+      <button id="pg-go" class="btn btn-primary btn-full">Tạo Trang</button>
+    `, () => {
       document.getElementById("pg-go").onclick = async () => {
         const n = document.getElementById("pg-n").value.trim(); if (n.length < 2) return toast("Tên tối thiểu 2 ký tự");
-        await fb.createFanpage(me, n, document.getElementById("pg-c").value, ""); closeModal(); toast("Đã tạo Trang!");
+        await fb.createFanpage(me, n, document.getElementById("pg-c").value, document.getElementById("pg-b").value); closeModal(); toast("Đã tạo Trang!");
       };
     });
   });
-  const pnpf = document.getElementById("page-new-post-form");
-  if (pnpf) pnpf.onsubmit = async (e) => {
-    e.preventDefault();
-    const page = state.fanpages.find((p) => p.id === state.viewingPageId);
-    const txt = document.getElementById("page-new-post-txt").value.trim();
-    if (page && txt) { await fb.createFanpagePost(page, me, txt); toast("Đã đăng bài lên Trang!"); }
-  };
-  byId("btn-page-run-ad", () => {
-    const page = state.fanpages.find((p) => p.id === state.viewingPageId);
-    if (!page) return;
-    openModal(`📢 Quảng cáo Trang • ${page.name}`, `
-      <div class="form-group"><label class="form-label">Tiêu đề quảng cáo</label><input id="ad-hl" class="input" value="${esc(page.name)}" /></div>
-      <div class="form-group"><label class="form-label">Nội dung quảng cáo</label><textarea id="ad-bd" class="textarea" placeholder="Giới thiệu Trang của bạn..."></textarea></div>
-      <div class="form-group"><label class="form-label">Ngân sách (VNĐ)</label><input id="ad-bg" type="number" class="input" value="50000" /></div>
-      <div class="form-group"><label class="form-label">Hình thức thanh toán</label>
-        <select id="ad-pm" class="select">
-          <option value="BALANCE">Trừ trực tiếp số dư ví</option>
-          <option value="INSTALLMENT">Ghi nợ trả góp (1/3/5/7/9 tháng)</option>
-        </select>
-      </div>
-      <div class="form-group"><label class="form-label">Kỳ hạn trả góp (nếu chọn ghi nợ)</label>
-        <select id="ad-mo" class="select">
-          <option value="1">1 tháng (lãi 0.5%)</option>
-          <option value="3">3 tháng (lãi 2%)</option>
-          <option value="5">5 tháng (lãi 6%)</option>
-          <option value="7">7 tháng (lãi 11%)</option>
-          <option value="9">9 tháng (lãi 15%)</option>
-        </select>
-      </div>
-      <div class="form-group"><input id="ad-vc" class="input" placeholder="🎟️ Mã Voucher giảm giá (tùy chọn)" style="text-transform:uppercase;" /></div>
-      <button id="ad-go" class="btn btn-primary btn-full">Chạy quảng cáo ngay</button>
+
+  // Page Detail actions
+  byId("pg-btn-options", () => { state.pageSubScreen = "OPTIONS"; render(); });
+  byId("pg-btn-share", async () => {
+    if (curPage && !guardGuest()) {
+      await fb.createPost(me, `🚩 Giới thiệu Trang ${curPage.name} (${curPage.category})\n${curPage.bio || "Theo dõi Trang để cập nhật những bài viết mới nhất!"}`);
+      toast("Đã chia sẻ Trang ra Bảng tin!");
+    }
+  });
+  byId("pg-btn-message", () => {
+    if (!curPage) return;
+    const owner = state.users.find((u) => u.id === curPage.creatorId);
+    if (owner && owner.id !== me.id) { state.showPagesOverlay = false; state.tab = "chat"; state.chatSubTab = "private"; selectPartner(owner.id); }
+    else toast("Đây là Trang do bạn quản trị");
+  });
+  byId("pg-quick-ad", () => openAdCreator(null));
+  byId("pg-quick-visit", () => openAdCreator(null));
+  byId("pg-btn-new-post", openPagePostModal);
+  byId("pg-inline-post", openPagePostModal);
+  byId("pg-btn-ad-mgr", () => { state.pageSubScreen = "AD_MANAGER"; render(); });
+  byId("pg-mgr-new-ad", () => openAdCreator(null));
+
+  document.querySelectorAll("[data-boost-post]").forEach((el) => {
+    el.onclick = () => { const fp = state.fanpagePosts.find((x) => x.id === el.dataset.boostPost); openAdCreator(fp || null); };
+  });
+  document.querySelectorAll("[data-like-pagepost]").forEach((el) => {
+    el.onclick = async () => { if (!guardGuest()) { const fp = state.fanpagePosts.find((x) => x.id === el.dataset.likePagepost); if (fp) await fb.toggleLikeFanpagePost(fp, me); } };
+  });
+  document.querySelectorAll("[data-share-pagepost]").forEach((el) => {
+    el.onclick = async () => {
+      if (guardGuest() || !curPage) return;
+      const fp = state.fanpagePosts.find((x) => x.id === el.dataset.sharePagepost);
+      if (fp) { await fb.createPost(me, `🚩 Chia sẻ từ Trang ${curPage.name}:\n${fp.content || ""}`, fp.imageUrl || ""); toast("Đã chia sẻ bài viết Trang!"); }
+    };
+  });
+  document.querySelectorAll("[data-guest-only-action]").forEach((el) => { el.onclick = () => { guardGuest(); }; });
+
+  // Page Options (Screenshot 1)
+  byId("pgo-copy-link", () => { navigator.clipboard?.writeText(`https://hongocnam.id.vn/?page=${curPage?.id || ""}`).catch(() => {}); toast("Đã sao chép liên kết đến Trang!"); });
+  byId("pgo-share-feed", async () => {
+    if (curPage && !guardGuest()) { await fb.createPost(me, `🚩 Ghé thăm Trang ${curPage.name} (${curPage.category})!`); toast("Đã chia sẻ lên trang cá nhân!"); }
+  });
+  byId("pgo-ad-mgr", () => { state.pageSubScreen = "AD_MANAGER"; render(); });
+  byId("pgo-tick", () => {
+    if (curPage?.isVerified) return toast("Trang này đã có Tick xanh chính chủ!");
+    state.showPagesOverlay = false; state.showOrdersOverlay = true; state.ordersTab = 1; state.woTickType = "PAGE"; render();
+  });
+  byId("pgo-edit-info", () => {
+    if (!curPage) return;
+    openModal("Chỉnh sửa thông tin Trang", `
+      <div class="form-group"><label class="form-label">Tên Trang</label><input id="epg-n" class="input" value="${esc(curPage.name)}" /></div>
+      <div class="form-group"><label class="form-label">Danh mục</label><input id="epg-c" class="input" value="${esc(curPage.category)}" /></div>
+      <div class="form-group"><label class="form-label">Giới thiệu</label><textarea id="epg-b" class="textarea">${esc(curPage.bio || "")}</textarea></div>
+      <button id="epg-go" class="btn btn-primary btn-full">Lưu thay đổi</button>
     `, () => {
-      document.getElementById("ad-go").onclick = async () => {
-        try {
-          await fb.createPageAd(me, page, {
-            headline: document.getElementById("ad-hl").value,
-            bodyText: document.getElementById("ad-bd").value,
-            budgetVnd: Number(document.getElementById("ad-bg").value || 50000),
-            paymentMode: document.getElementById("ad-pm").value,
-            months: Number(document.getElementById("ad-mo").value || 1),
-            voucherCode: document.getElementById("ad-vc").value
-          });
-          closeModal(); toast("📢 Đã khởi chạy quảng cáo Trang thành công!");
-        } catch (err) { toast(err.message); }
+      document.getElementById("epg-go").onclick = async () => {
+        await fb.updateFanpage(curPage.id, { name: document.getElementById("epg-n").value.trim(), category: document.getElementById("epg-c").value.trim(), bio: document.getElementById("epg-b").value.trim() });
+        closeModal(); toast("Đã cập nhật thông tin Trang!");
       };
     });
+  });
+  const pgAvUp = document.getElementById("pg-avatar-upload");
+  if (pgAvUp && curPage) pgAvUp.onchange = async (e) => {
+    if (!e.target.files[0]) return;
+    const b64 = await fb.compressImageFile(e.target.files[0], 360, 0.8);
+    await fb.updateFanpage(curPage.id, { avatarUrl: b64 });
+    toast("Đã đổi ảnh đại diện Trang!");
+  };
+  const pgCvUp = document.getElementById("pg-cover-upload");
+  if (pgCvUp && curPage) pgCvUp.onchange = async (e) => {
+    if (!e.target.files[0]) return;
+    const b64 = await fb.compressImageFile(e.target.files[0], 900, 0.78);
+    await fb.updateFanpage(curPage.id, { coverUrl: b64 });
+    toast("Đã đổi ảnh bìa Trang!");
+  };
+  byId("pgo-delete", async () => {
+    if (curPage && confirm(`Xóa vĩnh viễn Trang "${curPage.name}"?`)) {
+      await fb.deleteFanpage(curPage.id);
+      state.viewingPageId = null; state.pageSubScreen = "DETAIL";
+      toast("Đã xóa Trang vĩnh viễn!");
+      render();
+    }
+  });
+
+  // Page Ad Creator (Screenshots 2 & 3)
+  if (state.pageSubScreen === "AD_CREATOR" && state.adDraft && curPage) {
+    const d = state.adDraft;
+    document.querySelectorAll("[data-ad-obj]").forEach((el) => { el.onclick = () => { d.objective = el.dataset.adObj; render(); }; });
+    document.querySelectorAll("[data-ad-cta]").forEach((el) => { el.onclick = () => { d.ctaLabel = el.dataset.adCta; render(); }; });
+    document.querySelectorAll("[data-ad-gen]").forEach((el) => { el.onclick = () => { d.gender = el.dataset.adGen; render(); }; });
+    document.querySelectorAll("[data-ad-pm]").forEach((el) => { el.onclick = () => { d.paymentMode = el.dataset.adPm; render(); }; });
+    document.querySelectorAll("[data-ad-mo]").forEach((el) => { el.onclick = () => { d.installmentMonths = Number(el.dataset.adMo); render(); }; });
+
+    const bindVal = (id, key) => { const el = document.getElementById(id); if (el) el.onchange = (e) => { d[key] = e.target.value; render(); }; };
+    bindVal("ad-in-hl", "headline");
+    bindVal("ad-in-bd", "bodyText");
+    bindVal("ad-in-loc", "location");
+    bindVal("ad-in-age", "ageRange");
+    const vInp = document.getElementById("ad-in-voucher");
+    if (vInp) vInp.oninput = (e) => { d.voucherCode = e.target.value.toUpperCase(); };
+    const slB = document.getElementById("ad-sl-budget");
+    if (slB) slB.oninput = (e) => { d.dailyBudget = Number(e.target.value); d.voucherPreview = null; render(); };
+    const slD = document.getElementById("ad-sl-days");
+    if (slD) slD.oninput = (e) => { d.durationDays = Number(e.target.value); d.voucherPreview = null; render(); };
+    const adImg = document.getElementById("ad-in-img");
+    if (adImg) adImg.onchange = async (e) => {
+      if (!e.target.files[0]) return;
+      d.imageUrl = await fb.compressImageFile(e.target.files[0], 900, 0.78);
+      toast("Đã chọn ảnh quảng cáo!");
+      render();
+    };
+    byId("ad-apply-voucher", async () => {
+      try {
+        const code = (document.getElementById("ad-in-voucher")?.value || "").trim().toUpperCase();
+        d.voucherCode = code;
+        d.voucherPreview = await fb.previewDiscountVoucher(me.id, code, d.dailyBudget * d.durationDays);
+        toast(`✓ Áp dụng mã ${d.voucherPreview.code} thành công!`);
+        render();
+      } catch (err) { d.voucherPreview = null; toast(err.message); render(); }
+    });
+    byId("ad-submit-final", async () => {
+      try {
+        await fb.createPageAd(me, curPage, {
+          headline: d.headline, bodyText: d.bodyText,
+          budgetVnd: d.dailyBudget * d.durationDays,
+          paymentMode: d.paymentMode, months: d.installmentMonths,
+          voucherCode: d.voucherPreview ? d.voucherPreview.code : ""
+        });
+        state.pageSubScreen = "AD_MANAGER";
+        state.adDraft = null;
+        toast("📢 Đã tạo & khởi chạy quảng cáo Trang thành công!");
+        render();
+      } catch (err) { toast(err.message); }
+    });
+  }
+
+  // Page Ad Manager actions
+  document.querySelectorAll("[data-ad-toggle]").forEach((el) => {
+    el.onclick = async () => { const a = state.pageAds.find((x) => x.id === el.dataset.adToggle); if (a) { await fb.togglePageAdStatus(a.id, a.status); toast("Đã cập nhật trạng thái QC!"); } };
+  });
+  document.querySelectorAll("[data-ad-del]").forEach((el) => {
+    el.onclick = async () => { if (confirm("Xóa chiến dịch quảng cáo này?")) { await fb.deletePageAd(el.dataset.adDel); toast("Đã xóa quảng cáo!"); } };
   });
 
   // Reels Overlay
@@ -1520,8 +1665,12 @@ function wireAllEvents() {
   document.querySelectorAll("[data-open-page]").forEach((el) => {
     el.onclick = () => {
       state.viewingPageId = el.dataset.openPage;
+      state.pageSubScreen = "DETAIL";
+      state.pageDetailTab = 0;
       if (state.pagePostsUnsub) { try { state.pagePostsUnsub(); } catch {} }
+      if (state.pageAdsUnsub) { try { state.pageAdsUnsub(); } catch {} }
       state.pagePostsUnsub = fb.subscribeFanpagePosts(state.viewingPageId, (posts) => { state.fanpagePosts = posts; if (state.showPagesOverlay) render(); });
+      state.pageAdsUnsub = fb.subscribePageAds(state.viewingPageId, (ads) => { state.pageAds = ads; if (state.showPagesOverlay) render(); });
       render();
     };
   });

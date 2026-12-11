@@ -1198,3 +1198,27 @@ export async function updateVerifiedEmail(userId, email) {
   await setDoc(doc(getDb(), "user_security_meta", userId), { userId, email: clean, emailVerified: true, updatedAt: Date.now() }, { merge: true });
   await updateDoc(doc(getDb(), "users", userId), { email: clean }).catch(() => {});
 }
+
+
+export function subscribePageAds(pageId, cb) {
+  const q = query(collection(getDb(), "fanpage_ads"), where("pageId", "==", pageId));
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+  });
+}
+
+export async function togglePageAdStatus(adId, currentStatus) {
+  await updateDoc(doc(getDb(), "fanpage_ads", adId), { status: currentStatus === "ACTIVE" ? "PAUSED" : "ACTIVE" });
+}
+
+export async function deletePageAd(adId) {
+  await deleteDoc(doc(getDb(), "fanpage_ads", adId));
+}
+
+export async function updateFanpage(pageId, fields) {
+  await updateDoc(doc(getDb(), "fanpages", pageId), fields);
+}
+
+export async function deleteFanpage(pageId) {
+  await deleteDoc(doc(getDb(), "fanpages", pageId));
+}
