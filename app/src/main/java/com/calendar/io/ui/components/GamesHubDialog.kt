@@ -13,8 +13,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Warning
@@ -33,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.calendar.io.data.DoDenGameRepository
+import com.calendar.io.data.DoDenSharedRound
 import com.calendar.io.data.UserWallet
 import com.calendar.io.data.WalletRepository
 import com.calendar.io.model.UserAccount
@@ -47,13 +52,6 @@ import java.util.Locale
 import kotlin.random.Random
 
 private enum class DoDenPhase { BETTING, ROLLING, RESULT }
-
-private data class DoDenRoundHistory(
-    val roundNumber: Int,
-    val dice: List<Int>,
-    val total: Int,
-    val isTai: Boolean
-)
 
 @Composable
 fun GamesHubDialog(
@@ -70,83 +68,121 @@ fun GamesHubDialog(
     val betHistory = remember(allTransactions) {
         allTransactions.filter { it.title.contains("Đỏ Đen", ignoreCase = true) }
     }
+    val sharedHistory by remember { DoDenGameRepository.observeRecentSettledRounds(16L) }
+        .collectAsState(initial = emptyList())
+    val announcements by remember { DoDenGameRepository.observeAnnouncements(8L) }
+        .collectAsState(initial = emptyList())
+    val chatMessages by remember { DoDenGameRepository.observeGameChat(40L) }
+        .collectAsState(initial = emptyList())
+
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss dd/MM", Locale.getDefault()) }
+    val chatFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val isRestricted = wallet.isMoneyRestricted()
 
-    var roundNumber by remember { mutableIntStateOf(1) }
+    var currentRoundId by remember { mutableLongStateOf(DoDenGameRepository.currentRoundId()) }
     var phase by remember { mutableStateOf(DoDenPhase.BETTING) }
-    var countdownSec by remember { mutableIntStateOf(7) }
-    var dice by remember { mutableStateOf(listOf(3, 4, 5)) }
+    var countdownSec by remember { mutableIntStateOf(DoDenGameRepository.BETTING_SECONDS) }
+    var displayDice by remember { mutableStateOf(listOf(3, 4, 5)) }
+    var settledRoundId by remember { mutableLongStateOf(-1L) }
+
+    val liveRound by remember(currentRoundId) { DoDenGameRepository.observeRound(currentRoundId) }
+        .collectAsState(initial = DoDenSharedRound(roundId = currentRoundId))
+
     var selectedSide by remember { mutableStateOf("TAI") } // "TAI" | "XIU"
     var betInput by remember { mutableStateOf("10000") }
     var betOnTai by remember { mutableLongStateOf(0L) }
     var betOnXiu by remember { mutableLongStateOf(0L) }
     var isPlacingBet by remember { mutableStateOf(false) }
     var lastSettlement by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var history by remember { mutableStateOf<List<DoDenRoundHistory>>(emptyList()) }
+
+    var chatInput by remember { mutableStateOf("") }
+    var isSendingChat by remember { mutableStateOf(false) }
 
     val curTaiBet by rememberUpdatedState(betOnTai)
     val curXiuBet by rememberUpdatedState(betOnXiu)
     val curUserLatest by rememberUpdatedState(currentUser)
 
-    // Vòng lặp liên tục: 7 giây đặt cược -> văng xí ngầu -> kết toán -> tự động sang phiên mới
+    // Đồng hồ đồng bộ toàn cầu: mọi user đều cùng 1 phiên, cùng 7 giây đặt cược -> văng xí ngầu -> kết toán chung
     LaunchedEffect(Unit) {
         while (true) {
-            phase = DoDenPhase.BETTING
-            for (sec in 7 downTo 1) {
-                countdownSec = sec
-                delay(1_000L)
-            }
-            countdownSec = 0
-            phase = DoDenPhase.ROLLING
+            val now = System.currentTimeMillis()
+            val rid = DoDenGameRepository.currentRoundId(now)
+            val elapsed = DoDenGameRepository.elapsedInRoundMs(now)
 
-            // Hiệu ứng văng 3 viên xí ngầu
-            repeat(12) {
-                dice = listOf(Random.nextInt(1, 7), Random.nextInt(1, 7), Random.nextInt(1, 7))
-                delay(95L)
+            if (rid != currentRoundId) {
+                currentRoundId = rid
+                betOnTai = 0L
+                betOnXiu = 0L
             }
 
-            // Kết quả cuối cùng
-            val finalDice = listOf(Random.nextInt(1, 7), Random.nextInt(1, 7), Random.nextInt(1, 7))
-            val total = finalDice.sum()
-            val isTai = total >= 11
-            dice = finalDice
-            phase = DoDenPhase.RESULT
+            val bettingMs = DoDenGameRepository.BETTING_SECONDS * 1_000L
+            val rollingEndMs = bettingMs + DoDenGameRepository.ROLLING_MS
 
-            val rec = DoDenRoundHistory(roundNumber, finalDice, total, isTai)
-            history = (listOf(rec) + history).take(16)
+            when {
+                elapsed < bettingMs -> {
+                    phase = DoDenPhase.BETTING
+                    val remSec = ((bettingMs - elapsed + 999L) / 1_000L).toInt().coerceIn(1, DoDenGameRepository.BETTING_SECONDS)
+                    countdownSec = remSec
+                    delay(120L)
+                }
 
-            val stakedTai = curTaiBet
-            val stakedXiu = curXiuBet
-            val totalStaked = stakedTai + stakedXiu
-            if (totalStaked > 0L) {
-                val winningStake = if (isTai) stakedTai else stakedXiu
-                val payout = winningStake * 2L
-                if (payout > 0L) {
-                    WalletRepository.payoutDoDenWin(
-                        user = curUserLatest,
-                        payoutVnd = payout,
-                        roundNumber = roundNumber,
-                        dice = finalDice
-                    )
-                    val net = payout - totalStaked
-                    val sideTxt = if (isTai) "TÀI" else "XỈU"
-                    lastSettlement = true to "Phiên #$roundNumber ra $sideTxt ($total điểm) • Nhận +${WalletRepository.formatVnd(payout)} (Lãi ${if (net >= 0) "+" else ""}${WalletRepository.formatVnd(net)})"
-                } else {
-                    val sideTxt = if (isTai) "TÀI" else "XỈU"
-                    lastSettlement = false to "Phiên #$roundNumber ra $sideTxt ($total điểm) • Thua -${WalletRepository.formatVnd(totalStaked)}"
+                elapsed < rollingEndMs -> {
+                    phase = DoDenPhase.ROLLING
+                    countdownSec = 0
+                    displayDice = listOf(Random.nextInt(1, 7), Random.nextInt(1, 7), Random.nextInt(1, 7))
+                    delay(95L)
+                }
+
+                else -> {
+                    phase = DoDenPhase.RESULT
+                    countdownSec = 0
+                    if (settledRoundId != rid) {
+                        settledRoundId = rid
+                        val resultRound = DoDenGameRepository.ensureRoundDiceResult(rid).getOrNull()
+                        val finalDice = resultRound?.dice ?: listOf(Random.nextInt(1, 7), Random.nextInt(1, 7), Random.nextInt(1, 7))
+                        val total = finalDice.sum()
+                        val isTai = total >= 11
+                        displayDice = finalDice
+
+                        val stakedTai = curTaiBet
+                        val stakedXiu = curXiuBet
+                        val totalStaked = stakedTai + stakedXiu
+                        val shortRound = (rid % 100000L).toInt()
+                        if (totalStaked > 0L) {
+                            val winningStake = if (isTai) stakedTai else stakedXiu
+                            val payout = winningStake * 2L
+                            val sideTxt = if (isTai) "TÀI" else "XỈU"
+                            if (payout > 0L) {
+                                WalletRepository.payoutDoDenWin(
+                                    user = curUserLatest,
+                                    payoutVnd = payout,
+                                    roundNumber = shortRound,
+                                    dice = finalDice
+                                )
+                                DoDenGameRepository.announceBigWinIfEligible(
+                                    user = curUserLatest,
+                                    roundId = rid,
+                                    side = if (isTai) "TAI" else "XIU",
+                                    payoutVnd = payout
+                                )
+                                val net = payout - totalStaked
+                                lastSettlement = true to "Phiên #$shortRound ra $sideTxt ($total điểm) • Nhận +${WalletRepository.formatVnd(payout)} (Lãi ${if (net >= 0) "+" else ""}${WalletRepository.formatVnd(net)})"
+                            } else {
+                                lastSettlement = false to "Phiên #$shortRound ra $sideTxt ($total điểm) • Thua -${WalletRepository.formatVnd(totalStaked)}"
+                            }
+                        }
+                    } else if (liveRound.settled) {
+                        displayDice = liveRound.dice
+                    }
+                    delay(200L)
                 }
             }
-
-            delay(2_400L)
-            betOnTai = 0L
-            betOnXiu = 0L
-            roundNumber += 1
         }
     }
 
     val parsedAmount = betInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
     val quickChips = remember { listOf(1_000L, 5_000L, 10_000L, 50_000L, 100_000L, 500_000L) }
+    val displayRoundNo = (currentRoundId % 100000L).toInt()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -187,13 +223,13 @@ fun GamesHubDialog(
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Trò chơi • Đỏ Đen",
+                            text = "Trò chơi • Đỏ Đen Online",
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 17.sp,
                             color = Color.White
                         )
                         Text(
-                            text = "Tài Xỉu xí ngầu 7 giây / phiên",
+                            text = "Đồng bộ toàn server • 7 giây / phiên",
                             fontSize = 11.5.sp,
                             color = Color(0xFF94A3B8)
                         )
@@ -229,6 +265,77 @@ fun GamesHubDialog(
                     contentPadding = PaddingValues(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // THÔNG BÁO TỔNG RIÊNG TRONG TRÒ CHƠI (CƯỢC / THẮNG >= 50 TRIỆU)
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                            border = BorderStroke(1.5.dp, Color(0xFFFACC15).copy(alpha = 0.65f))
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0xFF451A03), Color(0xFF78350F), Color(0xFF450A0A))
+                                        )
+                                    )
+                                    .padding(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Campaign,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFDE047),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "THÔNG BÁO TỔNG ĐỎ ĐEN (≥ 50.000.000đ)",
+                                        color = Color(0xFFFDE047),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                if (announcements.isEmpty()) {
+                                    Text(
+                                        text = "Chưa có đại gia nào cược hoặc thắng trên 50.000.000đ. Hãy là người đầu tiên lên bảng vàng!",
+                                        color = Color(0xFFFEF3C7).copy(alpha = 0.85f),
+                                        fontSize = 12.sp
+                                    )
+                                } else {
+                                    announcements.take(3).forEach { ann ->
+                                        val isWin = ann.type == "BIG_WIN"
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color.Black.copy(alpha = 0.30f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                                Text(
+                                                    text = ann.message,
+                                                    color = if (isWin) Color(0xFF86EFAC) else Color(0xFFFDE68A),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                                if (ann.timestamp > 0L) {
+                                                    Text(
+                                                        text = timeFmt.format(Date(ann.timestamp)),
+                                                        color = Color(0xFFFDE68A).copy(alpha = 0.65f),
+                                                        fontSize = 10.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (isRestricted) {
                         item {
                             Surface(
@@ -254,7 +361,7 @@ fun GamesHubDialog(
                         }
                     }
 
-                    // Bàn xí ngầu chính
+                    // Bàn xí ngầu chính (Đồng bộ toàn server)
                     item {
                         Card(
                             shape = RoundedCornerShape(22.dp),
@@ -283,7 +390,7 @@ fun GamesHubDialog(
                                         color = Color.White.copy(alpha = 0.12f)
                                     ) {
                                         Text(
-                                            text = "PHIÊN #$roundNumber",
+                                            text = "PHIÊN #$displayRoundNo",
                                             color = Color(0xFFFDE68A),
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 12.sp,
@@ -294,14 +401,14 @@ fun GamesHubDialog(
                                         DoDenPhase.BETTING -> "ĐANG ĐẶT CƯỢC • ${countdownSec}s"
                                         DoDenPhase.ROLLING -> "ĐANG VĂNG XÍ NGẦU..."
                                         DoDenPhase.RESULT -> {
-                                            val total = dice.sum()
+                                            val total = displayDice.sum()
                                             if (total >= 11) "KẾT QUẢ: TÀI ($total)" else "KẾT QUẢ: XỈU ($total)"
                                         }
                                     }
                                     val statusColor = when (phase) {
                                         DoDenPhase.BETTING -> if (countdownSec <= 2) Color(0xFFEF4444) else Color(0xFF10B981)
                                         DoDenPhase.ROLLING -> Color(0xFFF59E0B)
-                                        DoDenPhase.RESULT -> if (dice.sum() >= 11) Color(0xFFEF4444) else Color(0xFF38BDF8)
+                                        DoDenPhase.RESULT -> if (displayDice.sum() >= 11) Color(0xFFEF4444) else Color(0xFF38BDF8)
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(99.dp),
@@ -324,12 +431,12 @@ fun GamesHubDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(vertical = 8.dp)
                                 ) {
-                                    dice.forEach { face ->
+                                    displayDice.forEach { face ->
                                         DiceCubeView(value = face, isRolling = phase == DoDenPhase.ROLLING)
                                     }
                                 }
 
-                                // Thanh đếm ngược hoặc kết quả điểm
+                                // Thanh đếm ngược 7s hoặc kết quả
                                 if (phase == DoDenPhase.BETTING) {
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -337,7 +444,7 @@ fun GamesHubDialog(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         LinearProgressIndicator(
-                                            progress = { countdownSec / 7f },
+                                            progress = { countdownSec / DoDenGameRepository.BETTING_SECONDS.toFloat() },
                                             color = if (countdownSec <= 2) Color(0xFFEF4444) else Color(0xFFF59E0B),
                                             trackColor = Color.White.copy(alpha = 0.14f),
                                             modifier = Modifier
@@ -346,7 +453,7 @@ fun GamesHubDialog(
                                                 .clip(RoundedCornerShape(99.dp))
                                         )
                                         Text(
-                                            text = "Còn $countdownSec giây để đặt cược...",
+                                            text = "Còn $countdownSec giây để đặt cược chung bàn...",
                                             color = Color(0xFFCBD5E1),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
@@ -360,7 +467,7 @@ fun GamesHubDialog(
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 } else {
-                                    val total = dice.sum()
+                                    val total = displayDice.sum()
                                     val isTai = total >= 11
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
@@ -368,7 +475,7 @@ fun GamesHubDialog(
                                         modifier = Modifier.padding(top = 2.dp)
                                     ) {
                                         Text(
-                                            text = "${if (isTai) "🔴 TÀI" else "⚫ XỈU"} • ${dice.joinToString(" + ")} = $total ĐIỂM",
+                                            text = "${if (isTai) "🔴 TÀI" else "⚫ XỈU"} • ${displayDice.joinToString(" + ")} = $total ĐIỂM",
                                             color = Color.White,
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 15.sp,
@@ -380,7 +487,7 @@ fun GamesHubDialog(
                         }
                     }
 
-                    // Thông báo kết toán gần nhất
+                    // Thông báo kết toán gần nhất của bạn
                     lastSettlement?.let { (won, msg) ->
                         item {
                             Surface(
@@ -400,8 +507,8 @@ fun GamesHubDialog(
                         }
                     }
 
-                    // Cầu lịch sử các phiên gần nhất
-                    if (history.isNotEmpty()) {
+                    // Cầu lịch sử chung toàn server
+                    if (sharedHistory.isNotEmpty()) {
                         item {
                             Card(
                                 shape = RoundedCornerShape(14.dp),
@@ -414,13 +521,13 @@ fun GamesHubDialog(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "Lịch sử cầu (${history.size} phiên gần nhất)",
+                                        text = "Lịch sử cầu chung (${sharedHistory.size} phiên gần nhất)",
                                         color = Color(0xFF94A3B8),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(history, key = { it.roundNumber }) { h ->
+                                        items(sharedHistory, key = { it.roundId }) { h ->
                                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                                 Box(
                                                     contentAlignment = Alignment.Center,
@@ -450,7 +557,7 @@ fun GamesHubDialog(
                         }
                     }
 
-                    // 2 Cửa cược TÀI (Đỏ) & XỈU (Đen)
+                    // 2 Cửa cược TÀI (Đỏ) & XỈU (Đen) hiển thị tổng cược toàn server
                     item {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -459,9 +566,11 @@ fun GamesHubDialog(
                             BetSideCard(
                                 title = "TÀI",
                                 subtitle = "11 – 18 điểm • x2",
+                                tableTotalVnd = liveRound.totalTaiVnd,
+                                tableBetsCount = liveRound.taiBetsCount,
                                 placedAmount = betOnTai,
                                 isSelected = selectedSide == "TAI",
-                                isWinnerHighlight = phase == DoDenPhase.RESULT && dice.sum() >= 11,
+                                isWinnerHighlight = phase == DoDenPhase.RESULT && displayDice.sum() >= 11,
                                 bgColors = listOf(Color(0xFFB91C1C), Color(0xFFDC2626)),
                                 onClick = { selectedSide = "TAI" },
                                 modifier = Modifier.weight(1f)
@@ -469,9 +578,11 @@ fun GamesHubDialog(
                             BetSideCard(
                                 title = "XỈU",
                                 subtitle = "3 – 10 điểm • x2",
+                                tableTotalVnd = liveRound.totalXiuVnd,
+                                tableBetsCount = liveRound.xiuBetsCount,
                                 placedAmount = betOnXiu,
                                 isSelected = selectedSide == "XIU",
-                                isWinnerHighlight = phase == DoDenPhase.RESULT && dice.sum() <= 10,
+                                isWinnerHighlight = phase == DoDenPhase.RESULT && displayDice.sum() <= 10,
                                 bgColors = listOf(Color(0xFF1E293B), Color(0xFF0F172A)),
                                 onClick = { selectedSide = "XIU" },
                                 modifier = Modifier.weight(1f)
@@ -564,16 +675,30 @@ fun GamesHubDialog(
                                     onClick = {
                                         val amt = parsedAmount
                                         val side = selectedSide
-                                        val round = roundNumber
+                                        val rid = currentRoundId
+                                        val shortNo = (rid % 100000L).toInt()
                                         isPlacingBet = true
                                         scope.launch {
                                             WalletRepository.placeDoDenBet(
                                                 user = currentUser,
                                                 side = side,
                                                 amountVnd = amt,
-                                                roundNumber = round
+                                                roundNumber = shortNo
                                             ).onSuccess {
-                                                if (side == "TAI") betOnTai += amt else betOnXiu += amt
+                                                val newSideTotal = if (side == "TAI") {
+                                                    betOnTai += amt
+                                                    betOnTai
+                                                } else {
+                                                    betOnXiu += amt
+                                                    betOnXiu
+                                                }
+                                                DoDenGameRepository.recordSharedTableBet(
+                                                    user = currentUser,
+                                                    roundId = rid,
+                                                    side = side,
+                                                    betAmountVnd = amt,
+                                                    cumulativeSideBetVnd = newSideTotal
+                                                )
                                                 Toast.makeText(
                                                     context,
                                                     "Đã cược ${WalletRepository.formatVnd(amt)} vào cửa ${if (side == "TAI") "TÀI" else "XỈU"}!",
@@ -605,6 +730,145 @@ fun GamesHubDialog(
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // Ô CHAT TRỰC TUYẾN CHO TRÒ CHƠI
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
+                            border = BorderStroke(1.dp, Color(0xFF1F2937))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Chat,
+                                        contentDescription = null,
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Phòng Chat Đỏ Đen (${chatMessages.size})",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFF0B1120),
+                                    border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 110.dp, max = 210.dp)
+                                ) {
+                                    if (chatMessages.isEmpty()) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(16.dp)
+                                        ) {
+                                            Text(
+                                                text = "Chưa có tin nhắn nào. Hãy giao lưu cùng người chơi khác!",
+                                                color = Color(0xFF64748B),
+                                                fontSize = 12.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    } else {
+                                        LazyColumn(
+                                            contentPadding = PaddingValues(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(chatMessages, key = { it.id }) { m ->
+                                                val mine = m.senderId == currentUser.id
+                                                Row(
+                                                    verticalAlignment = Alignment.Top,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    UserAvatarView(avatarData = m.senderAvatar, size = 28.dp)
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = m.senderName,
+                                                                color = if (mine) EmeraldPrimary else Color(0xFF38BDF8),
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 12.sp
+                                                            )
+                                                            Text(
+                                                                text = if (m.timestamp > 0L) chatFmt.format(Date(m.timestamp)) else "",
+                                                                color = Color(0xFF64748B),
+                                                                fontSize = 10.sp
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = m.content,
+                                                            color = Color(0xFFE2E8F0),
+                                                            fontSize = 12.5.sp
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = chatInput,
+                                        onValueChange = { chatInput = it.take(240) },
+                                        placeholder = { Text("Nhắn tin phòng Đỏ Đen...", color = Color(0xFF64748B), fontSize = 13.sp) },
+                                        singleLine = true,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White,
+                                            focusedBorderColor = Color(0xFF38BDF8),
+                                            unfocusedBorderColor = Color(0xFF334155)
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledIconButton(
+                                        enabled = !isSendingChat && chatInput.isNotBlank(),
+                                        onClick = {
+                                            val text = chatInput.trim()
+                                            if (text.isEmpty()) return@FilledIconButton
+                                            isSendingChat = true
+                                            scope.launch {
+                                                DoDenGameRepository.sendGameChatMessage(currentUser, text)
+                                                    .onSuccess { chatInput = "" }
+                                                    .onFailure { err ->
+                                                        Toast.makeText(context, err.message ?: "Không thể gửi tin nhắn", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                isSendingChat = false
+                                            }
+                                        },
+                                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF2563EB)),
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gửi", tint = Color.White)
+                                    }
                                 }
                             }
                         }
@@ -713,6 +977,8 @@ fun GamesHubDialog(
 private fun BetSideCard(
     title: String,
     subtitle: String,
+    tableTotalVnd: Long,
+    tableBetsCount: Long,
     placedAmount: Long,
     isSelected: Boolean,
     isWinnerHighlight: Boolean,
@@ -738,7 +1004,7 @@ private fun BetSideCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Brush.verticalGradient(bgColors))
-                .padding(vertical = 16.dp, horizontal = 10.dp)
+                .padding(vertical = 14.dp, horizontal = 10.dp)
         ) {
             Text(
                 text = title,
@@ -752,14 +1018,21 @@ private fun BetSideCard(
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold
             )
-            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Tổng bàn: ${WalletRepository.formatVnd(tableTotalVnd)} ($tableBetsCount)",
+                color = Color(0xFFFDE68A),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(2.dp))
             Surface(
                 shape = RoundedCornerShape(99.dp),
                 color = Color.Black.copy(alpha = 0.32f)
             ) {
                 Text(
-                    text = if (placedAmount > 0L) "Đã cược: ${WalletRepository.formatVnd(placedAmount)}" else "Chạm để chọn",
-                    color = if (placedAmount > 0L) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                    text = if (placedAmount > 0L) "Bạn cược: ${WalletRepository.formatVnd(placedAmount)}" else "Chạm để chọn",
+                    color = if (placedAmount > 0L) Color(0xFF86EFAC) else Color(0xFFCBD5E1),
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.5.sp,
                     textAlign = TextAlign.Center,
