@@ -1,6 +1,10 @@
 # Chat Online Web — DirectAdmin / LiteSpeed Configuration (hongocnam.id.vn)
 DirectoryIndex index.html
 
+<Files "smtp_config.php">
+  Require all denied
+</Files>
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
 

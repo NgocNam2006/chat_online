@@ -1,4 +1,4 @@
-import * as fb from "./firebase-service.js?v=7.3.5";
+import * as fb from "./firebase-service.js?v=7.3.6";
 
 function vnd(n) {
   return Number(n || 0).toLocaleString("vi-VN") + "đ";
@@ -520,7 +520,12 @@ export function buildSecurityOverlayHtml(state, helpers) {
   const { esc, liveSelf } = helpers;
   const me = liveSelf();
   const sec = state.userSecurity || {};
-  const has2fa = sec.twoFactorEnabled || sec.authenticatorEnabled;
+  const has2fa = Boolean(sec.twoFactorEnabled || sec.authenticatorEnabled);
+  const activeSessions = (state.loginSessions || []).filter((s) => s.isActive !== false);
+  const latestSession = activeSessions[0];
+  const emailLogs = state.emailLogs || [];
+  const savedLogin = sec.savedLoginEnabled !== false;
+
   return `
     <div class="overlay-page">
       <div class="overlay-inner">
@@ -530,12 +535,12 @@ export function buildSecurityOverlayHtml(state, helpers) {
         </div>
         <div class="page-body">
           <div class="sec-group">
-            <div class="sec-row">
+            <div class="sec-row" id="sec-check-row">
               <div style="display:flex;align-items:center;gap:12px;">
-                <span class="material-symbols-rounded" style="color:var(--emerald);font-size:26px;">verified_user</span>
+                <span class="material-symbols-rounded" style="color:${has2fa && sec.emailVerified ? "var(--emerald)" : "var(--amber)"};font-size:26px;">verified_user</span>
                 <div>
                   <div style="font-weight:700;">Kiểm tra bảo mật tài khoản</div>
-                  <div style="font-size:12px;color:var(--emerald);">${has2fa ? "Tài khoản đã được bảo vệ tốt" : "Đề xuất bật xác thực 2 yếu tố trên app Android"}</div>
+                  <div style="font-size:12px;color:${has2fa && sec.emailVerified ? "var(--emerald)" : "var(--amber)"};">${has2fa && sec.emailVerified ? "Tài khoản đã được bảo vệ tốt" : "Nhấn để xem các đề xuất bảo mật"}</div>
                 </div>
               </div>
               <span class="material-symbols-rounded" style="color:var(--text-muted);">chevron_right</span>
@@ -544,28 +549,32 @@ export function buildSecurityOverlayHtml(state, helpers) {
 
           <div style="font-weight:800;font-size:15px;margin-top:6px;">Đăng nhập và khôi phục</div>
           <div class="sec-group">
-            <div class="sec-row">
-              <div><div style="font-weight:700;">Thông tin liên hệ</div><div style="font-size:12px;color:var(--text-muted);">${esc(sec.email || me.email || "Chưa liên kết Email")} ${sec.emailVerified ? "• Đã xác minh" : ""}</div></div>
+            <div class="sec-row" id="sec-contact-row">
+              <div><div style="font-weight:700;">Thông tin liên hệ</div><div style="font-size:12px;color:var(--text-muted);">${esc(sec.email || me.email || "Chưa liên kết Email")} ${sec.emailVerified ? "• Đã xác minh" : "• Chưa xác minh"}</div></div>
               <span class="material-symbols-rounded" style="color:var(--text-muted);">chevron_right</span>
             </div>
             <div class="sec-row" id="sec-change-pass-row">
               <div><div style="font-weight:700;">Đổi mật khẩu</div><div style="font-size:12px;color:var(--text-muted);">Cập nhật mật khẩu tài khoản</div></div>
               <span class="material-symbols-rounded" style="color:var(--text-muted);">chevron_right</span>
             </div>
-            <div class="sec-row">
-              <div><div style="font-weight:700;">Xác thực 2 yếu tố</div><div style="font-size:12px;color:var(--text-muted);">${has2fa ? "Đang bật • Gmail / Authenticator" : "Chưa bật"}</div></div>
+            <div class="sec-row" id="sec-2fa-row">
+              <div><div style="font-weight:700;">Xác thực 2 yếu tố</div><div style="font-size:12px;color:var(--text-muted);">${sec.twoFactorEnabled && sec.authenticatorEnabled ? "Đang bật • Gmail & Authenticator" : sec.twoFactorEnabled ? "Đang bật • Gửi mã qua Gmail" : sec.authenticatorEnabled ? "Đang bật • Ứng dụng Authenticator" : "Chưa bật"}</div></div>
               <span class="material-symbols-rounded" style="color:var(--text-muted);">chevron_right</span>
             </div>
-            <div class="sec-row">
-              <div><div style="font-weight:700;">Thông tin đăng nhập đã lưu</div><div style="font-size:12px;color:var(--text-muted);">Đang bật trên trình duyệt này</div></div>
+            <div class="sec-row" id="sec-saved-login-row">
+              <div><div style="font-weight:700;">Thông tin đăng nhập đã lưu</div><div style="font-size:12px;color:var(--text-muted);">${savedLogin ? "Đang bật trên thiết bị này" : "Đã tắt lưu đăng nhập"}</div></div>
               <span class="material-symbols-rounded" style="color:var(--text-muted);">chevron_right</span>
             </div>
           </div>
 
           <div style="font-weight:800;font-size:15px;margin-top:6px;">Kiểm tra bảo mật</div>
           <div class="sec-group">
-            <div class="sec-row">
-              <div><div style="font-weight:700;">Nơi bạn đăng nhập</div><div style="font-size:12px;color:var(--text-muted);">Trình duyệt Web • hongocnam.id.vn</div></div>
+            <div class="sec-row" id="sec-sessions-row">
+              <div><div style="font-weight:700;">Nơi bạn đăng nhập</div><div style="font-size:12px;color:var(--text-muted);">${latestSession ? `${esc(latestSession.deviceName || "Thiết bị")} • ${fmtFullTime(latestSession.loginAt)}` : "Trình duyệt Web • hongocnam.id.vn"}</div></div>
+              <span class="material-symbols-rounded" style="color:var(--text-muted);">chevron_right</span>
+            </div>
+            <div class="sec-row" id="sec-emails-row">
+              <div><div style="font-weight:700;">Email từ hệ thống</div><div style="font-size:12px;color:var(--text-muted);">${emailLogs.length} email bảo mật gần đây</div></div>
               <span class="material-symbols-rounded" style="color:var(--text-muted);">chevron_right</span>
             </div>
           </div>

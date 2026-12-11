@@ -273,7 +273,7 @@ export async function deleteGuestAccountComplete(userId) {
   await Promise.all([
     del(doc(firestore, "users", userId)),
     del(doc(firestore, "user_social_meta", userId)),
-    del(doc(firestore, "user_security", userId)),
+    del(doc(firestore, "user_security_meta", userId)),
     del(doc(firestore, "user_wallets", userId))
   ]);
   try {
@@ -321,7 +321,7 @@ export function subscribeUserMeta(cb) {
 }
 
 export function subscribeUserSecurity(userId, cb) {
-  return onSnapshot(doc(getDb(), "user_security", userId), (snap) => {
+  return onSnapshot(doc(getDb(), "user_security_meta", userId), (snap) => {
     const d = snap.exists() ? snap.data() : {};
     cb({
       userId,
@@ -1051,7 +1051,7 @@ export async function checkRegisterAvailability(username, email) {
   const exEmail = await getDocs(query(collection(firestore, "users"), where("email", "==", cleanEmail), limit(1)));
   if (!exEmail.empty) throw new Error("Email này đã được đăng ký cho tài khoản khác!");
 
-  const exSec = await getDocs(query(collection(firestore, "user_security"), where("email", "==", cleanEmail), limit(1)));
+  const exSec = await getDocs(query(collection(firestore, "user_security_meta"), where("email", "==", cleanEmail), limit(1)));
   if (!exSec.empty) throw new Error("Email này đã được liên kết với tài khoản khác!");
 
   return { cleanUser, cleanEmail };
@@ -1070,7 +1070,7 @@ export async function findAccountForPasswordReset(identifier) {
     userDoc = byUser.docs[0];
     email = (userDoc.data().email || "").trim().toLowerCase();
     if (!isValidEmail(email)) {
-      const secSnap = await getDoc(doc(firestore, "user_security", userDoc.id));
+      const secSnap = await getDoc(doc(firestore, "user_security_meta", userDoc.id));
       if (secSnap.exists()) email = (secSnap.data().email || "").trim().toLowerCase();
     }
   } else if (clean.includes("@")) {
@@ -1079,7 +1079,7 @@ export async function findAccountForPasswordReset(identifier) {
       userDoc = byEmail.docs[0];
       email = clean;
     } else {
-      const bySec = await getDocs(query(collection(firestore, "user_security"), where("email", "==", clean), limit(1)));
+      const bySec = await getDocs(query(collection(firestore, "user_security_meta"), where("email", "==", clean), limit(1)));
       if (!bySec.empty) {
         const uid = bySec.docs[0].id;
         const uSnap = await getDoc(doc(firestore, "users", uid));
@@ -1159,13 +1159,42 @@ export async function resetPasswordWithVerifiedEmail(userId, newPassword) {
   if (!newPassword || newPassword.length < 6) throw new Error("Mật khẩu mới tối thiểu 6 ký tự");
   const newHash = await hashPassword(newPassword);
   await updateDoc(doc(getDb(), "users", userId), { passwordHash: newHash });
-  await setDoc(doc(getDb(), "user_security", userId), { lastPasswordChangeAt: Date.now(), updatedAt: Date.now() }, { merge: true }).catch(() => {});
+  await setDoc(doc(getDb(), "user_security_meta", userId), { lastPasswordChangeAt: Date.now(), updatedAt: Date.now() }, { merge: true }).catch(() => {});
 }
 
 export async function markEmailVerifiedForUser(userId, email) {
   await setDoc(
-    doc(getDb(), "user_security", userId),
+    doc(getDb(), "user_security_meta", userId),
     { userId, email: email.trim().toLowerCase(), emailVerified: true, updatedAt: Date.now() },
     { merge: true }
   ).catch(() => {});
+}
+
+
+export function subscribeLoginSessions(userId, cb) {
+  const q = query(collection(getDb(), "user_login_sessions"), where("userId", "==", userId));
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.loginAt || 0) - (a.loginAt || 0)));
+  });
+}
+
+export async function revokeLoginSession(sessionDocId) {
+  await updateDoc(doc(getDb(), "user_login_sessions", sessionDocId), { isActive: false, revokedAt: Date.now() }).catch(() => {});
+}
+
+export function subscribeEmailLogs(userId, cb) {
+  const q = query(collection(getDb(), "user_email_logs"), where("userId", "==", userId));
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.sentAt || 0) - (a.sentAt || 0)));
+  });
+}
+
+export async function updateSecurityMeta(userId, fields) {
+  await setDoc(doc(getDb(), "user_security_meta", userId), { userId, ...fields, updatedAt: Date.now() }, { merge: true });
+}
+
+export async function updateVerifiedEmail(userId, email) {
+  const clean = (email || "").trim().toLowerCase();
+  await setDoc(doc(getDb(), "user_security_meta", userId), { userId, email: clean, emailVerified: true, updatedAt: Date.now() }, { merge: true });
+  await updateDoc(doc(getDb(), "users", userId), { email: clean }).catch(() => {});
 }

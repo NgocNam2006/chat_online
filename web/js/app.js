@@ -1,5 +1,5 @@
-import * as fb from "./firebase-service.js?v=7.3.5";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.5";
+import * as fb from "./firebase-service.js?v=7.3.6";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.6";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -63,6 +63,8 @@ const state = {
   users: [],
   userMeta: {},
   userSecurity: {},
+  loginSessions: [],
+  emailLogs: [],
   allWallets: {},
   wallet: { balanceVnd: 0, debtVnd: 0, isOverdueBadDebt: false },
   walletTx: [],
@@ -202,6 +204,8 @@ function startSubscriptions() {
     }),
     fb.subscribeUserMeta((m) => { state.userMeta = m; render(); }),
     fb.subscribeUserSecurity(me.id, (s) => { state.userSecurity = s; if (state.tab === "settings" || state.showSecurityOverlay) render(); }),
+    fb.subscribeLoginSessions(me.id, (ls) => { state.loginSessions = ls; if (state.showSecurityOverlay) render(); }),
+    fb.subscribeEmailLogs(me.id, (el) => { state.emailLogs = el; if (state.showSecurityOverlay) render(); }),
     fb.subscribeAllWallets((w) => { state.allWallets = w; if (state.tab === "admin") render(); }),
     fb.subscribeWallet(me.id, (w) => { state.wallet = w; if (state.showOrdersOverlay) render(); }),
     fb.subscribeWalletTransactions(me.id, (t) => { state.walletTx = t; if (state.showOrdersOverlay) render(); }),
@@ -1219,6 +1223,165 @@ function wireAllEvents() {
   // Settings & Security
   byId("btn-open-security", () => { state.showSecurityOverlay = true; render(); });
   byId("sec-close", () => { state.showSecurityOverlay = false; render(); });
+  byId("sec-check-row", () => {
+    const sec = state.userSecurity || {};
+    const has2fa = Boolean(sec.twoFactorEnabled || sec.authenticatorEnabled);
+    openModal("Kiểm tra bảo mật tài khoản", `
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div class="card-inner">
+          <strong style="color:${sec.emailVerified ? "var(--emerald)" : "var(--amber)"};">${sec.emailVerified ? "✅ Email đã xác minh" : "⚠️ Chưa xác minh Email"}</strong>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">${esc(sec.email || me.email || "Chưa liên kết Email")}</div>
+        </div>
+        <div class="card-inner">
+          <strong style="color:${has2fa ? "var(--emerald)" : "var(--amber)"};">${has2fa ? "✅ Xác thực 2 yếu tố đang bật" : "⚠️ Chưa bật xác thực 2 yếu tố (2FA)"}</strong>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">Bảo vệ tài khoản khi đăng nhập trên thiết bị lạ.</div>
+        </div>
+        <div class="card-inner">
+          <strong style="color:var(--emerald);">✅ Mật khẩu được mã hóa SHA-256</strong>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">Đồng bộ an toàn giữa ứng dụng Android và Web.</div>
+        </div>
+      </div>
+    `);
+  });
+  byId("sec-contact-row", () => {
+    const sec = state.userSecurity || {};
+    let pendingEmail = "";
+    const drawEmailModal = (otpStep = false) => {
+      openModal("Thông tin liên hệ (Email)", otpStep ? `
+        <p style="font-size:13px;color:var(--text-muted);margin-bottom:10px;">Nhập mã 6 số đã gửi tới <strong>${esc(pendingEmail)}</strong>:</p>
+        <div class="form-group"><input id="sc-otp" class="input" maxlength="6" inputmode="numeric" placeholder="Nhập 6 chữ số..." style="text-align:center;font-weight:800;letter-spacing:4px;font-size:18px;" /></div>
+        <button id="sc-verify-btn" class="btn btn-emerald btn-full">Xác minh & Lưu Email</button>
+      ` : `
+        <div class="form-group"><label class="form-label">Địa chỉ Email hiện tại / mới</label><input id="sc-email" type="email" class="input" value="${esc(sec.email || me.email || "")}" placeholder="email@gmail.com" /></div>
+        <button id="sc-send-btn" class="btn btn-primary btn-full">Gửi mã xác minh qua Email</button>
+      `, () => {
+        if (!otpStep) {
+          document.getElementById("sc-send-btn").onclick = async () => {
+            const em = document.getElementById("sc-email").value.trim().toLowerCase();
+            try {
+              await fb.requestEmailOtp(em, "REGISTER", me.displayName);
+              pendingEmail = em;
+              toast(`Đã gửi mã 6 số tới ${em}!`);
+              drawEmailModal(true);
+            } catch (err) { toast(err.message); }
+          };
+        } else {
+          document.getElementById("sc-verify-btn").onclick = async () => {
+            try {
+              await fb.verifyEmailOtp(pendingEmail, "REGISTER", document.getElementById("sc-otp").value);
+              await fb.updateVerifiedEmail(me.id, pendingEmail);
+              closeModal();
+              toast("✅ Đã xác minh và cập nhật Email liên hệ!");
+            } catch (err) { toast(err.message); }
+          };
+        }
+      });
+    };
+    drawEmailModal(false);
+  });
+  byId("sec-change-pass-row", () => {
+    openModal("Đổi mật khẩu", `
+      <div class="form-group"><label class="form-label">Mật khẩu hiện tại</label><input id="mp-old" type="password" class="input" /></div>
+      <div class="form-group"><label class="form-label">Mật khẩu mới (tối thiểu 6 ký tự)</label><input id="mp-new" type="password" class="input" /></div>
+      <div class="form-group"><label class="form-label">Nhập lại mật khẩu mới</label><input id="mp-cfm" type="password" class="input" /></div>
+      <button id="mp-go" class="btn btn-emerald btn-full">Cập nhật mật khẩu</button>
+    `, () => {
+      document.getElementById("mp-go").onclick = async () => {
+        const o = document.getElementById("mp-old").value, n = document.getElementById("mp-new").value, c = document.getElementById("mp-cfm").value;
+        if (n !== c) return toast("Xác nhận mật khẩu không khớp!");
+        try { await fb.changePassword(me.id, o, n); closeModal(); toast("Đổi mật khẩu thành công!"); }
+        catch (err) { toast(err.message); }
+      };
+    });
+  });
+  byId("sec-2fa-row", () => {
+    const sec = state.userSecurity || {};
+    const email2fa = Boolean(sec.twoFactorEnabled);
+    const auth2fa = Boolean(sec.authenticatorEnabled);
+    openModal("Xác thực 2 yếu tố (2FA)", `
+      <div class="card-inner" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div style="padding-right:10px;">
+          <strong>📧 Gửi mã qua Gmail</strong>
+          <div style="font-size:12px;color:var(--text-muted);">${esc(sec.email || me.email || "Cần liên kết Email trước")}</div>
+        </div>
+        <button id="s2fa-email-btn" class="btn ${email2fa ? "btn-emerald" : "btn-soft"} btn-xs">${email2fa ? "ĐANG BẬT" : "TẮT"}</button>
+      </div>
+      <div class="card-inner" style="display:flex;justify-content:space-between;align-items:center;">
+        <div style="padding-right:10px;">
+          <strong>🔐 Ứng dụng Google Authenticator</strong>
+          <div style="font-size:12px;color:var(--text-muted);">${auth2fa ? "Đang kích hoạt (thiết lập trên app Android)" : "Chưa bật (có thể quét QR trên app Android)"}</div>
+        </div>
+        <button id="s2fa-auth-btn" class="btn ${auth2fa ? "btn-danger" : "btn-soft"} btn-xs" ${!auth2fa ? "disabled" : ""}>${auth2fa ? "Tắt" : "TẮT"}</button>
+      </div>
+    `, () => {
+      document.getElementById("s2fa-email-btn").onclick = async () => {
+        if (!email2fa && !(sec.email || me.email)) return toast("Hãy liên kết Email ở mục Thông tin liên hệ trước!");
+        await fb.updateSecurityMeta(me.id, { twoFactorEnabled: !email2fa });
+        closeModal();
+        toast(!email2fa ? "Đã BẬT xác thực 2 yếu tố qua Gmail!" : "Đã TẮT xác thực 2 yếu tố qua Gmail");
+      };
+      const ab = document.getElementById("s2fa-auth-btn");
+      if (ab && auth2fa) ab.onclick = async () => {
+        await fb.updateSecurityMeta(me.id, { authenticatorEnabled: false });
+        closeModal();
+        toast("Đã tắt xác thực qua Google Authenticator");
+      };
+    });
+  });
+  byId("sec-saved-login-row", () => {
+    const sec = state.userSecurity || {};
+    const cur = sec.savedLoginEnabled !== false;
+    openModal("Thông tin đăng nhập đã lưu", `
+      <div class="card-inner" style="display:flex;justify-content:space-between;align-items:center;">
+        <div style="padding-right:10px;">
+          <strong>Lưu phiên đăng nhập tự động</strong>
+          <div style="font-size:12px;color:var(--text-muted);">Ghi nhớ tài khoản trên trình duyệt & thiết bị của bạn.</div>
+        </div>
+        <button id="ssl-toggle" class="btn ${cur ? "btn-primary" : "btn-soft"} btn-xs">${cur ? "ĐANG BẬT" : "TẮT"}</button>
+      </div>
+    `, () => {
+      document.getElementById("ssl-toggle").onclick = async () => {
+        await fb.updateSecurityMeta(me.id, { savedLoginEnabled: !cur });
+        closeModal();
+        toast(!cur ? "Đã BẬT lưu thông tin đăng nhập" : "Đã TẮT lưu thông tin đăng nhập");
+      };
+    });
+  });
+  byId("sec-sessions-row", () => {
+    const sessions = (state.loginSessions || []).filter((s) => s.isActive !== false);
+    openModal("Nơi bạn đăng nhập", `
+      <div class="card-inner" style="margin-bottom:10px;">
+        <strong>🌐 Trình duyệt Web hiện tại</strong>
+        <div style="font-size:12px;color:var(--emerald);">Đang hoạt động • hongocnam.id.vn</div>
+      </div>
+      ${sessions.map((s) => `
+        <div class="card-inner" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <div>
+            <strong>📱 ${esc(s.deviceName || "Thiết bị")}</strong>
+            <div style="font-size:11.5px;color:var(--text-muted);">${esc(s.androidVersion || "")} • ${formatTime(s.loginAt)}</div>
+          </div>
+          <button class="btn btn-outline btn-xs" style="color:var(--danger);" data-revoke-sess="${esc(s.id)}">Đăng xuất</button>
+        </div>`).join("") || `<div style="font-size:12.5px;color:var(--text-muted);">Không có phiên thiết bị Android nào khác.</div>`}
+    `, () => {
+      document.querySelectorAll("[data-revoke-sess]").forEach((el) => {
+        el.onclick = async () => {
+          await fb.revokeLoginSession(el.dataset.revokeSess);
+          toast("Đã gửi lệnh đăng xuất thiết bị!");
+          closeModal();
+        };
+      });
+    });
+  });
+  byId("sec-emails-row", () => {
+    const logs = state.emailLogs || [];
+    openModal("Email từ hệ thống", logs.length === 0
+      ? `<div style="text-align:center;color:var(--text-muted);padding:18px;">Chưa có email bảo mật nào được ghi nhận.</div>`
+      : logs.slice(0, 20).map((l) => `
+          <div class="card-inner" style="margin-bottom:8px;">
+            <strong style="font-size:13.5px;">📧 ${esc(l.subject || l.purpose || "Email bảo mật")}</strong>
+            <div style="font-size:12px;color:var(--text-muted);">Tới: ${esc(l.toEmail)} • ${formatTime(l.sentAt)}</div>
+          </div>`).join(""));
+  });
   byId("btn-settings-verify", () => { if (!guardGuest()) { state.showOrdersOverlay = true; state.ordersTab = 1; render(); } });
   byId("settings-guest-overlay", () => toast(GUEST_MSG));
   byId("btn-settings-logout", performLogout);
