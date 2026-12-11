@@ -1197,7 +1197,8 @@ object WalletRepository {
         userId: String,
         userName: String,
         payoutVnd: Long,
-        roomCode: String
+        roomCode: String,
+        rankLabel: String = "Hạng Nhất"
     ): Result<UserWallet> = runCatching {
         if (payoutVnd <= 0L) return@runCatching getWalletOnce(userId)
         val now = System.currentTimeMillis()
@@ -1211,8 +1212,8 @@ object WalletRepository {
             amountVnd = payoutVnd,
             balanceAfterVnd = newBal,
             debtAfterVnd = cur.debtVnd,
-            title = "Thắng Tiến Lên • Phòng $roomCode",
-            note = "Nhất ván bài Tiến Lên (+${formatVnd(payoutVnd)})",
+            title = "Tiến Lên ($rankLabel) • Phòng $roomCode",
+            note = "Nhận thưởng/hoàn $rankLabel (+${formatVnd(payoutVnd)})",
             actorName = userName
         )
         updated

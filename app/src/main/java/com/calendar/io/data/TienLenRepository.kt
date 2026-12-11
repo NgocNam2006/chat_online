@@ -16,7 +16,9 @@ data class TienLenPlayer(
     val avatar: String = "😀",
     val isBot: Boolean = false,
     val hand: List<Int> = emptyList(),
-    val passed: Boolean = false
+    val passed: Boolean = false,
+    val finishRank: Int = 0, // 0 = đang chơi, 1 = Nhất, 2 = Nhì, 3 = Ba, 4 = Bét
+    val payoutVnd: Long = 0L // Tổng Coin nhận lại/thắng sau khi kết toán ván
 )
 
 data class TienLenRoom(
@@ -30,6 +32,7 @@ data class TienLenRoom(
     val betAmountVnd: Long = 10_000L,
     val status: String = "WAITING", // WAITING | PLAYING | FINISHED
     val players: List<TienLenPlayer> = emptyList(),
+    val finishOrderIds: List<String> = emptyList(),
     val currentTurnIndex: Int = 0,
     val lastPlayedByIndex: Int = -1,
     val tableCards: List<Int> = emptyList(),
@@ -37,6 +40,7 @@ data class TienLenRoom(
     val winnerId: String = "",
     val winnerName: String = "",
     val potVnd: Long = 0L,
+    val distributablePotVnd: Long = 0L,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 )
@@ -53,6 +57,22 @@ data class TienLenChatMessage(
 object TienLenRepository {
     private val db: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
     private val BOT_AVATARS = listOf("🤖", "🦊", "🐯", "🐼")
+
+    fun rankTitle(rank: Int, totalPlayers: Int): String = when {
+        rank == 1 -> "Hạng Nhất"
+        rank == totalPlayers && totalPlayers >= 2 -> "Hạng Bét"
+        rank == 2 -> "Hạng Nhì"
+        rank == 3 -> "Hạng 3"
+        else -> "Hạng $rank"
+    }
+
+    fun rankShortBadge(rank: Int, totalPlayers: Int): String = when {
+        rank == 1 -> "🥇 Nhất"
+        rank == totalPlayers && totalPlayers >= 2 -> "💀 Bét"
+        rank == 2 -> "🥈 Nhì"
+        rank == 3 -> "🥉 Hạng 3"
+        else -> "#$rank"
+    }
 
     fun observeRooms(): Flow<List<TienLenRoom>> = callbackFlow {
         val reg = db.collection("tienlen_rooms")
@@ -230,7 +250,7 @@ object TienLenRepository {
         val deck = (0..51).shuffled(Random(System.currentTimeMillis()))
         val dealtPlayers = room.players.mapIndexed { idx, p ->
             val hand = deck.subList(idx * 13, (idx + 1) * 13).sorted()
-            p.copy(hand = hand, passed = false)
+            p.copy(hand = hand, passed = false, finishRank = 0, payoutVnd = 0L)
         }
 
         // Ai cầm lá nhỏ nhất (ưu tiên 3♠ = 0) đánh trước
@@ -245,16 +265,20 @@ object TienLenRepository {
         }
 
         val now = System.currentTimeMillis()
+        val totalPot = room.betAmountVnd * dealtPlayers.size.toLong()
+        val distPot = if (dealtPlayers.size == 4) totalPot - (room.betAmountVnd / 2L) else totalPot
         val updated = room.copy(
             status = "PLAYING",
             players = dealtPlayers,
+            finishOrderIds = emptyList(),
             currentTurnIndex = firstSeat,
             lastPlayedByIndex = -1,
             tableCards = emptyList(),
             tableLabel = "Ván mới • ${dealtPlayers[firstSeat].name} đi trước",
             winnerId = "",
             winnerName = "",
-            potVnd = room.betAmountVnd * dealtPlayers.size.toLong(),
+            potVnd = totalPot,
+            distributablePotVnd = distPot,
             updatedAt = now
         )
         db.collection("tienlen_rooms").document(room.id).set(roomToMap(updated)).await()
@@ -275,38 +299,90 @@ object TienLenRepository {
 
         val newHand = player.hand.filterNot { it in cards }
         val newPlayers = room.players.toMutableList()
-        newPlayers[seatIndex] = player.copy(hand = newHand, passed = false)
-        val comboText = "${player.name}: ${TienLenEngine.comboLabel(cards)}"
+        val newFinishOrder = room.finishOrderIds.toMutableList()
+        var comboText = "${player.name}: ${TienLenEngine.comboLabel(cards)}"
         val now = System.currentTimeMillis()
+        val totalPlayers = newPlayers.size
 
-        // Kiểm tra chiến thắng (hết bài)
         if (newHand.isEmpty()) {
-            val finished = room.copy(
-                status = "FINISHED",
-                players = newPlayers,
-                tableCards = cards,
-                tableLabel = "$comboText • 🏆 VỀ NHẤT!",
-                lastPlayedByIndex = seatIndex,
-                winnerId = player.id,
-                winnerName = player.name,
-                updatedAt = now
-            )
-            db.collection("tienlen_rooms").document(room.id).set(roomToMap(finished)).await()
-            if (!player.isBot && room.potVnd > 0L) {
-                WalletRepository.payoutTienLenWin(
-                    userId = player.id,
-                    userName = player.name,
-                    payoutVnd = room.potVnd,
+            val rank = newFinishOrder.size + 1
+            newFinishOrder.add(player.id)
+            newPlayers[seatIndex] = player.copy(hand = emptyList(), passed = true, finishRank = rank)
+            comboText = "$comboText • ${rankShortBadge(rank, totalPlayers)}!"
+
+            val remainingSeats = newPlayers.indices.filter { newPlayers[it].hand.isNotEmpty() }
+
+            // Nếu chỉ còn <= 1 người trên bàn -> kết thúc ván, người cuối là Hạng Bét và kết toán toàn bộ thứ hạng!
+            if (remainingSeats.size <= 1) {
+                remainingSeats.forEach { lastIdx ->
+                    val lastPlayer = newPlayers[lastIdx]
+                    val lastRank = newFinishOrder.size + 1
+                    newFinishOrder.add(lastPlayer.id)
+                    newPlayers[lastIdx] = lastPlayer.copy(finishRank = lastRank, passed = true)
+                }
+
+                val settledPlayers = computeAndPayoutRanks(
+                    players = newPlayers,
+                    betAmountVnd = room.betAmountVnd,
                     roomCode = room.roomCode
                 )
+                val winner = settledPlayers.firstOrNull { it.finishRank == 1 } ?: settledPlayers.first()
+                val totalPot = room.betAmountVnd * totalPlayers.toLong()
+                val distPot = if (totalPlayers == 4) totalPot - (room.betAmountVnd / 2L) else totalPot
+
+                val finished = room.copy(
+                    status = "FINISHED",
+                    players = settledPlayers,
+                    finishOrderIds = newFinishOrder,
+                    tableCards = cards,
+                    tableLabel = "🏁 Ván bài kết thúc • Nhất: ${winner.name}",
+                    lastPlayedByIndex = seatIndex,
+                    winnerId = winner.id,
+                    winnerName = winner.name,
+                    potVnd = totalPot,
+                    distributablePotVnd = distPot,
+                    updatedAt = now
+                )
+                db.collection("tienlen_rooms").document(room.id).set(roomToMap(finished)).await()
+                return@runCatching finished
             }
-            return@runCatching finished
+
+            // Vẫn còn >= 2 người đang chơi tiếp để phân hạng Nhì / 3 / Bét!
+            val activeRemaining = remainingSeats.filter { !newPlayers[it].passed }
+            val updated = if (activeRemaining.isEmpty()) {
+                val resetPlayers = newPlayers.map { if (it.hand.isNotEmpty()) it.copy(passed = false) else it }
+                val nextLeader = findNextSeatWithCards(resetPlayers, seatIndex)
+                room.copy(
+                    players = resetPlayers,
+                    finishOrderIds = newFinishOrder,
+                    currentTurnIndex = nextLeader,
+                    lastPlayedByIndex = -1,
+                    tableCards = emptyList(),
+                    tableLabel = "$comboText • Vòng mới: ${resetPlayers[nextLeader].name}",
+                    updatedAt = now
+                )
+            } else {
+                val nextIdx = findNextActiveSeat(newPlayers, seatIndex)
+                room.copy(
+                    players = newPlayers,
+                    finishOrderIds = newFinishOrder,
+                    currentTurnIndex = nextIdx,
+                    lastPlayedByIndex = seatIndex,
+                    tableCards = cards,
+                    tableLabel = comboText,
+                    updatedAt = now
+                )
+            }
+            db.collection("tienlen_rooms").document(room.id).set(roomToMap(updated)).await()
+            return@runCatching updated
         }
 
-        // Tìm người kế tiếp chưa bỏ lượt
+        // Người chơi vẫn còn bài trên tay -> chuyển lượt bình thường
+        newPlayers[seatIndex] = player.copy(hand = newHand, passed = false)
         val nextIdx = findNextActiveSeat(newPlayers, seatIndex)
         val updated = room.copy(
             players = newPlayers,
+            finishOrderIds = newFinishOrder,
             currentTurnIndex = nextIdx,
             lastPlayedByIndex = seatIndex,
             tableCards = cards,
@@ -324,13 +400,21 @@ object TienLenRepository {
 
         val newPlayers = room.players.toMutableList()
         newPlayers[seatIndex] = newPlayers[seatIndex].copy(passed = true)
-        val activeOthers = newPlayers.indices.filter { !newPlayers[it].passed }
+        val remainingSeats = newPlayers.indices.filter { newPlayers[it].hand.isNotEmpty() }
+        val activeRemaining = remainingSeats.filter { !newPlayers[it].passed }
         val now = System.currentTimeMillis()
 
-        // Nếu chỉ còn 1 người (người đánh cuối) -> vòng mới!
-        val updated = if (activeOthers.size <= 1) {
-            val leaderIdx = activeOthers.firstOrNull() ?: room.lastPlayedByIndex.coerceIn(0, newPlayers.lastIndex)
-            val resetPlayers = newPlayers.map { it.copy(passed = false) }
+        val lastPlayedStillHasCards = room.lastPlayedByIndex in remainingSeats
+        val shouldStartNewRound = activeRemaining.isEmpty() ||
+            (activeRemaining.size == 1 && lastPlayedStillHasCards && activeRemaining.first() == room.lastPlayedByIndex)
+
+        val updated = if (shouldStartNewRound) {
+            val resetPlayers = newPlayers.map { if (it.hand.isNotEmpty()) it.copy(passed = false) else it }
+            val leaderIdx = when {
+                activeRemaining.size == 1 -> activeRemaining.first()
+                room.lastPlayedByIndex >= 0 -> findNextSeatWithCards(resetPlayers, room.lastPlayedByIndex)
+                else -> remainingSeats.firstOrNull() ?: 0
+            }
             room.copy(
                 players = resetPlayers,
                 currentTurnIndex = leaderIdx,
@@ -349,6 +433,54 @@ object TienLenRepository {
         }
         db.collection("tienlen_rooms").document(room.id).set(roomToMap(updated)).await()
         updated
+    }
+
+    /**
+     * Kết toán Coin theo đúng luật thứ hạng:
+     * - 4 người (tổng 4*B): Hạng 3 mất 50% (hoàn B/2), Hạng Bét mất 100% (0) => Quỹ chia = 3.5*B (VD: 10k => 35k)
+     *   -> Hạng Nhất ăn 70% quỹ chia; Hạng Nhì ăn 30% quỹ chia.
+     * - 3 người (tổng 3*B): Hạng Nhất ăn 70%, Hạng Nhì ăn 30%, Hạng Bét mất 100% (0).
+     * - 2 người (tổng 2*B): Hạng Nhất ăn 100%, Hạng Bét mất 100% (0).
+     */
+    private suspend fun computeAndPayoutRanks(
+        players: List<TienLenPlayer>,
+        betAmountVnd: Long,
+        roomCode: String
+    ): List<TienLenPlayer> {
+        val n = players.size
+        val totalPot = betAmountVnd * n.toLong()
+        val refundRank3 = if (n == 4) betAmountVnd / 2L else 0L
+        val distPool = (totalPot - refundRank3).coerceAtLeast(0L)
+
+        val rank1Payout = when {
+            betAmountVnd <= 0L -> 0L
+            n == 2 -> totalPot
+            else -> (distPool * 70L) / 100L
+        }
+        val rank2Payout = when {
+            betAmountVnd <= 0L || n == 2 -> 0L
+            else -> distPool - rank1Payout
+        }
+
+        return players.map { p ->
+            val payout = when {
+                betAmountVnd <= 0L -> 0L
+                p.finishRank == 1 -> rank1Payout
+                p.finishRank == 2 && n >= 3 -> rank2Payout
+                p.finishRank == 3 && n == 4 -> refundRank3
+                else -> 0L
+            }
+            if (!p.isBot && payout > 0L) {
+                WalletRepository.payoutTienLenWin(
+                    userId = p.id,
+                    userName = p.name,
+                    payoutVnd = payout,
+                    roomCode = roomCode,
+                    rankLabel = rankTitle(p.finishRank, n)
+                )
+            }
+            p.copy(payoutVnd = payout)
+        }
     }
 
     fun observeRoomChat(roomId: String, limitCount: Long = 50L): Flow<List<TienLenChatMessage>> = callbackFlow {
@@ -401,6 +533,15 @@ object TienLenRepository {
             val candidate = (fromIdx + step) % n
             if (!players[candidate].passed && players[candidate].hand.isNotEmpty()) return candidate
         }
+        return findNextSeatWithCards(players, fromIdx)
+    }
+
+    private fun findNextSeatWithCards(players: List<TienLenPlayer>, fromIdx: Int): Int {
+        val n = players.size
+        for (step in 1..n) {
+            val candidate = (fromIdx + step) % n
+            if (players[candidate].hand.isNotEmpty()) return candidate
+        }
         return fromIdx
     }
 
@@ -413,6 +554,7 @@ object TienLenRepository {
         "botCount" to r.botCount,
         "betAmountVnd" to r.betAmountVnd,
         "status" to r.status,
+        "finishOrderIds" to r.finishOrderIds,
         "players" to r.players.map { p ->
             hashMapOf(
                 "id" to p.id,
@@ -420,7 +562,9 @@ object TienLenRepository {
                 "avatar" to p.avatar,
                 "isBot" to p.isBot,
                 "hand" to p.hand,
-                "passed" to p.passed
+                "passed" to p.passed,
+                "finishRank" to p.finishRank,
+                "payoutVnd" to p.payoutVnd
             )
         },
         "currentTurnIndex" to r.currentTurnIndex,
@@ -430,6 +574,7 @@ object TienLenRepository {
         "winnerId" to r.winnerId,
         "winnerName" to r.winnerName,
         "potVnd" to r.potVnd,
+        "distributablePotVnd" to r.distributablePotVnd,
         "createdAt" to r.createdAt,
         "updatedAt" to r.updatedAt
     )
@@ -445,10 +590,13 @@ object TienLenRepository {
                 avatar = m["avatar"] as? String ?: "😀",
                 isBot = m["isBot"] as? Boolean ?: false,
                 hand = rawHand.mapNotNull { (it as? Number)?.toInt() },
-                passed = m["passed"] as? Boolean ?: false
+                passed = m["passed"] as? Boolean ?: false,
+                finishRank = (m["finishRank"] as? Number)?.toInt() ?: 0,
+                payoutVnd = (m["payoutVnd"] as? Number)?.toLong() ?: 0L
             )
         }
         val rawTable = doc.get("tableCards") as? List<*> ?: emptyList<Any>()
+        val rawFinish = doc.get("finishOrderIds") as? List<*> ?: emptyList<Any>()
         return TienLenRoom(
             id = id,
             roomCode = doc.getString("roomCode").orEmpty(),
@@ -460,6 +608,7 @@ object TienLenRepository {
             betAmountVnd = doc.getLong("betAmountVnd") ?: 0L,
             status = doc.getString("status") ?: "WAITING",
             players = players,
+            finishOrderIds = rawFinish.mapNotNull { it as? String },
             currentTurnIndex = (doc.getLong("currentTurnIndex") ?: 0L).toInt(),
             lastPlayedByIndex = (doc.getLong("lastPlayedByIndex") ?: -1L).toInt(),
             tableCards = rawTable.mapNotNull { (it as? Number)?.toInt() },
@@ -467,6 +616,7 @@ object TienLenRepository {
             winnerId = doc.getString("winnerId").orEmpty(),
             winnerName = doc.getString("winnerName").orEmpty(),
             potVnd = doc.getLong("potVnd") ?: 0L,
+            distributablePotVnd = doc.getLong("distributablePotVnd") ?: 0L,
             createdAt = doc.getLong("createdAt") ?: 0L,
             updatedAt = doc.getLong("updatedAt") ?: 0L
         )

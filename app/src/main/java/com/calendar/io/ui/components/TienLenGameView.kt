@@ -562,6 +562,7 @@ private fun TienLenRoomTableView(
                             val isTurn = activeRoom.status == "PLAYING" && activeRoom.currentTurnIndex == idx
                             OpponentSeatBadge(
                                 player = opp,
+                                totalPlayers = activeRoom.players.size,
                                 isTurn = isTurn,
                                 modifier = Modifier.weight(1f)
                             )
@@ -623,24 +624,70 @@ private fun TienLenRoomTableView(
                                 }
 
                                 "FINISHED" -> {
+                                    val totalP = activeRoom.players.size
+                                    val rankedPlayers = activeRoom.players.sortedBy { if (it.finishRank > 0) it.finishRank else 99 }
                                     Text(
-                                        text = "🏆 ${activeRoom.winnerName} VỀ NHẤT!",
+                                        text = "🏆 KẾT QUẢ XẾP HẠNG VÁN BÀI",
                                         color = Color(0xFFFDE047),
                                         fontWeight = FontWeight.Black,
-                                        fontSize = 18.sp
+                                        fontSize = 16.sp
                                     )
-                                    if (activeRoom.potVnd > 0L) {
+                                    if (activeRoom.betAmountVnd > 0L) {
                                         Text(
-                                            text = "Tổng thưởng: +${WalletRepository.formatVnd(activeRoom.potVnd)}",
+                                            text = "Tổng quỹ chia Nhất/Nhì: ${WalletRepository.formatVnd(activeRoom.distributablePotVnd.takeIf { it > 0L } ?: activeRoom.potVnd)}",
                                             color = Color(0xFF6EE7B7),
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
+                                            fontSize = 12.sp
                                         )
                                     }
-                                    if (activeRoom.tableCards.isNotEmpty()) {
-                                        Spacer(Modifier.height(8.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            items(activeRoom.tableCards) { c -> PlayingCardView(card = c, selected = false, compact = true, onClick = {}) }
+                                    Spacer(Modifier.height(8.dp))
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        rankedPlayers.forEach { rp ->
+                                            val rBadge = TienLenRepository.rankShortBadge(rp.finishRank, totalP)
+                                            val detailText = when {
+                                                activeRoom.betAmountVnd <= 0L -> "Chơi vui"
+                                                rp.finishRank == 1 && totalP >= 3 -> "+${WalletRepository.formatVnd(rp.payoutVnd)} (70%)"
+                                                rp.finishRank == 1 -> "+${WalletRepository.formatVnd(rp.payoutVnd)}"
+                                                rp.finishRank == 2 && totalP >= 3 -> "+${WalletRepository.formatVnd(rp.payoutVnd)} (30%)"
+                                                rp.finishRank == 3 && totalP == 4 -> "Hoàn ${WalletRepository.formatVnd(rp.payoutVnd)} (Mất 50%)"
+                                                else -> "-${WalletRepository.formatVnd(activeRoom.betAmountVnd)} (Mất 100%)"
+                                            }
+                                            val detailColor = when {
+                                                activeRoom.betAmountVnd <= 0L -> Color(0xFFCBD5E1)
+                                                rp.finishRank == 1 || (rp.finishRank == 2 && totalP >= 3) -> Color(0xFF6EE7B7)
+                                                rp.finishRank == 3 && totalP == 4 -> Color(0xFFFDE68A)
+                                                else -> Color(0xFFFCA5A5)
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color.Black.copy(alpha = 0.28f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "$rBadge • ${rp.name}",
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.5.sp,
+                                                        modifier = Modifier.weight(1f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = detailText,
+                                                        color = detailColor,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 11.5.sp
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                     if (isHost) {
@@ -700,6 +747,23 @@ private fun TienLenRoomTableView(
 
                     // Bài trên tay của bạn
                     if (myPlayer != null && activeRoom.status == "PLAYING") {
+                        if (myPlayer.finishRank > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = EmeraldPrimary.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, EmeraldPrimary),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "🏅 Bạn đã về ${TienLenRepository.rankTitle(myPlayer.finishRank, activeRoom.players.size)}! Đang chờ các người chơi còn lại phân hạng...",
+                                    color = Color(0xFF6EE7B7),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        } else {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -796,6 +860,7 @@ private fun TienLenRoomTableView(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -919,13 +984,25 @@ private fun TienLenRoomTableView(
 @Composable
 private fun OpponentSeatBadge(
     player: TienLenPlayer,
+    totalPlayers: Int,
     isTurn: Boolean,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (isTurn) Color(0xFFF59E0B).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.28f),
-        border = BorderStroke(if (isTurn) 2.dp else 1.dp, if (isTurn) AmberAccent else Color.White.copy(alpha = 0.14f)),
+        color = when {
+            player.finishRank > 0 -> EmeraldPrimary.copy(alpha = 0.22f)
+            isTurn -> Color(0xFFF59E0B).copy(alpha = 0.22f)
+            else -> Color.Black.copy(alpha = 0.28f)
+        },
+        border = BorderStroke(
+            if (isTurn || player.finishRank > 0) 2.dp else 1.dp,
+            when {
+                player.finishRank > 0 -> EmeraldPrimary
+                isTurn -> AmberAccent
+                else -> Color.White.copy(alpha = 0.14f)
+            }
+        ),
         modifier = modifier
     ) {
         Column(
@@ -944,11 +1021,16 @@ private fun OpponentSeatBadge(
             )
             Text(
                 text = when {
+                    player.finishRank > 0 -> TienLenRepository.rankShortBadge(player.finishRank, totalPlayers)
                     player.passed -> "Bỏ lượt"
                     player.hand.isNotEmpty() -> "${player.hand.size} lá"
                     else -> if (player.isBot) "BOT" else "Sẵn sàng"
                 },
-                color = if (player.passed) Color(0xFFFCA5A5) else Color(0xFFFDE68A),
+                color = when {
+                    player.finishRank > 0 -> Color(0xFF6EE7B7)
+                    player.passed -> Color(0xFFFCA5A5)
+                    else -> Color(0xFFFDE68A)
+                },
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.5.sp
             )
