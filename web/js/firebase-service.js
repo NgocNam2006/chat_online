@@ -1222,3 +1222,41 @@ export async function updateFanpage(pageId, fields) {
 export async function deleteFanpage(pageId) {
   await deleteDoc(doc(getDb(), "fanpages", pageId));
 }
+
+
+export function subscribeCommunityGroupPosts(groupId, cb) {
+  const q = query(collection(getDb(), "community_group_posts"), where("groupId", "==", groupId));
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0)));
+  });
+}
+
+export async function createCommunityGroupPost(group, user, content, imageUrl = "") {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  const ref = doc(collection(getDb(), "community_group_posts"));
+  await setDoc(ref, {
+    id: ref.id,
+    groupId: group.id,
+    groupName: group.name,
+    authorId: user.id,
+    authorName: user.displayName,
+    authorAvatar: user.avatarUrl || "😀",
+    content: (content || "").trim(),
+    imageUrl,
+    likedBy: [],
+    commentCount: 0,
+    timestamp: Date.now()
+  });
+}
+
+export async function toggleLikeCommunityGroupPost(post, user) {
+  if (user.role === "GUEST") throw new Error("Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!");
+  const liked = (post.likedBy || []).includes(user.id);
+  await updateDoc(doc(getDb(), "community_group_posts", post.id), {
+    likedBy: liked ? arrayRemove(user.id) : arrayUnion(user.id)
+  });
+}
+
+export async function deleteCommunityGroupPost(postId) {
+  await deleteDoc(doc(getDb(), "community_group_posts", postId));
+}

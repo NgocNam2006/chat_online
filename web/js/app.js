@@ -1,6 +1,6 @@
-import * as fb from "./firebase-service.js?v=7.3.9";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.9";
-import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.9";
+import * as fb from "./firebase-service.js?v=7.3.10";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.10";
+import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.10";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -28,6 +28,9 @@ const state = {
   dismissedAnnouncement: "",
   viewingProfileId: null,
   viewingPageId: null,
+  viewingGroupId: null,
+  communityGroupPosts: [],
+  commGroupPostsUnsub: null,
   pageSubScreen: "DETAIL", // DETAIL | OPTIONS | AD_CREATOR | AD_MANAGER
   pageHubTab: 0,
   pageSearch: "",
@@ -183,6 +186,7 @@ function stopSubscriptions() {
   if (state.groupMsgUnsub) { try { state.groupMsgUnsub(); } catch {} state.groupMsgUnsub = null; }
   if (state.pagePostsUnsub) { try { state.pagePostsUnsub(); } catch {} state.pagePostsUnsub = null; }
   if (state.pageAdsUnsub) { try { state.pageAdsUnsub(); } catch {} state.pageAdsUnsub = null; }
+  if (state.commGroupPostsUnsub) { try { state.commGroupPostsUnsub(); } catch {} state.commGroupPostsUnsub = null; }
   if (state.heartbeatTimer) { clearInterval(state.heartbeatTimer); state.heartbeatTimer = null; }
 }
 
@@ -251,6 +255,8 @@ async function performLogout() {
   state.showPagesOverlay = false;
   state.showReelsOverlay = false;
   state.showGroupsOverlay = false;
+  state.viewingGroupId = null;
+  state.communityGroupPosts = [];
   state.onlyBookmarked = false;
   state.viewingProfileId = null;
   render();
@@ -980,6 +986,67 @@ function buildReelsOverlayHtml() {
 
 function buildGroupsOverlayHtml() {
   const me = liveSelf(), guestCls = isGuest() ? "guest-locked" : "";
+  const grp = state.viewingGroupId ? state.communityGroups.find((x) => x.id === state.viewingGroupId) : null;
+
+  if (grp) {
+    const joined = (grp.memberIds || []).includes(me.id);
+    const isAdminOrCreator = grp.creatorId === me.id || me.role === "ADMIN";
+    return `
+      <div class="overlay-page"><div class="overlay-inner">
+        <div class="overlay-header">
+          <button class="hdr-btn" id="groups-ov-close"><span class="material-symbols-rounded">arrow_back</span></button>
+          <div style="flex:1;min-width:0;">
+            <div style="font-weight:800;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(grp.name)}</div>
+            <div style="font-size:11.5px;color:var(--text-muted);">${(grp.memberIds || []).length} thành viên • ${grp.privacy === "PRIVATE" ? "Nhóm riêng tư" : "Nhóm công khai"}</div>
+          </div>
+          <button class="btn ${joined ? "btn-soft" : "btn-primary"} btn-xs ${guestCls}" data-join-group="${esc(grp.id)}">${joined ? "Đã tham gia" : "Tham gia"}</button>
+        </div>
+        <div class="page-body">
+          <div class="card">
+            ${grp.coverUrl ? `<div style="height:140px;overflow:hidden;"><img src="${esc(grp.coverUrl)}" style="width:100%;height:100%;object-fit:cover;" /></div>` : ""}
+            <div class="card-pad" style="display:flex;gap:12px;align-items:center;">
+              ${avatarHtml(grp.iconEmoji || grp.coverEmoji || "👥", 52)}
+              <div style="flex:1;">
+                <strong style="font-size:17px;">${esc(grp.name)}</strong>
+                <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${esc(grp.description || "Nhóm cộng đồng Chat Online")}</div>
+              </div>
+            </div>
+          </div>
+
+          ${joined ? `
+            <div class="card card-pad" style="display:flex;align-items:center;gap:10px;">
+              ${avatarHtml(me.avatarUrl, 38)}
+              <div class="${guestCls}" id="cg-new-post-btn" style="flex:1;border:1px solid var(--border);border-radius:99px;padding:9px 14px;color:var(--text-muted);cursor:pointer;">Viết bài chia sẻ vào nhóm...</div>
+            </div>` : `
+            <div class="card card-pad" style="text-align:center;color:var(--text-muted);font-size:13px;">
+              Bấm <strong>Tham gia</strong> ở góc trên để đăng bài và tương tác trong nhóm này.
+            </div>`}
+
+          ${state.communityGroupPosts.map((gp) => {
+            const liked = (gp.likedBy || []).includes(me.id);
+            const canDel = gp.authorId === me.id || isAdminOrCreator;
+            return `
+              <div class="card">
+                <div class="post-header">
+                  <div data-open-profile="${esc(gp.authorId)}" style="cursor:pointer;">${avatarHtml(gp.authorAvatar, 38)}</div>
+                  <div style="flex:1;">
+                    <div style="font-weight:700;cursor:pointer;" data-open-profile="${esc(gp.authorId)}">${esc(gp.authorName)}${verifiedHtml(gp.authorId)}</div>
+                    <div style="font-size:11px;color:var(--text-muted);">${formatTime(gp.timestamp || gp.createdAt)}</div>
+                  </div>
+                  ${canDel ? `<button class="hdr-btn" data-del-gpost="${esc(gp.id)}"><span class="material-symbols-rounded" style="font-size:19px;color:var(--danger);">delete</span></button>` : ""}
+                </div>
+                ${gp.content ? `<div class="post-content">${esc(gp.content)}</div>` : ""}
+                ${gp.imageUrl ? `<img class="post-image" src="${esc(gp.imageUrl)}" data-zoom-img="${esc(gp.imageUrl)}" />` : ""}
+                <div class="post-actions" style="grid-template-columns:1fr 1fr;">
+                  <button class="post-action-btn ${liked ? "liked" : ""} ${guestCls}" data-like-gpost="${esc(gp.id)}">👍 ${liked ? "Đã thích" : "Thích"} (${(gp.likedBy || []).length})</button>
+                  <button class="post-action-btn ${guestCls}" data-share-gpost="${esc(gp.id)}">↗ Chia sẻ ra Bảng tin</button>
+                </div>
+              </div>`;
+          }).join("") || `<div class="card card-pad" style="text-align:center;padding:28px;color:var(--text-muted);">Chưa có bài viết nào trong nhóm này.</div>`}
+        </div>
+      </div></div>`;
+  }
+
   return `
     <div class="overlay-page"><div class="overlay-inner">
       <div class="overlay-header">
@@ -994,8 +1061,8 @@ function buildGroupsOverlayHtml() {
               const joined = (g.memberIds || []).includes(me.id);
               return `
                 <div class="card card-pad" style="display:flex;align-items:center;gap:12px;">
-                  ${avatarHtml(g.coverEmoji || "👥", 48)}
-                  <div style="flex:1;">
+                  <div style="cursor:pointer;" data-open-group="${esc(g.id)}">${avatarHtml(g.iconEmoji || g.coverEmoji || "👥", 48)}</div>
+                  <div style="flex:1;cursor:pointer;min-width:0;" data-open-group="${esc(g.id)}">
                     <strong>${esc(g.name)}</strong>
                     <div style="font-size:12px;color:var(--text-muted);">${(g.memberIds || []).length} thành viên • ${esc(g.description || "Nhóm cộng đồng")}</div>
                   </div>
@@ -1110,7 +1177,7 @@ function wireAllEvents() {
   byId("dd-pages", () => { state.showHeaderMenu = false; state.showPagesOverlay = true; state.viewingPageId = null; render(); });
   byId("dd-orders", () => { state.showHeaderMenu = false; if (!guardGuest()) { state.showOrdersOverlay = true; render(); } });
   byId("dd-voucher", () => { state.showHeaderMenu = false; showVoucherModal(); });
-  byId("dd-groups", () => { state.showHeaderMenu = false; if (!guardGuest()) { state.showGroupsOverlay = true; render(); } });
+  byId("dd-groups", () => { state.showHeaderMenu = false; if (!guardGuest()) { state.showGroupsOverlay = true; state.viewingGroupId = null; render(); } });
   byId("dd-saved", () => { state.showHeaderMenu = false; state.viewingProfileId = null; state.tab = "feed"; state.onlyBookmarked = !state.onlyBookmarked; render(); });
   byId("dd-settings", () => { state.showHeaderMenu = false; state.viewingProfileId = null; state.tab = "settings"; render(); });
   byId("dd-logout", performLogout);
@@ -1167,7 +1234,7 @@ function wireAllEvents() {
   });
 
   // Profile & Friends
-  document.querySelectorAll("[data-open-profile]").forEach((el) => { el.onclick = () => { state.viewingProfileId = el.dataset.openProfile; render(); }; });
+  document.querySelectorAll("[data-open-profile]").forEach((el) => { el.onclick = () => { state.showGroupsOverlay = false; state.showPagesOverlay = false; state.viewingProfileId = el.dataset.openProfile; render(); }; });
   byId("btn-profile-back", () => { state.viewingProfileId = null; render(); });
   byId("btn-profile-goto-settings", () => { if (!guardGuest()) { state.viewingProfileId = null; state.tab = "settings"; render(); } });
   const openIntro = () => {
@@ -1682,7 +1749,16 @@ function wireAllEvents() {
   });
 
   // Community Groups Overlay
-  byId("groups-ov-close", () => { state.showGroupsOverlay = false; render(); });
+  byId("groups-ov-close", () => {
+    if (state.viewingGroupId) {
+      state.viewingGroupId = null;
+      state.communityGroupPosts = [];
+      if (state.commGroupPostsUnsub) { try { state.commGroupPostsUnsub(); } catch {} state.commGroupPostsUnsub = null; }
+    } else {
+      state.showGroupsOverlay = false;
+    }
+    render();
+  });
   byId("btn-create-comm-group", () => {
     if (guardGuest()) return;
     openModal("Tạo Hội nhóm cộng đồng", `
@@ -1695,6 +1771,68 @@ function wireAllEvents() {
         await fb.createCommunityGroup(me, n, document.getElementById("cg-d").value); closeModal(); toast("Đã tạo hội nhóm!");
       };
     });
+  });
+  document.querySelectorAll("[data-open-group]").forEach((el) => {
+    el.onclick = () => {
+      state.viewingGroupId = el.dataset.openGroup;
+      state.communityGroupPosts = [];
+      if (state.commGroupPostsUnsub) { try { state.commGroupPostsUnsub(); } catch {} }
+      state.commGroupPostsUnsub = fb.subscribeCommunityGroupPosts(state.viewingGroupId, (posts) => {
+        state.communityGroupPosts = posts;
+        if (state.showGroupsOverlay) render();
+      });
+      render();
+    };
+  });
+  byId("cg-new-post-btn", () => {
+    if (guardGuest()) return;
+    const grp = state.communityGroups.find((g) => g.id === state.viewingGroupId);
+    if (!grp) return;
+    let img = "";
+    openModal(`Đăng bài vào ${grp.name}`, `
+      <textarea id="cgp-text" class="textarea" rows="4" placeholder="Chia sẻ điều gì đó với nhóm..."></textarea>
+      <div style="margin:10px 0;"><label class="btn btn-soft btn-sm">📷 Thêm ảnh <input type="file" id="cgp-file" accept="image/*" hidden /></label> <span id="cgp-st" style="font-size:12px;color:var(--text-muted);"></span></div>
+      <button id="cgp-go" class="btn btn-primary btn-full">Đăng bài vào nhóm</button>
+    `, () => {
+      document.getElementById("cgp-file").onchange = async (e) => {
+        if (!e.target.files[0]) return;
+        img = await fb.compressImageFile(e.target.files[0], 900, 0.78);
+        document.getElementById("cgp-st").textContent = "✅ Đã chọn ảnh";
+      };
+      document.getElementById("cgp-go").onclick = async () => {
+        const txt = document.getElementById("cgp-text").value.trim();
+        if (!txt && !img) return toast("Nhập nội dung hoặc chọn ảnh!");
+        await fb.createCommunityGroupPost(grp, liveSelf(), txt, img);
+        closeModal();
+        toast("Đã đăng bài vào hội nhóm!");
+      };
+    });
+  });
+  document.querySelectorAll("[data-like-gpost]").forEach((el) => {
+    el.onclick = async () => {
+      if (guardGuest()) return;
+      const gp = state.communityGroupPosts.find((x) => x.id === el.dataset.likeGpost);
+      if (gp) await fb.toggleLikeCommunityGroupPost(gp, me);
+    };
+  });
+  document.querySelectorAll("[data-share-gpost]").forEach((el) => {
+    el.onclick = async () => {
+      if (guardGuest()) return;
+      const gp = state.communityGroupPosts.find((x) => x.id === el.dataset.shareGpost);
+      const grp = state.communityGroups.find((g) => g.id === state.viewingGroupId);
+      if (gp) {
+        await fb.createPost(me, `👥 Chia sẻ từ nhóm ${grp ? grp.name : ""}\n${gp.authorName}: ${gp.content || ""}`, gp.imageUrl || "");
+        toast("Đã chia sẻ bài viết ra Bảng tin!");
+      }
+    };
+  });
+  document.querySelectorAll("[data-del-gpost]").forEach((el) => {
+    el.onclick = async () => {
+      if (confirm("Xóa bài viết này khỏi nhóm?")) {
+        await fb.deleteCommunityGroupPost(el.dataset.delGpost);
+        toast("Đã xóa bài viết!");
+      }
+    };
   });
   document.querySelectorAll("[data-join-group]").forEach((el) => {
     el.onclick = async () => {
