@@ -418,6 +418,14 @@ fun OrdersAndPaymentsDialog(
                         FilterChip(
                             selected = activeTab == 2,
                             onClick = { activeTab = 2 },
+                            leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Chuyển tiền", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = activeTab == 3,
+                            onClick = { activeTab = 3 },
                             leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = { Text("Lịch sử (${transactions.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                         )
@@ -453,6 +461,15 @@ fun OrdersAndPaymentsDialog(
                         myPages = myPages,
                         allPagePosts = allPagePosts,
                         verifiedMap = verifiedMap
+                    )
+
+                    2 -> TransferMoneyTab(
+                        currentUser = currentUser,
+                        wallet = wallet,
+                        isRestricted = isRestricted,
+                        allUsers = allUsers,
+                        verifiedMap = verifiedMap,
+                        onGoToHistory = { activeTab = 3 }
                     )
 
                     else -> WalletHistoryAndOrdersTab(
@@ -1515,3 +1532,414 @@ private fun WalletHistoryAndOrdersTab(
         }
     }
 }
+
+@Composable
+private fun TransferMoneyTab(
+    currentUser: UserAccount,
+    wallet: UserWallet,
+    isRestricted: Boolean,
+    allUsers: List<UserAccount>,
+    verifiedMap: Map<String, UserSocialMeta>,
+    onGoToHistory: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedRecipientId by remember { mutableStateOf("") }
+    var amountInput by remember { mutableStateOf("") }
+    var noteInput by remember { mutableStateOf("") }
+    var showConfirmDialog by remember { mutableStateOf(false) }
+    var isBusy by remember { mutableStateOf(false) }
+    var lastStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    val eligibleUsers = remember(allUsers, currentUser.id) {
+        allUsers.filter { it.id != currentUser.id && it.role != "GUEST" && !it.isBanned }
+    }
+    val filteredUsers = remember(eligibleUsers, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) eligibleUsers.take(25)
+        else eligibleUsers.filter {
+            it.displayName.lowercase().contains(q) || it.username.lowercase().contains(q)
+        }.take(30)
+    }
+    val selectedRecipient = remember(eligibleUsers, selectedRecipientId) {
+        eligibleUsers.find { it.id == selectedRecipientId }
+    }
+    val parsedAmount = amountInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    val quickAmounts = remember { listOf(10_000L, 20_000L, 50_000L, 100_000L, 200_000L, 500_000L) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF0F766E), Color(0xFF059669), Color(0xFF10B981))
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            Text("Chuyển tiền nội bộ", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        }
+                        Text(
+                            text = "Số dư khả dụng: ${WalletRepository.formatVnd(wallet.balanceVnd)}",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "Miễn phí giao dịch • Tự động ghi vào lịch sử cộng/trừ tiền của cả 2 bên.",
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isRestricted) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = DangerRed.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = DangerRed)
+                        Text(
+                            text = "Tài khoản đang bị hạn chế do trễ hạn trả góp quá 1 ngày. Vui lòng thanh toán đủ nợ ${WalletRepository.formatVnd(wallet.debtVnd)} trước khi chuyển tiền.",
+                            fontSize = 12.sp,
+                            color = DangerRed,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bước 1: Chọn người nhận
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(1.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("1. Chọn người nhận", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Tìm tên hoặc @username") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Xóa")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (selectedRecipient != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldPrimary.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                UserAvatarView(avatarData = selectedRecipient.avatarUrl, size = 36.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(selectedRecipient.displayName, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                        if (verifiedMap[selectedRecipient.id]?.isVerified == true) {
+                                            Icon(Icons.Default.Verified, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                    Text("@${selectedRecipient.username}", fontSize = 11.5.sp, color = Color(0xFF64748B))
+                                }
+                                TextButton(onClick = { selectedRecipientId = "" }) {
+                                    Text("Đổi", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    } else if (filteredUsers.isEmpty()) {
+                        Text(
+                            text = "Không tìm thấy người dùng phù hợp.",
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF64748B),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            filteredUsers.take(8).forEach { u ->
+                                val isSelected = u.id == selectedRecipientId
+                                Surface(
+                                    onClick = {
+                                        selectedRecipientId = u.id
+                                        lastStatus = null
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) FacebookBlue.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        UserAvatarView(avatarData = u.avatarUrl, size = 36.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(
+                                                    text = u.displayName,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.5.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (verifiedMap[u.id]?.isVerified == true) {
+                                                    Icon(Icons.Default.Verified, contentDescription = null, tint = FacebookBlue, modifier = Modifier.size(15.dp))
+                                                }
+                                            }
+                                            Text("@${u.username}", fontSize = 11.5.sp, color = Color(0xFF64748B))
+                                        }
+                                        Icon(
+                                            imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = if (isSelected) EmeraldPrimary else Color(0xFF94A3B8),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bước 2: Nhập số tiền & lời nhắn
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(1.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("2. Số tiền & lời nhắn", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                    OutlinedTextField(
+                        value = amountInput,
+                        onValueChange = { raw ->
+                            amountInput = raw.filter { it.isDigit() }.take(11)
+                            lastStatus = null
+                        },
+                        label = { Text("Số tiền chuyển (VNĐ)") },
+                        placeholder = { Text("Tối thiểu 1.000đ") },
+                        leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) },
+                        suffix = { Text("đ", fontWeight = FontWeight.Bold) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(quickAmounts) { preset ->
+                            FilterChip(
+                                selected = parsedAmount == preset,
+                                onClick = {
+                                    amountInput = preset.toString()
+                                    lastStatus = null
+                                },
+                                label = { Text(WalletRepository.formatVnd(preset), fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = noteInput,
+                        onValueChange = { noteInput = it.take(160) },
+                        label = { Text("Lời nhắn (tùy chọn)") },
+                        placeholder = { Text("VD: Cảm ơn bạn nhé!") },
+                        singleLine = false,
+                        maxLines = 2,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (parsedAmount > 0L) {
+                        val afterBal = wallet.balanceVnd - parsedAmount
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (afterBal >= 0L) FacebookBlue.copy(alpha = 0.08f) else DangerRed.copy(alpha = 0.1f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "Số tiền chuyển: ${WalletRepository.formatVnd(parsedAmount)}",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    color = if (afterBal >= 0L) FacebookBlue else DangerRed
+                                )
+                                Text(
+                                    text = if (afterBal >= 0L) "Số dư còn lại sau khi chuyển: ${WalletRepository.formatVnd(afterBal)}"
+                                    else "Số dư không đủ (thiếu ${WalletRepository.formatVnd(-afterBal)})",
+                                    fontSize = 12.sp,
+                                    color = if (afterBal >= 0L) Color(0xFF475569) else DangerRed
+                                )
+                            }
+                        }
+                    }
+
+                    lastStatus?.let { (ok, msg) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (ok) EmeraldPrimary.copy(alpha = 0.12f) else DangerRed.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = msg,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (ok) EmeraldPrimary else DangerRed
+                                )
+                                if (ok) {
+                                    TextButton(
+                                        onClick = onGoToHistory,
+                                        contentPadding = PaddingValues(0.dp)
+                                    ) {
+                                        Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Xem ngay trong Lịch sử giao dịch", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        enabled = !isBusy && !isRestricted && selectedRecipient != null && parsedAmount >= 1_000L && wallet.balanceVnd >= parsedAmount,
+                        onClick = { showConfirmDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isBusy) "Đang xử lý..." else "Chuyển tiền ngay",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.5.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showConfirmDialog && selectedRecipient != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showConfirmDialog = false },
+            icon = { Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(32.dp)) },
+            title = { Text("Xác nhận chuyển tiền", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bạn sắp chuyển tiền cho:", fontSize = 13.sp, color = Color(0xFF64748B))
+                    Text("${selectedRecipient.displayName} (@${selectedRecipient.username})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(
+                        text = "Số tiền: ${WalletRepository.formatVnd(parsedAmount)}",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
+                        color = EmeraldPrimary
+                    )
+                    if (noteInput.isNotBlank()) {
+                        Text("Lời nhắn: \"${noteInput.trim()}\"", fontSize = 12.5.sp, color = Color(0xFF475569))
+                    }
+                    Text(
+                        text = "Số dư sau giao dịch: ${WalletRepository.formatVnd((wallet.balanceVnd - parsedAmount).coerceAtLeast(0L))}",
+                        fontSize = 12.sp,
+                        color = Color(0xFF64748B)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isBusy,
+                    onClick = {
+                        isBusy = true
+                        scope.launch {
+                            WalletRepository.transferMoney(
+                                sender = currentUser,
+                                recipient = selectedRecipient,
+                                amountVnd = parsedAmount,
+                                note = noteInput
+                            ).onSuccess {
+                                val okMsg = "Đã chuyển thành công ${WalletRepository.formatVnd(parsedAmount)} cho ${selectedRecipient.displayName}!"
+                                lastStatus = true to okMsg
+                                amountInput = ""
+                                noteInput = ""
+                                showConfirmDialog = false
+                                Toast.makeText(context, okMsg, Toast.LENGTH_LONG).show()
+                            }.onFailure { err ->
+                                val errMsg = err.message ?: "Chuyển tiền thất bại"
+                                lastStatus = false to errMsg
+                                showConfirmDialog = false
+                                Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                            }
+                            isBusy = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                ) {
+                    Text(if (isBusy) "Đang chuyển..." else "Xác nhận chuyển", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isBusy, onClick = { showConfirmDialog = false }) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+}
+

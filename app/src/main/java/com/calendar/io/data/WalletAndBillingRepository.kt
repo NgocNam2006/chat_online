@@ -1022,4 +1022,68 @@ object WalletRepository {
         )
         updated
     }
+
+    /**
+     * Chuyển tiền nội bộ từ ví của [sender] sang ví của [recipient].
+     * Tự động ghi lịch sử DEBIT (trừ tiền) cho người gửi và CREDIT (cộng tiền) cho người nhận.
+     */
+    suspend fun transferMoney(
+        sender: UserAccount,
+        recipient: UserAccount,
+        amountVnd: Long,
+        note: String = ""
+    ): Result<UserWallet> = runCatching {
+        require(sender.role != "GUEST") { "Tài khoản Khách không thể sử dụng tính năng chuyển tiền!" }
+        require(recipient.role != "GUEST") { "Không thể chuyển tiền cho tài khoản Khách!" }
+        require(sender.id.isNotBlank() && recipient.id.isNotBlank()) { "Thông tin tài khoản không hợp lệ!" }
+        require(sender.id != recipient.id) { "Bạn không thể tự chuyển tiền cho chính mình!" }
+        require(amountVnd >= 1_000L) { "Số tiền chuyển tối thiểu là 1.000đ!" }
+
+        val now = System.currentTimeMillis()
+        val senderWallet = getWalletOnce(sender.id)
+        if (senderWallet.isMoneyRestricted(now)) {
+            writeWallet(senderWallet.copy(badDebtFlag = true, updatedAt = now))
+            error("Tài khoản đang bị hạn chế tạm thời do trễ hạn trả góp quá 1 ngày. Vui lòng thanh toán đủ nợ ${formatVnd(senderWallet.debtVnd)} trước!")
+        }
+        require(senderWallet.balanceVnd >= amountVnd) {
+            "Số dư không đủ để chuyển ${formatVnd(amountVnd)} (hiện có ${formatVnd(senderWallet.balanceVnd)})!"
+        }
+
+        val recipientWallet = getWalletOnce(recipient.id)
+        val newSenderBalance = senderWallet.balanceVnd - amountVnd
+        val newRecipientBalance = recipientWallet.balanceVnd + amountVnd
+
+        val updatedSender = senderWallet.copy(balanceVnd = newSenderBalance, updatedAt = now)
+        val updatedRecipient = recipientWallet.copy(balanceVnd = newRecipientBalance, updatedAt = now)
+
+        writeWallet(updatedSender)
+        writeWallet(updatedRecipient)
+
+        val cleanNote = note.trim().take(160)
+        recordTransaction(
+            userId = sender.id,
+            type = "DEBIT",
+            amountVnd = amountVnd,
+            balanceAfterVnd = newSenderBalance,
+            debtAfterVnd = senderWallet.debtVnd,
+            title = "Chuyển tiền cho ${recipient.displayName}",
+            note = cleanNote.ifBlank { "Chuyển khoản đến @${recipient.username}" },
+            actorName = sender.displayName
+        )
+        recordTransaction(
+            userId = recipient.id,
+            type = "CREDIT",
+            amountVnd = amountVnd,
+            balanceAfterVnd = newRecipientBalance,
+            debtAfterVnd = recipientWallet.debtVnd,
+            title = "Nhận tiền từ ${sender.displayName}",
+            note = cleanNote.ifBlank { "Nhận chuyển khoản từ @${sender.username}" },
+            actorName = sender.displayName
+        )
+        sendWalletNotification(
+            userId = recipient.id,
+            message = "Bạn vừa nhận được +${formatVnd(amountVnd)} từ ${sender.displayName}${if (cleanNote.isNotBlank()) " — \"$cleanNote\"" else ""}."
+        )
+        updatedSender
+    }
 }
