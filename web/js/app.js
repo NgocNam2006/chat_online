@@ -1,6 +1,6 @@
-import * as fb from "./firebase-service.js?v=7.3.11";
-import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.11";
-import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.11";
+import * as fb from "./firebase-service.js?v=7.3.12";
+import { buildAdminPanelHtml, buildOrdersOverlayHtml, buildSecurityOverlayHtml } from "./admin-views.js?v=7.3.12";
+import { buildFullPagesOverlayHtml, createDefaultAdDraft } from "./page-views.js?v=7.3.12";
 
 const GUEST_MSG = "Vui lòng đăng ký tài khoản mới được sử dụng tính năng này!";
 const QUICK_EMOJIS = ["😀", "😎", "🥳", "🦊", "🐱", "🐼", "🚀"];
@@ -342,6 +342,7 @@ function render() {
         <div class="dd-item ${guestCls}" id="dd-groups"><span class="material-symbols-rounded" style="color:#1877f2;">groups</span> Hội nhóm cộng đồng</div>
         <div class="dd-item" id="dd-saved"><span class="material-symbols-rounded" style="color:#f59e0b;">bookmark</span> Bài viết đã lưu</div>
         <div class="dd-item" id="dd-settings"><span class="material-symbols-rounded">settings</span> Cài đặt & Bảo mật</div>
+        <a class="dd-item" id="dd-download-app" href="https://github.com/NgocNam2006/chat_online/releases/latest" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit;"><span class="material-symbols-rounded" style="color:#22c55e;">android</span> Tải App</a>
         <div class="dd-divider"></div>
         <div class="dd-item" id="dd-logout" style="color:var(--danger);"><span class="material-symbols-rounded">logout</span> Đăng xuất (${esc(me.displayName)})</div>
       </div>` : ""}
@@ -1305,6 +1306,7 @@ function wireAllEvents() {
   byId("dd-groups", () => { state.showHeaderMenu = false; if (!guardGuest()) { state.showGroupsOverlay = true; state.viewingGroupId = null; render(); } });
   byId("dd-saved", () => { state.showHeaderMenu = false; state.viewingProfileId = null; state.tab = "feed"; state.onlyBookmarked = !state.onlyBookmarked; render(); });
   byId("dd-settings", () => { state.showHeaderMenu = false; state.viewingProfileId = null; state.tab = "settings"; render(); });
+  byId("dd-download-app", () => { state.showHeaderMenu = false; render(); });
   byId("dd-logout", performLogout);
 
   // Feed
